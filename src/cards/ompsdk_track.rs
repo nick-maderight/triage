@@ -1424,6 +1424,14 @@ fn refine(client: &Client, sid: &str, open: &Elicitation, feedback: &str) -> Res
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct PlanChoice<'a> {
+    pub(super) option: Option<usize>,
+    pub(super) refinement: Option<&'a str>,
+    pub(super) executor: Option<&'a str>,
+    pub(super) executor_effort: Option<&'a str>,
+}
+
 /// Answer an ompsdk plan review. Approve sets the executor first. The plan then runs on it. A
 /// review that is out of reach keeps the answer, as `answer_ask` does.
 pub(super) fn answer_plan(
@@ -1431,10 +1439,10 @@ pub(super) fn answer_plan(
     card: &Card,
     sid: &str,
     req: &AnswerReq,
-    choice: super::dsh_track::PlanChoice<'_>,
+    choice: PlanChoice<'_>,
     launch: &Launch,
 ) -> Result<(), String> {
-    let super::dsh_track::PlanChoice { option, refinement, executor, executor_effort } = choice;
+    let PlanChoice { option, refinement, executor, executor_effort } = choice;
     let key = card.tool_call_id.as_deref().ok_or("plan card has no review")?;
     let feedback = match option {
         Some(0) => None,

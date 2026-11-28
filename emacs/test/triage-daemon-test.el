@@ -5,7 +5,7 @@
 ;; Integration tests use a scratch `triage serve' process.  Each test gets a
 ;; temporary HOME, a database, a failing tmux stub and an ompsdk socket path
 ;; that nothing listens on.  The daemon never sees the live inbox, real tmux
-;; panes, a dsh host or the ompsdk daemon.  Set TRIAGE_BIN to choose the
+;; panes or the ompsdk daemon.  Set TRIAGE_BIN to choose the
 ;; binary.  Otherwise tests use ../target/debug/triage from emacs/.  Tests skip
 ;; when that binary is absent.
 
@@ -96,9 +96,7 @@
                    (list (concat "PATH=" stub)
                          (concat "HOME=" dir)
                          (concat "TMPDIR=" dir)
-                         (concat "XDG_DATA_HOME=" dir)
-                         (concat "DSH_HOST_FILE="
-                                 (expand-file-name "no-dsh-host.json" dir))))
+                         (concat "XDG_DATA_HOME=" dir)))
                   (default-directory (file-truename default-directory))
                   (triage-url (format "http://127.0.0.1:%d" port)))
               (setq proc

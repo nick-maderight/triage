@@ -454,66 +454,6 @@ async fn new_session_plan_mode_launches_with_config_overlay() {
     );
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn new_session_dsh_plan_opens_an_omp_planner_tagged_for_dsh() {
-    if run_with_fake_tmux_child(
-        "server::tests::new_session_dsh_plan_opens_an_omp_planner_tagged_for_dsh",
-    ) {
-        return;
-    }
-    let directory = TestDir::new("triage-session-dsh-plan");
-    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
-    let state = state(db, None);
-    for (mode, auto) in [("plan-into", true), ("plan", false)] {
-        // The dsh execution fields are dropped: the planner runs on the omp planning model.
-        let request = super::SessionRequest {
-            prompt: "Prepare a plan.".to_owned(),
-            cwd: Some("/tmp".to_owned()),
-            session: None,
-            model: Some("deepseek-v4-pro".to_owned()),
-            thinking: None,
-            mode: Some(mode.to_owned()),
-            task: None,
-            note: None,
-            executor: Some("deepseek-flash".to_owned()),
-            executor_thinking: Some("max".to_owned()),
-            engine: Some("dsh".to_owned()),
-            image: None,
-        };
-        let response = super::start_session(
-            axum::extract::State(Arc::clone(&state)),
-            axum::Json(request),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK, "{mode}");
-        let mut args = std::env::var_os("TRIAGE_BUGHUNT_1792294661_TMUX_LOG").unwrap();
-        args.push(".args");
-        let calls = std::fs::read_to_string(&args).unwrap();
-        let window = calls
-            .lines()
-            .rfind(|line| line.starts_with("new-window"))
-            .unwrap();
-        assert!(
-            window.contains("--model=@plan --thinking=xhigh"),
-            "{window}"
-        );
-        assert!(
-            window.contains("--config") && !window.contains("--plan-yolo"),
-            "{window}"
-        );
-        let tag = calls
-            .lines()
-            .rfind(|line| line.starts_with("set-option -p -t") && line.contains("@triage_dsh_into"))
-            .unwrap();
-        assert!(
-            tag.ends_with(&format!(
-                r#"@triage_dsh_into ["deepseek-v4-pro",null,{auto}]"#
-            )),
-            "{tag}"
-        );
-    }
-}
 
 // An Org heading or a mail thread sent from Emacs opens Triage Dispatch. A request with a note
 // dispatches its prompt as context in the mode and task it names.
@@ -729,7 +669,7 @@ async fn new_session_plan_into_applies_effort_to_default_execution_model() {
 #[test]
 fn an_answer_request_takes_an_image_beside_its_answer() {
     let request: super::AnswerRequest = serde_json::from_str(
-        r#"{"option":1,"note":"look","image":{"media_type":"image/png","data":"abc","name":"shot.png"}}"#,
+        r#"{"option":1,"note":"look","image":{"media_type":"image/png","data":"abc"}}"#,
     )
     .unwrap();
     assert_eq!(request.answer.option, Some(1));
@@ -737,7 +677,18 @@ fn an_answer_request_takes_an_image_beside_its_answer() {
     let image = request.image.unwrap();
     assert_eq!(image.media_type, "image/png");
     assert_eq!(image.data, "abc");
-    assert_eq!(image.name.as_deref(), Some("shot.png"));
+}
+
+#[tokio::test]
+async fn models_refuse_the_retired_dsh_engine() {
+    let directory = TestDir::new("triage-models-dsh");
+    let daemon_state = state(Db::open(&directory.0.join("triage.sqlite")).unwrap(), None);
+    let response = super::models(
+        axum::extract::State(daemon_state),
+        axum::extract::Query(super::ModelsQuery { engine: Some("dsh".to_owned()) }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -770,7 +721,6 @@ async fn new_session_stores_an_image_and_hands_it_to_omp() {
         image: Some(super::ImageRequest {
             media_type: "image/png".to_owned(),
             data: base64::engine::general_purpose::STANDARD.encode(PNG),
-            name: Some("shot.png".to_owned()),
         }),
     };
     let response =
@@ -810,7 +760,6 @@ async fn new_session_stores_an_image_and_hands_it_to_omp() {
         image: Some(super::ImageRequest {
             media_type: "image/png".to_owned(),
             data: "not base64".to_owned(),
-            name: None,
         }),
     };
     let bad_state = state(Db::open(&directory.0.join("second.sqlite")).unwrap(), None);
@@ -3182,172 +3131,11 @@ fn pane_directories_list_each_directory_once_most_shared_first() {
     );
 }
 
-/// A host file for a bridge that answers one model catalog and nothing else.
-async fn dsh_catalog_host(catalog: serde_json::Value) -> (TestDir, PathBuf) {
-    let app = axum::Router::new().route(
-        "/v1/models",
-        axum::routing::get(move || {
-            let catalog = catalog.clone();
-            async move { axum::Json(catalog) }
-        }),
-    );
-    let (address, _server) = start_http_server_with_router(app).await;
-    let dir = TestDir::new("triage-dsh-catalog");
-    let host = dir.0.join("dsh-host.json");
-    std::fs::write(
-        &host,
-        serde_json::json!({"api": format!("http://{address}"), "secret": "s3cret", "pid": 1})
-            .to_string(),
-    )
-    .unwrap();
-    (dir, host)
-}
 
-fn dsh_models_state(db: Db, host: PathBuf, model: Option<&str>) -> Arc<AppState> {
-    state_with(
-        db,
-        crate::cards::Launch {
-            engine: crate::cards::Engine::Dsh,
-            dsh_host: Some(host),
-            model: model.map(str::to_owned),
-            ..crate::cards::Launch::default()
-        },
-    )
-}
 
-#[tokio::test]
-async fn dsh_models_follow_the_host_catalog() {
-    let (_dir, host) = dsh_catalog_host(serde_json::json!({
-        "default": "opencode-go/deepseek-v4.1-flash",
-        "models": [
-            {"provider": "opencode-go", "model": "deepseek-v4.1-flash",
-             "selector": "opencode-go/deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash",
-             "efforts": ["off", "low", "high", "max"]},
-            {"provider": "opencode-go", "model": "beam-free",
-             "selector": "opencode-go/beam-free", "name": "Beam Free", "efforts": []}
-        ]
-    }))
-    .await;
-    let db = Db::open(Path::new(":memory:")).unwrap();
-    let response = super::models(
-        axum::extract::State(dsh_models_state(db, host, None)),
-        axum::extract::Query(super::ModelsQuery {
-            engine: Some("dsh".to_owned()),
-        }),
-    )
-    .await;
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(parsed["default_mode"], "goal");
-    assert_eq!(
-        parsed["thinking"],
-        serde_json::json!(["off", "low", "high", "max"])
-    );
-    let selectors: Vec<&str> = parsed["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|model| model["selector"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        selectors,
-        ["opencode-go/deepseek-v4.1-flash", "opencode-go/beam-free"]
-    );
-    let names: Vec<&str> = parsed["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|model| model["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["DeepSeek V4.1 Flash", "Beam Free"]);
-    // The efforts ride along, so a picker never offers a level dsh would refuse.
-    assert_eq!(
-        parsed["models"][0]["efforts"],
-        serde_json::json!(["off", "low", "high", "max"])
-    );
-    assert_eq!(parsed["models"][1]["efforts"], serde_json::json!([]));
-}
 
-#[tokio::test]
-async fn dsh_models_keep_a_daemon_model_the_host_offers() {
-    let (_dir, host) = dsh_catalog_host(serde_json::json!({
-        "default": "opencode-go/deepseek-v4.1-flash",
-        "models": [
-            {"provider": "opencode-go", "model": "deepseek-v4.1-flash",
-             "selector": "opencode-go/deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash"},
-            {"provider": "opencode-go", "model": "beam-free",
-             "selector": "opencode-go/beam-free", "name": "Beam Free"}
-        ]
-    }))
-    .await;
-    let db = Db::open(Path::new(":memory:")).unwrap();
-    let response = super::models(
-        axum::extract::State(dsh_models_state(db, host, Some("opencode-go/beam-free"))),
-        axum::extract::Query(super::ModelsQuery {
-            engine: Some("dsh".to_owned()),
-        }),
-    )
-    .await;
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(parsed["default"], "opencode-go/beam-free");
-}
 
-#[tokio::test]
-async fn dsh_models_drop_a_daemon_model_the_host_no_longer_offers() {
-    let (_dir, host) = dsh_catalog_host(serde_json::json!({
-        "default": "opencode-go/deepseek-v4.1-flash",
-        "models": [
-            {"provider": "opencode-go", "model": "deepseek-v4.1-flash",
-             "selector": "opencode-go/deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash"}
-        ]
-    }))
-    .await;
-    let db = Db::open(Path::new(":memory:")).unwrap();
-    let response = super::models(
-        axum::extract::State(dsh_models_state(
-            db,
-            host,
-            Some("deepseek-official/deepseek-flash"),
-        )),
-        axum::extract::Query(super::ModelsQuery {
-            engine: Some("dsh".to_owned()),
-        }),
-    )
-    .await;
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(parsed["default"], "opencode-go/deepseek-v4.1-flash");
-}
 
-#[tokio::test]
-async fn dsh_models_are_empty_without_a_host() {
-    let dir = TestDir::new("triage-dsh-nohost");
-    let db = Db::open(Path::new(":memory:")).unwrap();
-    let response = super::models(
-        axum::extract::State(dsh_models_state(db, dir.0.join("missing.json"), None)),
-        axum::extract::Query(super::ModelsQuery {
-            engine: Some("dsh".to_owned()),
-        }),
-    )
-    .await;
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(parsed["models"], serde_json::json!([]));
-    assert!(parsed["default"].is_null());
-    assert_eq!(
-        parsed["thinking"],
-        serde_json::json!(["off", "low", "high", "max"])
-    );
-}
 
 #[tokio::test]
 async fn models_refuse_an_unknown_engine() {
@@ -3400,18 +3188,6 @@ async fn omp_and_ompsdk_models_name_the_daemon_model_and_level() {
     }
 }
 
-#[test]
-fn engine_switch_drops_the_daemon_model_and_keeps_a_requested_thinking_level() {
-    let mut launch = crate::cards::Launch {
-        model: Some("@smol".to_owned()),
-        thinking: Some("low".to_owned()),
-        ..crate::cards::Launch::default()
-    };
-    super::apply_launch_choices(&mut launch, Some("dsh"), None, Some("high")).unwrap();
-    assert_eq!(launch.engine, crate::cards::Engine::Dsh);
-    assert_eq!(launch.model, None);
-    assert_eq!(launch.thinking.as_deref(), Some("high"));
-}
 
 #[test]
 fn engine_switch_between_omp_and_ompsdk_keeps_the_daemon_model_and_level() {
@@ -3436,179 +3212,11 @@ fn engine_switch_refuses_an_unknown_engine() {
     assert_eq!(launch.engine, crate::cards::Engine::Omp);
 }
 
-#[tokio::test]
-async fn dsh_session_refuses_an_omp_model_selector() {
-    let directory = TestDir::new("triage-dsh-session-model");
-    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
-    let (address, server) = start_http_server(state(db, None)).await;
-    let response = http_request(
-        address,
-        "POST",
-        "/v1/sessions",
-        r#"{"prompt":"Reply pong.","engine":"dsh","model":"@smol"}"#,
-    )
-    .await;
-    assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    assert_eq!(response.body["error"], "unknown dsh model @smol");
-    assert!(!directory.0.join("briefs").exists());
-    server.abort();
-}
 
-/// A dsh bridge that holds every launch for `delay` and then answers `reply`. It lists no
-/// sessions, so a tracker tick against it is harmless.
-async fn slow_launch_bridge(
-    delay: std::time::Duration,
-    reply: (StatusCode, serde_json::Value),
-) -> (TestDir, PathBuf, Arc<std::sync::atomic::AtomicUsize>) {
-    let launches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted = Arc::clone(&launches);
-    let app = axum::Router::new()
-        .route(
-            "/v1/sessions",
-            axum::routing::get(|| async {
-                axum::Json(serde_json::json!({"pid": 4242, "items": [], "planDecisions": true}))
-            }),
-        )
-        .route(
-            "/v1/pending",
-            axum::routing::get(|| async {
-                axum::Json(serde_json::json!({"pid": 4242, "items": []}))
-            }),
-        )
-        .route(
-            "/v1/launch",
-            axum::routing::post(move || {
-                let reply = reply.clone();
-                let counted = Arc::clone(&counted);
-                async move {
-                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    tokio::time::sleep(delay).await;
-                    (reply.0, axum::Json(reply.1))
-                }
-            }),
-        );
-    let (address, _server) = start_http_server_with_router(app).await;
-    let dir = TestDir::new("triage-slow-launch");
-    let host = dir.0.join("dsh-host.json");
-    std::fs::write(
-        &host,
-        serde_json::json!({"api": format!("http://{address}"), "secret": "s3cret", "pid": 4242})
-            .to_string(),
-    )
-    .unwrap();
-    (dir, host, launches)
-}
 
-fn dsh_launch_state(db: Db, host: PathBuf) -> Arc<AppState> {
-    state_with(
-        db,
-        crate::cards::Launch {
-            engine: crate::cards::Engine::Dsh,
-            dsh_host: Some(host),
-            ..crate::cards::Launch::default()
-        },
-    )
-}
 
-#[tokio::test]
-async fn new_session_answers_starting_before_a_slow_launch_finishes() {
-    let (dir, host, launches) = slow_launch_bridge(
-        std::time::Duration::from_secs(5),
-        (
-            StatusCode::OK,
-            serde_json::json!({"sessionId": "session-slow"}),
-        ),
-    )
-    .await;
-    let db = Db::open(&dir.0.join("triage.sqlite")).unwrap();
-    let state = dsh_launch_state(db, host);
-    let (address, server) = start_http_server(Arc::clone(&state)).await;
-    let started = std::time::Instant::now();
-    let response = http_request(
-        address,
-        "POST",
-        "/v1/sessions",
-        r#"{"prompt":"Reply pong.","engine":"dsh"}"#,
-    )
-    .await;
-    let elapsed = started.elapsed();
-    assert_eq!(response.status, StatusCode::ACCEPTED);
-    assert_eq!(response.body["ok"], true);
-    assert_eq!(response.body["starting"], true);
-    assert!(
-        elapsed < std::time::Duration::from_secs(4),
-        "Start waited for the launch: {elapsed:?}"
-    );
-    assert_eq!(launches.load(std::sync::atomic::Ordering::SeqCst), 1);
-    server.abort();
-}
 
-#[tokio::test]
-async fn new_session_answers_the_pane_a_fast_launch_returns() {
-    let (dir, host, _launches) = slow_launch_bridge(
-        std::time::Duration::ZERO,
-        (
-            StatusCode::OK,
-            serde_json::json!({"sessionId": "session-fast"}),
-        ),
-    )
-    .await;
-    let db = Db::open(&dir.0.join("triage.sqlite")).unwrap();
-    let state = dsh_launch_state(db, host);
-    let (address, server) = start_http_server(Arc::clone(&state)).await;
-    let response = http_request(
-        address,
-        "POST",
-        "/v1/sessions",
-        r#"{"prompt":"Reply pong.","engine":"dsh"}"#,
-    )
-    .await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.body["pane"], "dsh:session-fast");
-    server.abort();
-}
 
-#[tokio::test]
-async fn a_launch_that_fails_after_start_lands_in_the_inbox() {
-    let (dir, host, _launches) = slow_launch_bridge(
-        std::time::Duration::from_secs(3),
-        (
-            StatusCode::BAD_GATEWAY,
-            serde_json::json!({"error": "dsh bridge unreachable: connection reset by peer"}),
-        ),
-    )
-    .await;
-    let db = Db::open(&dir.0.join("triage.sqlite")).unwrap();
-    let state = dsh_launch_state(db, host);
-    let (address, server) = start_http_server(Arc::clone(&state)).await;
-    let response = http_request(
-        address,
-        "POST",
-        "/v1/sessions",
-        r#"{"prompt":"Reply pong.","engine":"dsh"}"#,
-    )
-    .await;
-    assert_eq!(response.status, StatusCode::ACCEPTED);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        let queued = state.db.queue(crate::events::now_ms()).unwrap();
-        if let Some(card) = queued
-            .iter()
-            .find(|card| card.title == "Could not start the session")
-        {
-            let body = card.body.as_deref().unwrap_or_default();
-            assert!(body.contains("connection reset by peer"), "{body}");
-            assert!(body.contains("Reply pong."), "{body}");
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "no launch failure card in the inbox"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    server.abort();
-}
 
 #[tokio::test]
 async fn new_session_refuses_a_bad_mode_before_it_waits_for_the_launch() {
@@ -3635,36 +3243,7 @@ async fn new_session_refuses_a_bad_mode_before_it_waits_for_the_launch() {
     server.abort();
 }
 
-#[tokio::test]
-async fn dsh_send_refuses_a_command_prefix_before_reaching_the_bridge() {
-    let db = Db::open(Path::new(":memory:")).unwrap();
-    let launch = crate::cards::Launch {
-        engine: crate::cards::Engine::Dsh,
-        ..crate::cards::Launch::default()
-    };
-    let (address, server) = start_http_server(state_with(db, launch)).await;
-    let response = http_request(address, "POST", "/v1/dsh/x/send", r#"{"text":"/goal x"}"#).await;
-    assert_eq!(response.status, StatusCode::CONFLICT);
-    assert_eq!(
-        response.body["error"],
-        "text starts with a blocked command prefix"
-    );
-    server.abort();
-}
 
-#[tokio::test]
-async fn dsh_open_without_a_host_says_dsh_is_not_running() {
-    let db = Db::open(Path::new(":memory:")).unwrap();
-    let launch = crate::cards::Launch {
-        engine: crate::cards::Engine::Dsh,
-        ..crate::cards::Launch::default()
-    };
-    let (address, server) = start_http_server(state_with(db, launch)).await;
-    let response = http_request(address, "POST", "/v1/dsh/open", "{}").await;
-    assert_eq!(response.status, StatusCode::CONFLICT);
-    assert_eq!(response.body["error"], "dsh is not running");
-    server.abort();
-}
 
 #[tokio::test]
 async fn cli_route_refuses_cards_without_an_ompsdk_session() {

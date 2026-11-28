@@ -1,5 +1,5 @@
 //! Images the inbox attaches to a prompt: stored once on the daemon, then handed to the engine
-//! natively (an `@` reference for omp, an encoded attachment for dsh).
+//! natively (an `@` reference for omp, an encoded attachment for ompsdk).
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -14,22 +14,9 @@ pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 pub struct Upload {
     /// Absolute path of the saved copy, which omp takes as an `@` reference.
     pub path: PathBuf,
-    /// Canonical base64 of the bytes, which dsh takes as an encoded attachment.
+    /// Canonical base64 of the bytes, which ompsdk takes as an encoded attachment.
     pub base64: String,
     pub media_type: String,
-    /// The display name the session sees. Never a path.
-    pub name: String,
-}
-
-impl Upload {
-    /// The image block a dsh launch or prompt carries.
-    pub fn dsh_image(&self) -> serde_json::Value {
-        serde_json::json!({
-            "mediaType": self.media_type,
-            "data": self.base64,
-            "name": self.name,
-        })
-    }
 }
 
 /// Save an encoded image under `<db file directory>/uploads` and return it. The declared type
@@ -38,7 +25,6 @@ pub fn store(
     db_file: &Path,
     media_type: &str,
     data: &str,
-    name: Option<&str>,
 ) -> Result<Upload, String> {
     let media_type = media_type.trim().to_ascii_lowercase();
     let extension = match media_type.as_str() {
@@ -69,7 +55,6 @@ pub fn store(
     Ok(Upload {
         path,
         base64: STANDARD.encode(&bytes),
-        name: display_name(name, extension),
         media_type,
     })
 }
@@ -133,17 +118,6 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// The original file name when it has one, else a name from the type. Only the base name is
-/// kept and control characters are dropped; the name is display-only.
-fn display_name(name: Option<&str>, extension: &str) -> String {
-    let base = name
-        .map(|name| name.rsplit(['/', '\\']).next().unwrap_or_default())
-        .map(|name| name.chars().filter(|c| !c.is_control()).take(80).collect::<String>())
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty());
-    base.unwrap_or_else(|| format!("image.{extension}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,28 +146,21 @@ mod tests {
         }
     }
 
-    fn store_png(scratch: &Scratch, name: Option<&str>) -> Upload {
-        store(
-            &scratch.0.join("triage.db"),
-            "IMAGE/PNG",
-            &STANDARD.encode(PNG),
-            name,
-        )
-        .unwrap()
+    fn store_png(scratch: &Scratch) -> Upload {
+        store(&scratch.0.join("triage.db"), "IMAGE/PNG", &STANDARD.encode(PNG)).unwrap()
     }
 
     #[test]
     fn a_png_is_saved_privately_and_canonicalized() {
         let scratch = Scratch::new();
-        let upload = store_png(&scratch, Some("/tmp/shots/../shot.png"));
+        let upload = store_png(&scratch);
         assert_eq!(upload.media_type, "image/png");
-        assert_eq!(upload.name, "shot.png");
         assert_eq!(fs::read(&upload.path).unwrap(), PNG);
         assert!(upload.path.starts_with(scratch.0.join("uploads")));
         assert_eq!(
             STANDARD.decode(&upload.base64).unwrap(),
             PNG,
-            "the dsh copy is canonical base64"
+            "the ompsdk copy is canonical base64"
         );
         #[cfg(unix)]
         {
@@ -206,22 +173,15 @@ mod tests {
     }
 
     #[test]
-    fn a_name_without_a_file_part_falls_back_to_the_type() {
-        let scratch = Scratch::new();
-        assert_eq!(store_png(&scratch, None).name, "image.png");
-        assert_eq!(store_png(&scratch, Some("   ")).name, "image.png");
-    }
-
-    #[test]
     fn bad_bytes_or_a_bad_type_are_refused() {
         let scratch = Scratch::new();
         let db = scratch.0.join("triage.db");
         let png = STANDARD.encode(PNG);
-        assert!(store(&db, "image/svg+xml", &png, None).is_err());
-        assert!(store(&db, "image/png", "not base64", None).is_err());
-        assert!(store(&db, "image/png", &STANDARD.encode(b"not an image"), None).is_err());
-        assert!(store(&db, "image/webp", &png, None).is_err());
-        assert!(store(&db, "image/jpeg", &png, None).is_err());
-        assert!(store(&db, "image/png", &"A".repeat(MAX_BYTES / 3 * 4 + 9), None).is_err());
+        assert!(store(&db, "image/svg+xml", &png).is_err());
+        assert!(store(&db, "image/png", "not base64").is_err());
+        assert!(store(&db, "image/png", &STANDARD.encode(b"not an image")).is_err());
+        assert!(store(&db, "image/webp", &png).is_err());
+        assert!(store(&db, "image/jpeg", &png).is_err());
+        assert!(store(&db, "image/png", &"A".repeat(MAX_BYTES / 3 * 4 + 9)).is_err());
     }
 }

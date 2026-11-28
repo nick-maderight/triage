@@ -2,7 +2,6 @@
 //! Binds pane snapshots to the store and executes the user's answers.
 
 use crate::db::Db;
-use crate::dsh;
 use crate::events::{self, AnswerReq, Card, CardOption, CardQuestion, Kind, Source, Star, Swipe};
 use crate::omp::{self, PaneState};
 use crate::ompsdk;
@@ -15,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-mod dsh_track;
 mod ompsdk_track;
 
 pub use ompsdk_track::Memo as OmpsdkMemo;
@@ -50,7 +48,7 @@ pub struct Tracker {
     /// Launch commands already relaunched once after a no-model start. A repeat start of the same
     /// command raises a card instead (see `recover_no_model_launch`).
     relaunched: HashSet<String>,
-    /// Sessions with missing replies, keyed by pane id or `dsh:<session id>`.
+    /// Sessions with missing replies, keyed by pane id.
     /// One taken request per cooldown window prevents report prompts from looping.
     /// One request per session per daemon run prevents report prompts from looping.
     chased: HashMap<String, Chase>,
@@ -60,10 +58,6 @@ pub struct Tracker {
     startup: HashMap<String, Startup>,
     /// Pane id -> the launch command its window runs, so a watched pane is claimed once.
     startup_panes: HashMap<String, String>,
-    /// The host pid, retry time and per-session change marks of the dsh bridge poll.
-    dsh: dsh_track::Memo,
-    /// The dsh workspaces whose sessions triage does not track.
-    dsh_ignore: crate::dsh::Ignore,
     #[cfg(test)]
     pending_ask_reads: usize,
     #[cfg(test)]
@@ -155,8 +149,6 @@ impl Tracker {
             chased: HashMap::new(),
             startup: HashMap::new(),
             startup_panes: HashMap::new(),
-            dsh: dsh_track::Memo::default(),
-            dsh_ignore: crate::dsh::Ignore::default(),
             #[cfg(test)]
             pending_ask_reads: 0,
             #[cfg(test)]
@@ -164,21 +156,16 @@ impl Tracker {
         })
     }
 
-    /// Leave the sessions of the ignored dsh workspaces out of the inbox.
-    pub fn set_dsh_ignore(&mut self, ignore: crate::dsh::Ignore) {
-        self.dsh_ignore = ignore;
-    }
-
     /// Ask a session for the report its reply still owes. A session owes one per brief, or one
     /// in total when it had no brief. A later reply to a message the user typed owes none and
     /// reads `Reply`, which this never asks. Definite refusals retry after a cooldown. The card
     /// stays queued until a report replaces it.
-    pub fn chase_missing_reports(&mut self, db: &Db, launch: &Launch) -> TickReport {
-        self.chase_missing_reports_at(db, launch, crate::events::now_ms())
+    pub fn chase_missing_reports(&mut self, db: &Db) -> TickReport {
+        self.chase_missing_reports_at(db, crate::events::now_ms())
     }
 
     /// Retry report requests after a definite refusal, using caller time for deterministic tests.
-    pub(super) fn chase_missing_reports_at(&mut self, db: &Db, launch: &Launch, now: i64) -> TickReport {
+    pub(super) fn chase_missing_reports_at(&mut self, db: &Db, now: i64) -> TickReport {
         let Ok(cards) = db.queue(now) else {
             return TickReport { written: 0 };
         };
@@ -204,7 +191,7 @@ impl Tracker {
             {
                 continue;
             }
-            let result = ask_for_report(db, &card, launch);
+            let result = ask_for_report(db, &card);
             let retry = self.chased.entry(key).or_default();
             let first_probe = retry.probed_ms == 0;
             retry.probed_ms = now;
@@ -827,13 +814,10 @@ fn pane_lock(db: &Db, pane: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
     db.answer_lock(&format!("pane:{pane}"))
 }
 
-/// The lock a card action takes first, keyed by the card's dsh or ompsdk session or else its pane.
+/// The lock a card action takes first, keyed by the card's ompsdk session or else its pane.
 fn target_lock(db: &Db, card: &Card) -> Option<std::sync::Arc<std::sync::Mutex<()>>> {
-    let session = dsh::session_id(card)
-        .map(|sid| format!("dsh:{sid}"))
-        .or_else(|| ompsdk::session_id(card).map(|sid| format!("ompsdk:{sid}")));
-    match session {
-        Some(key) => Some(db.answer_lock(&key)),
+    match ompsdk::session_id(card) {
+        Some(sid) => Some(db.answer_lock(&format!("ompsdk:{sid}"))),
         None => card.source.pane.as_deref().map(|pane| pane_lock(db, pane)),
     }
 }
@@ -1011,8 +995,7 @@ fn answer_start(req: &AnswerReq, engine: Engine) -> Result<Start<'_>, String> {
 /// The session's final report comes back as an info card through the tracker. `start` says how
 /// the session starts, and a plan-into start names the execution model its approved plan goes
 /// to. `task` picks the direction the brief carries. `new_window` opens an omp window for the
-/// brief instead of typing it into the card's waiting pane. A dsh card keeps its own session
-/// whatever the flag says.
+/// brief instead of typing it into the card's waiting pane.
 #[allow(clippy::too_many_arguments)]
 pub fn dispatch(
     db: &Db,
@@ -1037,7 +1020,7 @@ pub fn dispatch(
     }
     let path = write_brief(
         db,
-        dispatch_brief(card, start, task, note, workspace_workdir(launch, &workdir(&card.source.cwd)?)),
+        dispatch_brief(card, start, task, note),
     )?;
     let pane = launch_brief(db, card, launch, &path, start, image, new_window)?;
     let label = launch_label(start, task);
@@ -1081,8 +1064,7 @@ pub fn dispatch(
 /// closes the window when the pane was its only one. The pane goes first, so a failed kill
 /// leaves the card queued. Reason `closed %N`. A card with no pane, or whose pane tmux no
 /// longer finds, is acknowledged exactly like a plain ack, because there is nothing to close.
-/// A dsh card cancels its session instead and resolves that session's other cards with it.
-pub fn close(db: &Db, card: &Card, note: Option<&str>, launch: &Launch) -> Result<(), String> {
+pub fn close(db: &Db, card: &Card, note: Option<&str>) -> Result<(), String> {
     let target_mutex = target_lock(db, card);
     let _target_guard = target_mutex.as_ref().map(|mutex| mutex.lock().unwrap());
     let answer_lock = db.answer_lock(&card.id);
@@ -1093,9 +1075,6 @@ pub fn close(db: &Db, card: &Card, note: Option<&str>, launch: &Launch) -> Resul
         .and_then(|(_, swipe)| swipe);
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
-    }
-    if let Some(sid) = dsh::session_id(card) {
-        return dsh_track::close(db, card, sid, note, launch);
     }
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::close(db, card, sid, note);
@@ -1144,9 +1123,8 @@ fn report_request(db: &Db) -> Result<String, String> {
 }
 
 /// Type the request for the final report into the card's waiting pane and resolve the card.
-/// A dsh card asks its session instead. Only an idle session takes the request.
 pub fn request_report(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
-    if dsh::session_id(card).is_none() && ompsdk::session_id(card).is_none() && card.source.pane.is_none() {
+    if ompsdk::session_id(card).is_none() && card.source.pane.is_none() {
         return Err("card has no pane".to_owned());
     }
     let target_mutex = target_lock(db, card);
@@ -1160,13 +1138,10 @@ pub fn request_report(db: &Db, card: &Card, launch: &Launch) -> Result<(), Strin
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
     }
-    if let Some(sid) = dsh::session_id(card) {
-        return dsh_track::request_report(db, card, sid, launch);
-    }
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::request_report(db, card, sid, launch);
     }
-    ask_for_report(db, card, launch)?;
+    ask_for_report(db, card)?;
     let pane = card.source.pane.as_deref().unwrap_or_default();
     if record_swipe(db, &card.id, "done", None, Some("Request final report".to_owned()), None, Some(format!("report requested {pane}"))) {
         Ok(())
@@ -1197,31 +1172,14 @@ const CHASE_WINDOW_MS: i64 = 10 * 60 * 1000;
 const CHASE_PROBE_MS: i64 = 30_000;
 
 
-/// The session a card can ask for its final report is the dsh session the card came from, or
-/// its tmux pane.
+/// The tmux pane a card's session can be asked for its final report in.
 fn ask_key(card: &Card) -> Option<String> {
-    dsh::session_id(card)
-        .map(|sid| format!("dsh:{sid}"))
-        .or_else(|| card.source.pane.clone())
+    card.source.pane.clone()
 }
 /// Ask the card's session for the final report without changing the card. An omp pane must be
-/// waiting. A dsh session must be idle. Anything else refuses and sends nothing.
-fn ask_for_report(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
+/// waiting. Anything else refuses and sends nothing.
+fn ask_for_report(db: &Db, card: &Card) -> Result<(), String> {
     let request = report_request(db)?;
-    if let Some(sid) = dsh::session_id(card) {
-        let host = launch.dsh_host.as_deref();
-        let state_client = dsh::connect(host, dsh::TICK_TIMEOUT)
-            .map_err(|error| format!("report state: {error}"))?;
-        let state = state_client.state(sid)
-            .map_err(|error| format!("report state: {error}"))?;
-        if state.running || !state.pending_input.is_empty() {
-            return Err("session is busy".to_owned());
-        }
-        let prompt_client = dsh::connect(host, dsh::ACTION_TIMEOUT)
-            .map_err(|error| format!("report state: {error}"))?;
-        return prompt_client.prompt(sid, &request, None)
-            .map_err(|error| format!("report prompt: {error}"));
-    }
     let pane = card.source.pane.as_deref().ok_or_else(|| "card has no pane".to_owned())?;
     let panes = tmux::list_panes().map_err(|error| format!("report state: {error}"))?;
     if !panes.iter().any(|candidate| candidate.id == pane && omp::classify(&candidate.title) == PaneState::Waiting) {
@@ -1283,11 +1241,10 @@ fn session_id(path: &str) -> Option<String> {
     uuid::Uuid::parse_str(id).ok().map(|_| id.to_owned())
 }
 
-/// Launch a session from free text. Returns the new omp pane id, or `dsh:<sid>` for a dsh session.
+/// Launch a session from free text. Returns the new omp pane id, or `ompsdk:<sid>` for an ompsdk session.
 /// The session's asks and final report reach the inbox through the tracker like any other pane.
 /// A plan launch starts in read-only plan mode and a plan-into launch hands its plan to the
-/// execution model without review. A dsh plan runs as an omp plan launch through
-/// `Launch::dsh_planner`, so a dsh session only ever starts in goal mode. Every other session
+/// execution model without review. Every other session
 /// starts in goal mode with an objective that names the brief. `task` picks the direction the
 /// brief carries.
 pub fn start_session(
@@ -1299,8 +1256,8 @@ pub fn start_session(
     task: Task,
     image: Option<&Upload>,
 ) -> Result<String, String> {
-    launch_text(db, prompt, cwd, launch, start, image, |workdir| {
-        session_brief(prompt, start, task, workdir)
+    launch_text(db, prompt, cwd, launch, start, image, || {
+        session_brief(prompt, start, task)
     })
 }
 
@@ -1318,13 +1275,12 @@ pub fn dispatch_context(
     start: Start,
     image: Option<&Upload>,
 ) -> Result<String, String> {
-    launch_text(db, context, cwd, launch, start, image, |workdir| {
-        context_brief(context, start, task, note, workdir)
+    launch_text(db, context, cwd, launch, start, image, || {
+        context_brief(context, start, task, note)
     })
 }
 
-/// Launch a brief written from free text in a new omp window or dsh session. `brief` writes it
-/// from the working directory a dsh workspace session must move to.
+/// Launch a brief written from free text in a new omp window or ompsdk session.
 fn launch_text(
     db: &Db,
     text: &str,
@@ -1332,26 +1288,17 @@ fn launch_text(
     launch: &Launch,
     start: Start,
     image: Option<&Upload>,
-    brief: impl FnOnce(Option<String>) -> String,
+    brief: impl FnOnce() -> String,
 ) -> Result<String, String> {
     if text.trim().is_empty() {
         return Err("prompt is empty".to_owned());
-    }
-    if launch.engine == Engine::Dsh {
-        if start != Start::Goal {
-            return Err("a dsh session starts in goal mode".to_owned());
-        }
-        engine_flags(Engine::Dsh, launch.model.as_deref(), launch.thinking.as_deref())?;
-        let path = write_brief(db, brief(workspace_workdir(launch, cwd)))?;
-        let title = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
-        return dsh_track::launch_new(launch, cwd, &path, title, image);
     }
     if launch.engine == Engine::Ompsdk {
         launch_flags(launch.model.as_deref(), launch.thinking.as_deref())?;
         if let Start::PlanInto(executor, effort) = start {
             plan_into_choices(executor, effort)?;
         }
-        let path = write_brief(db, brief(None))?;
+        let path = write_brief(db, brief())?;
         let title = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
         return ompsdk_track::launch_new(db, launch, cwd, &path, start, image, title);
     }
@@ -1360,12 +1307,12 @@ fn launch_text(
     if let Start::PlanInto(executor, effort) = start {
         plan_into_choices(executor, effort)?;
     }
-    let path = write_brief(db, brief(None))?;
+    let path = write_brief(db, brief())?;
     let command = omp_command(
         &path,
         launch.model.as_deref(),
         launch.thinking.as_deref(),
-        omp_start(launch, start),
+        start,
         image,
     )?;
     open_window(launch, cwd, &command)
@@ -1401,8 +1348,7 @@ fn brief_opening(brief: &Path) -> Result<String, String> {
     ))
 }
 
-/// An info card's dsh brief always goes to its session, which only takes goal briefs. For omp,
-/// type into the source pane only when it waits for input. Otherwise open a new omp window in
+/// For omp, type into the source pane only when it waits for input. Otherwise open a new omp window in
 /// the daemon's launch session and never take a window another launch left behind. A new
 /// window starts in omp goal mode with an objective that names the brief, except a plan
 /// dispatch, which starts in read-only plan mode, and a plan-into dispatch, which runs
@@ -1419,24 +1365,16 @@ fn launch_brief(
     image: Option<&Upload>,
     new_window: bool,
 ) -> Result<String, String> {
-    if launch.engine == Engine::Dsh {
-        if start != Start::Goal {
-            return Err("a dsh session starts in goal mode".to_owned());
-        }
-        return dsh_track::launch_brief(card, launch, brief, image);
-    }
     if launch.engine == Engine::Ompsdk {
         return ompsdk_track::launch_brief(db, card, launch, brief, start, image);
     }
     // Only a pane that finished its turn takes typed text. A plan review also reads as waiting,
     // where a typed brief would run as overlay keys. An ask or a plan card opens a window for
     // that reason. Plan into opens one as well, because only launch flags turn plan-yolo on.
-    // A dsh plan opens one too, because approval closes the planner's pane.
     let source = card.source.pane.as_deref().filter(|_| {
         card.kind == Kind::Info
             && !new_window
             && !matches!(start, Start::PlanInto(..))
-            && launch.dsh_into.is_none()
     });
     if let Some(pane) = source {
         let waiting = tmux::list_panes()
@@ -1454,26 +1392,16 @@ fn launch_brief(
         brief,
         launch.model.as_deref(),
         launch.thinking.as_deref(),
-        omp_start(launch, start),
+        start,
         image,
     )?;
     open_window(launch, &workdir(&card.source.cwd)?, &command)
 }
 
-/// Open an omp window on `command`. A dsh plan's planner window carries the dsh choice on its
-/// pane. A window that cannot take the tag is closed, because an untagged planner would carry
-/// the plan out in omp.
+/// Open an omp window on `command`.
 fn open_window(launch: &Launch, cwd: &str, command: &str) -> Result<String, String> {
     let session = launch.session.as_deref().unwrap_or(DEFAULT_SESSION);
-    let pane = tmux::new_window(session, cwd, command).map_err(|error| error.to_string())?;
-    let Some(into) = launch.dsh_into.as_deref() else {
-        return Ok(pane);
-    };
-    if let Err(error) = tmux::set_dsh_into(&pane, into) {
-        let _ = tmux::kill_pane(&pane);
-        return Err(error.to_string());
-    }
-    Ok(pane)
+    tmux::new_window(session, cwd, command).map_err(|error| error.to_string())
 }
 
 /// Type a brief into a waiting omp pane, turning plan mode on first for a plan brief. The
@@ -1911,9 +1839,6 @@ fn recover_no_model_launch(db: &Db, pane: &tmux::Pane, relaunched: &mut HashSet<
     if relaunched.insert(command.clone()) {
         return match tmux::new_window(&pane.session, &pane.cwd, &command) {
             Ok(new_pane) => {
-                if let Ok(Some(into)) = tmux::dsh_into(&pane.id) {
-                    let _ = tmux::set_dsh_into(&new_pane, &into);
-                }
                 eprintln!("triage: {} started without a model; relaunched as {new_pane}", pane.id);
                 let _ = tmux::kill_pane(&pane.id);
                 true
@@ -2181,7 +2106,7 @@ fn pane_trail(db: &Db, pane: &tmux::Pane) -> (Star, bool) {
     pane.pty_born_ms().map_or((Star::default(), false), |born| trail(db, &pane.id, born))
 }
 
-/// The launch trail of `key`, a pane id or `dsh:<sid>`, from launches at or after `since` ms.
+/// The launch trail of `key`, a pane id or an `ompsdk:<sid>` key, from launches at or after `since` ms.
 fn trail(db: &Db, key: &str, since: i64) -> (Star, bool) {
     let Some((origin, swipe)) = db.pane_launch_since(key, since).ok().flatten() else {
         return (Star::default(), false);
@@ -2232,7 +2157,7 @@ fn reply_key(id: &str) -> Option<(&str, &str)> {
 /// each tmux server and cards outlive their pane, so the transcript, not the pane id,
 /// names the session a card came from. A card of the same reply under another pane id
 /// is left to `reply_has_card`. A card an earlier pane with this id raised before the
-/// pane's pty appeared closes as `pane exited`. With no `pane` (a dsh session), only transcript
+/// pane's pty appeared closes as `pane exited`. With no `pane` (an ompsdk session), only transcript
 /// matches count. False means a failed read or write.
 fn supersede_info_cards(
     db: &Db,
@@ -2466,11 +2391,6 @@ fn add_plan_card(
         Ok(body) => omp::redact(&body),
         Err(_) => return false,
     };
-    // A planner launched for dsh: approval hands this plan file to a dsh session.
-    let Ok(into) = tmux::dsh_into(&pane.id) else {
-        return false;
-    };
-    let for_dsh = into.is_some();
     let source = pane_source(pane);
     let title = if proposal.title.trim().is_empty() {
         source.label.clone()
@@ -2488,7 +2408,6 @@ fn add_plan_card(
         options: vec![
             CardOption {
                 label: "Approve".to_owned(),
-                description: for_dsh.then(|| "A dsh session carries out the plan.".to_owned()),
                 recommended: true,
                 ..CardOption::default()
             },
@@ -2501,11 +2420,11 @@ fn add_plan_card(
         allow_other: true,
         questions: Vec::new(),
         body: Some(body),
-        refs: if for_dsh { vec![proposal.plan_path.display().to_string()] } else { Vec::new() },
+        refs: Vec::new(),
         level: None,
         tool_call_id: None,
         report_due: false,
-        engine: for_dsh.then(|| "dsh".to_owned()),
+        engine: None,
         status: Some(events::CardStatus::PlanReady),
     };
     match db.insert_card(&card) {
@@ -2768,9 +2687,6 @@ fn answer_ask(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result<
     }
     if !card.answerable {
         return Err("ask card is not answerable".to_owned());
-    }
-    if let Some(sid) = dsh::session_id(card) {
-        return dsh_track::answer_ask(db, card, sid, req, launch);
     }
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::answer_ask(db, card, sid, req, launch);
@@ -3186,20 +3102,14 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
     if !card.answerable {
         return Err("plan card is not answerable".to_owned());
     }
-    let dsh_card = dsh::session_id(card).is_some();
-    // A plan omp wrote for dsh: the card names dsh and still sits on the planner's pane.
-    let for_dsh = !dsh_card && card.engine.as_deref() == Some("dsh");
-    let engine = if dsh_card || for_dsh { Engine::Dsh } else if ompsdk::session_id(card).is_some() { Engine::Ompsdk } else { Engine::Omp };
+    let engine = if ompsdk::session_id(card).is_some() { Engine::Ompsdk } else { Engine::Omp };
     // omp's Plan Review slider lists roles only, so its execution model keeps the role's level.
     if engine == Engine::Omp && req.executor_thinking.is_some() {
         return Err("an omp plan review keeps the role's own thinking level".to_owned());
     }
-    let executor = match engine {
-        Engine::Dsh => dsh_selector(req.executor.as_deref())?,
-        Engine::Omp | Engine::Ompsdk => model_selector(req.executor.as_deref())?,
-    };
+    let executor = model_selector(req.executor.as_deref())?;
     // An effort belongs to the executor model, which must be named with it.
-    let executor_effort = executor_effort(engine, req.executor_thinking.as_deref())?;
+    let executor_effort = executor_effort(req.executor_thinking.as_deref())?;
     if executor_effort.is_some() && executor.is_none() {
         return Err("execution effort needs an execution model".to_owned());
     }
@@ -3218,15 +3128,6 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
         None => return Err("execution model requires Approve".to_owned()),
         Some(_) => return Err("unknown plan option".to_owned()),
     };
-    if dsh_card {
-        return dsh_track::answer_plan(
-            db,
-            card,
-            req,
-            dsh_track::PlanChoice { option, refinement, executor, executor_effort },
-            launch,
-        );
-    }
     if let Some(sid) = ompsdk::session_id(card) {
         // Approve runs the plan on omp's smol role unless the answer names a model.
         let executor = executor.or_else(|| (option == Some(0) && ompsdk::has_role("smol")).then_some("@smol"));
@@ -3235,7 +3136,7 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
             card,
             sid,
             req,
-            dsh_track::PlanChoice { option, refinement, executor, executor_effort },
+            ompsdk_track::PlanChoice { option, refinement, executor, executor_effort },
             launch,
         );
     }
@@ -3249,9 +3150,6 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
         return Err("plan review is not open".to_owned());
     }
 
-    if for_dsh && option == Some(0) {
-        return hand_plan_to_dsh(db, card, req, pane, executor, executor_effort, launch);
-    }
     let recorded = if option == Some(0) {
         // Approve moves the slider to the smol role when the review offers it and the answer names no role.
         let executor = executor.or_else(|| {
@@ -3362,93 +3260,6 @@ fn refine_plan(pane: &str, refinement: &str) -> Result<(), String> {
     Err("plan review approved the plan instead of refining".to_owned())
 }
 
-/// The dsh model, effort and Plan into flag on a planner pane's `@triage_dsh_into` tag.
-fn dsh_choice(tag: &str) -> Option<(Option<String>, Option<String>, bool)> {
-    serde_json::from_str(tag).ok()
-}
-
-/// Approve a plan omp wrote for dsh. A new dsh session gets the plan as its brief, on the model
-/// and effort the approval names, else the ones the launch tagged the planner's pane with. The
-/// planner has nothing left to do, so its pane closes once the swipe is recorded.
-fn hand_plan_to_dsh(
-    db: &Db,
-    card: &Card,
-    req: &AnswerReq,
-    pane: &str,
-    executor: Option<&str>,
-    effort: Option<&str>,
-    launch: &Launch,
-) -> Result<(), String> {
-    let (model, thinking): (Option<String>, Option<String>) = match executor {
-        Some(model) => (Some(model.to_owned()), effort.map(str::to_owned)),
-        None => tmux::dsh_into(pane)
-            .map_err(|error| error.to_string())?
-            .and_then(|into| dsh_choice(&into))
-            .map(|(model, thinking, _)| (model, thinking))
-            .ok_or_else(|| "pane has no dsh plan tag".to_owned())?,
-    };
-    let path = card.refs.first().ok_or_else(|| "plan card names no plan file".to_owned())?;
-    let plan = fs::read_to_string(path).map_err(|error| format!("could not read plan: {error}"))?;
-    let launch = Launch { engine: Engine::Dsh, model, thinking, dsh_into: None, ..launch.clone() };
-    let cwd = workdir(&card.source.cwd)?;
-    let brief = write_brief(db, plan_brief(&plan, workspace_workdir(&launch, &cwd)))?;
-    let title = card.title.strip_prefix("Plan ready: ").unwrap_or(card.title.as_str());
-    let session = dsh_track::launch_new(&launch, &cwd, &brief, title, None)?;
-    if !record_swipe(
-        db,
-        &card.id,
-        "done",
-        Some(0),
-        executor.map(str::to_owned),
-        req.note.clone(),
-        Some(format!("launched {session}")),
-    ) {
-        return Err("could not record swipe".to_owned());
-    }
-    let _ = tmux::kill_pane(pane);
-    Ok(())
-}
-
-/// Approve each queued plan card whose planner pane carries the Plan into flag, the way the
-/// card's Approve does, because nobody reviews a Plan into plan. A failed approval clears the
-/// flag. The card then waits for the user while later polls leave it alone. Returns how many
-/// cards it approved.
-pub fn approve_plans_into_dsh(db: &Db, launch: &Launch) -> usize {
-    let Ok(cards) = db.queue(events::now_ms()) else {
-        return 0;
-    };
-    let approve = AnswerReq { option: Some(0), ..AnswerReq::default() };
-    let mut approved = 0;
-    for card in cards {
-        // A plan omp wrote for dsh, the same test `answer_plan` makes.
-        if card.kind != Kind::Plan
-            || card.engine.as_deref() != Some("dsh")
-            || dsh::session_id(&card).is_some()
-        {
-            continue;
-        }
-        let Some(pane) = card.source.pane.as_deref() else {
-            continue;
-        };
-        let Some((model, effort, true)) =
-            tmux::dsh_into(pane).ok().flatten().and_then(|tag| dsh_choice(&tag))
-        else {
-            continue;
-        };
-        match answer(db, &card, &approve, launch, None) {
-            Ok(()) => approved += 1,
-            Err(error) => {
-                eprintln!("triage: Plan into could not hand {} to dsh: {error}", card.id);
-                let _ = tmux::set_dsh_into(
-                    pane,
-                    &serde_json::json!([model, effort, false]).to_string(),
-                );
-            }
-        }
-    }
-    approved
-}
-
 fn answer_finding(
     db: &Db,
     card: &Card,
@@ -3522,7 +3333,7 @@ fn finding_pane_for_answer(
     (option, note, label): (usize, Option<&str>, &str),
     brief: impl FnOnce() -> String,
 ) -> Result<String, String> {
-    // dsh and ompsdk sessions have no tmux pane to find or tag.
+    // ompsdk sessions have no tmux pane to find or tag.
     let no_pane = launch.engine != Engine::Omp;
     let tagged_pane = if no_pane {
         None
@@ -3530,7 +3341,7 @@ fn finding_pane_for_answer(
         tmux::finding_pane(&card.id, option, note, label).map_err(|error| error.to_string())?
     };
     let pending_pane = if tagged_pane.is_none() {
-        recover_pending_finding_pane(db, launch, swipe, option, note, label)?
+        recover_pending_finding_pane(db, swipe, option, note, label)?
     } else {
         None
     };
@@ -3723,7 +3534,6 @@ fn finding_answers_brief(
 
 fn recover_pending_finding_pane(
     db: &Db,
-    launch: &Launch,
     swipe: Option<&Swipe>,
     option: usize,
     note: Option<&str>,
@@ -3739,12 +3549,7 @@ fn recover_pending_finding_pane(
     else {
         return Ok(None);
     };
-    // With the bridge unreachable, the session is unconfirmed and the finding launches anew.
-    let listed = if let Some(sid) = pane.strip_prefix("dsh:") {
-        dsh::connect(launch.dsh_host.as_deref(), dsh::ACTION_TIMEOUT)
-            .and_then(|client| client.sessions())
-            .is_ok_and(|(_, sessions, _)| sessions.iter().any(|session| session.session_id == sid))
-    } else if let Some(sid) = pane.strip_prefix("ompsdk:") {
+    let listed = if let Some(sid) = pane.strip_prefix("ompsdk:") {
         ompsdk_track::tracked(db, sid)
     } else {
         let panes = tmux::list_panes().map_err(|error| error.to_string())?;
@@ -3975,13 +3780,6 @@ fn plan_handoff(start: Start) -> String {
     }
 }
 
-/// The directory a dsh workspace session must work from. A workspace session starts in the
-/// workspace directory, so its brief names the project directory and the tool that moves it.
-fn workspace_workdir(launch: &Launch, cwd: &str) -> Option<String> {
-    (launch.engine == Engine::Dsh && launch.dsh_workspace.is_some() && !cwd.is_empty())
-        .then(|| cwd.to_owned())
-}
-
 /// The absolute directory a launch starts in. Empty means the home directory and a leading `~`
 /// stands for it, as in the `~/` that Emacs keeps in `default-directory`.
 pub fn workdir(cwd: &str) -> Result<String, String> {
@@ -3998,38 +3796,12 @@ pub fn workdir(cwd: &str) -> Result<String, String> {
     }
     Ok(path.components().collect::<PathBuf>().display().to_string())
 }
-fn workdir_note(cwd: &str) -> String {
-    format!(
-        "Work from `{cwd}`. This session starts in its dsh workspace directory, so call the `working_directory` tool with `cd` set to that path before you start.\n\n"
-    )
-}
-
-fn workdir_section(cwd: &str) -> String {
-    format!(
-        "## Working directory\n`{cwd}`\n\nThis session starts in its dsh workspace directory. Call the `working_directory` tool with `cd` set to that path before you start.\n\n"
-    )
-}
-
-/// The brief of the dsh session that carries out an approved plan. The plan ends with the
-/// report format, which `PLAN_REPORT_STEP` asked its planner to repeat.
-fn plan_brief(plan: &str, workdir: Option<String>) -> String {
-    format!(
-        "{}Carry out this approved plan end to end. Its planner only read, so none of the work is done yet.\n\n{}\n",
-        workdir.as_deref().map(workdir_note).unwrap_or_default(),
-        plan.trim(),
-    )
-}
-
-fn session_brief(prompt: &str, start: Start, task: Task, workdir: Option<String>) -> String {
-    let mut brief = String::new();
-    if let Some(cwd) = workdir.as_deref() {
-        brief.push_str(&workdir_note(cwd));
-    }
-    brief.push_str(&format!(
+fn session_brief(prompt: &str, start: Start, task: Task) -> String {
+    let mut brief = format!(
         "{}\n\n{}\n\n{ENVOY_STATUS_CONTRACT}{REPORT_STEP}",
         prompt.trim(),
         task.direction(),
-    ));
+    );
     brief.push_str(&plan_handoff(start));
     brief
 }
@@ -4063,10 +3835,9 @@ fn dispatch_brief(
     start: Start,
     task: Task,
     note: Option<&str>,
-    workdir: Option<String>,
 ) -> String {
     let mut brief = format!(
-        "# {}: {}\n\n## Card\n- Kind: {}\n- Source: {} ({})\n- Priority: {}\n\n## Situation\n{}\n\n## Task\n{}\n\n## Action\n{}\n\n## Result\n{}\n\n## Body\n{}\n\n## Direction from the user (overrides the action and any skill)\n{}\n\n{}\n## References\n",
+        "# {}: {}\n\n## Card\n- Kind: {}\n- Source: {} ({})\n- Priority: {}\n\n## Situation\n{}\n\n## Task\n{}\n\n## Action\n{}\n\n## Result\n{}\n\n## Body\n{}\n\n## Direction from the user (overrides the action and any skill)\n{}\n\n## References\n",
         launch_label(start, task),
         card.title,
         card.card_event_type(),
@@ -4079,7 +3850,6 @@ fn dispatch_brief(
         card.star.result,
         brief_body(card),
         direction_of(note, task),
-        workdir.as_deref().map(workdir_section).unwrap_or_default(),
     );
     push_refs(&mut brief, card);
     push_instructions(&mut brief, start);
@@ -4093,7 +3863,6 @@ fn context_brief(
     start: Start,
     task: Task,
     note: &str,
-    workdir: Option<String>,
 ) -> String {
     let context = context.trim();
     let mut brief = format!(
@@ -4103,11 +3872,6 @@ fn context_brief(
         context,
         direction_of(Some(note), task),
     );
-    if let Some(cwd) = workdir.as_deref() {
-        brief.push('\n');
-        brief.push_str(workdir_section(cwd).trim_end());
-        brief.push('\n');
-    }
     push_instructions(&mut brief, start);
     brief
 }
@@ -4177,12 +3941,11 @@ pub const THINKING_LEVELS: &[&str] = &["auto", "off", "minimal", "low", "medium"
 /// tmux session new windows open in when neither the request nor `serve --session` names one.
 pub const DEFAULT_SESSION: &str = "triage";
 
-/// The harness a launched session runs in. It is omp in a tmux window, dsh through its web host, or ompsdk through its daemon.
+/// The harness a launched session runs in. It is omp in a tmux window or ompsdk through its daemon.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Engine {
     #[default]
     Omp,
-    Dsh,
     /// An omp session the ompsdk daemon runs, driven over ACP.
     Ompsdk,
 }
@@ -4191,7 +3954,6 @@ impl Engine {
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "omp" => Some(Self::Omp),
-            "dsh" => Some(Self::Dsh),
             "ompsdk" => Some(Self::Ompsdk),
             _ => None,
         }
@@ -4200,56 +3962,27 @@ impl Engine {
     pub fn name(self) -> &'static str {
         match self {
             Self::Omp => "omp",
-            Self::Dsh => "dsh",
             Self::Ompsdk => "ompsdk",
         }
     }
     pub fn default_mode(self) -> &'static str {
         match self {
             Self::Ompsdk => "plan-into",
-            Self::Omp | Self::Dsh => "goal",
+            Self::Omp => "goal",
         }
     }
 }
 
 /// Where and how triage launches sessions, from `triage serve` flags. Unset omp fields fall
-/// back to `DEFAULT_SESSION` and to omp's own configured model and thinking level. `dsh_host`
-/// is the host file the dsh bridge is read from. `dsh_workspace` names the dsh workspace every
-/// new dsh session joins, so the dsh web UI shows triage's sessions in one group, and
-/// `dsh_workspaces` is the directory that holds one directory per workspace name.
+/// back to `DEFAULT_SESSION` and to omp's own configured model and thinking level.
 #[derive(Debug, Clone, Default)]
 pub struct Launch {
     pub session: Option<String>,
     pub model: Option<String>,
     pub thinking: Option<String>,
     pub engine: Engine,
-    pub dsh_host: Option<PathBuf>,
-    pub dsh_workspace: Option<String>,
-    pub dsh_workspaces: Option<PathBuf>,
-    /// Set on the omp planner launch of a dsh plan to the JSON array `[model, effort, auto]`
-    /// that `tmux::set_dsh_into` describes.
-    pub dsh_into: Option<String>,
     /// The ompsdk daemon's socket, which the ompsdk engine's sessions run through.
     pub ompsdk_socket: Option<PathBuf>,
-}
-
-/// The omp model and thinking level that plan for dsh. `@plan` is omp's own plan role.
-const DSH_PLANNER_MODEL: &str = "@plan";
-const DSH_PLANNER_THINKING: &str = "xhigh";
-
-impl Launch {
-    /// The planner launch of a dsh plan, an omp plan window on `DSH_PLANNER_MODEL`. `dsh_into`
-    /// keeps the dsh model and effort this launch chose, which run the approved plan. `auto`
-    /// is true for a Plan into launch, whose plan the daemon approves without review.
-    pub fn dsh_planner(&self, auto: bool) -> Self {
-        Self {
-            engine: Engine::Omp,
-            model: Some(DSH_PLANNER_MODEL.to_owned()),
-            thinking: Some(DSH_PLANNER_THINKING.to_owned()),
-            dsh_into: Some(serde_json::json!([self.model, self.thinking, auto]).to_string()),
-            ..self.clone()
-        }
-    }
 }
 
 /// Trim an omp model selector and refuse shell characters. A blank selector means unset.
@@ -4313,47 +4046,15 @@ fn thinking_level(thinking: Option<&str>) -> Result<Option<&str>, String> {
     Ok(thinking)
 }
 
-/// Trim a dsh model selector. A blank selector means unset. A selector is one
-/// token, "provider/model" or a bare model id. Whether the host offers it is the
-/// bridge's check, because dsh's settings decide the catalog and a copy here
-/// would go stale.
-pub fn dsh_selector(model: Option<&str>) -> Result<Option<&str>, String> {
-    let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
-        return Ok(None);
-    };
-    // A dsh selector is "provider/model" or a bare model id. An omp role (@smol)
-    // and anything with whitespace or control characters can never name one.
-    if model.starts_with('@')
-        || model.len() > 200
-        || model.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(format!("unknown dsh model {model}"));
-    }
-    Ok(Some(model))
-}
-
-/// Trim and check `model` for `engine`, as an omp selector or a dsh model.
-pub fn engine_selector(engine: Engine, model: Option<&str>) -> Result<Option<&str>, String> {
-    match engine {
-        Engine::Omp | Engine::Ompsdk => model_selector(model),
-        Engine::Dsh => dsh_selector(model),
-    }
-}
-
-/// Trim the execution model's effort. dsh takes one of its effort levels, which it applies to
-/// the executor model when it approves a plan it reviews. omp takes one of its thinking levels,
-/// which the launch appends to the execution model selector.
-pub fn executor_effort(engine: Engine, effort: Option<&str>) -> Result<Option<&str>, String> {
+/// Trim the execution model's thinking level, which the launch appends to the execution model selector.
+pub fn executor_effort(effort: Option<&str>) -> Result<Option<&str>, String> {
     let Some(effort) = effort.map(str::trim).filter(|effort| !effort.is_empty()) else {
         return Ok(None);
     };
-    match engine {
-        // dsh reports each model's effort ids, which are the shared level names.
-        Engine::Dsh if THINKING_LEVELS.contains(&effort) => Ok(Some(effort)),
-        Engine::Dsh => Err(format!("unknown execution effort {effort}")),
-        Engine::Omp | Engine::Ompsdk if THINKING_LEVELS.contains(&effort) => Ok(Some(effort)),
-        Engine::Omp | Engine::Ompsdk => Err(format!("unknown execution thinking level {effort}")),
+    if THINKING_LEVELS.contains(&effort) {
+        return Ok(Some(effort));
     }
+    Err(format!("unknown execution thinking level {effort}"))
 }
 
 /// Check an omp plan-into launch's execution model and effort. omp uses its default smol role
@@ -4363,7 +4064,7 @@ pub(crate) fn plan_into_choices(
     effort: Option<&str>,
 ) -> Result<(), String> {
     model_selector(executor)?;
-    executor_effort(Engine::Omp, effort).map(|_| ())
+    executor_effort(effort).map(|_| ())
 }
 
 /// omp's execution model selector with `effort` as its thinking level. A selector that names
@@ -4381,27 +4082,6 @@ fn omp_execution_model(executor: Option<&str>, effort: Option<&str>) -> Result<O
     };
     model_selector(Some(&selector))?;
     Ok(Some(selector))
-}
-
-/// Check the launch model and thinking level for `engine` without rendering omp flags.
-pub fn engine_flags(engine: Engine, model: Option<&str>, thinking: Option<&str>) -> Result<(), String> {
-    match engine {
-        Engine::Omp | Engine::Ompsdk => launch_flags(model, thinking).map(|_| ()),
-        Engine::Dsh => {
-            dsh_selector(model)?;
-            thinking_level(thinking).map(|_| ())
-        }
-    }
-}
-
-/// The start an omp window runs. A dsh planner runs in omp plan mode for both plan modes,
-/// because triage approves its plan and hands it to dsh, which `--plan-yolo` would skip.
-fn omp_start<'a>(launch: &Launch, start: Start<'a>) -> Start<'a> {
-    if launch.dsh_into.is_some() {
-        Start::Plan
-    } else {
-        start
-    }
 }
 
 /// Build the omp launch line for a brief. Goal mode starts omp with an objective made of the
@@ -4452,7 +4132,7 @@ fn omp_command(
             ))
         }
         Start::PlanInto(executor, effort) => {
-            let into = omp_execution_model(executor, executor_effort(Engine::Omp, effort)?)?
+            let into = omp_execution_model(executor, executor_effort(effort)?)?
                 .map(|executor| format!("--plan-yolo-into={executor} "))
                 .unwrap_or_default();
             let heading = brief_heading(brief, 120)?;

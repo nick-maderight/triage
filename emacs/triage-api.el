@@ -33,13 +33,8 @@
   (format "/v1/cards/%s/%s" (url-hexify-string id) verb))
 
 (defun triage-api-session-path (pane suffix)
-  "Return the path for PANE, ending in SUFFIX, or without it when SUFFIX is nil.
-A PANE that starts with \"dsh:\" addresses a dsh session.  Any other
-PANE addresses a tmux pane."
-  (let* ((dsh (string-prefix-p "dsh:" pane))
-         (base (format "/v1/%s/%s"
-                       (if dsh "dsh" "panes")
-                       (url-hexify-string (if dsh (substring pane 4) pane)))))
+  "Return the path for PANE, ending in SUFFIX, or without it when SUFFIX is nil."
+  (let ((base (format "/v1/panes/%s" (url-hexify-string pane))))
     (if suffix (concat base "/" suffix) base)))
 
 (defun triage-api--encode (body)

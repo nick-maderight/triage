@@ -154,11 +154,8 @@
   (nth 1 (assoc (triage-launch--effective-mode) triage-card-modes)))
 
 (defun triage-launch--mode-help (mode)
-  "Return the help line of MODE, with the dsh wording for a plan on dsh."
-  (pcase (and (triage-launch--dsh-p) mode)
-    ("plan" triage-card-dsh-plan-help)
-    ("plan-into" triage-card-dsh-plan-into-help)
-    (_ (nth 2 (assoc mode triage-card-modes)))))
+  "Return the help line of MODE."
+  (nth 2 (assoc mode triage-card-modes)))
 
 (defun triage-launch--task-label ()
   "Return the label of the current task."
@@ -244,10 +241,6 @@ An unpicked mode is the default mode of the sheet engine's catalog."
   "Return the engine this sheet launches on: its own choice, else the daemon's."
   (or triage-launch--engine triage-launch--daemon-engine))
 
-(defun triage-launch--dsh-p ()
-  "Return non-nil when this sheet launches on dsh."
-  (equal (triage-launch--effective-engine) "dsh"))
-
 (defun triage-launch--engine-name ()
   "Return the effective engine name, or `daemon' when the daemon is unreachable."
   (or (triage-launch--effective-engine) "daemon"))
@@ -281,13 +274,7 @@ An unpicked mode is the default mode of the sheet engine's catalog."
 (defun triage-launch--executor-default ()
   "Return the Default row label for the execution model."
   (triage-launch--default-label
-   (if (triage-launch--dsh-p) "planner model" "omp smol role")))
-
-(defun triage-launch--executor-effort-default ()
-  "Return the Default row label for the execution effort."
-  (cond ((not (triage-launch--dsh-p)) "Default (Selector level)")
-        (triage-launch--executor "Default (Planner effort)")
-        (t "Default (needs an execution model)")))
+   "omp smol role"))
 
 (defun triage-launch--engine-text ()
   "Return the value shown in the Engine row."
@@ -308,7 +295,7 @@ An unpicked mode is the default mode of the sheet engine's catalog."
 
 (defun triage-launch--executor-effort-text ()
   "Return the value shown in the Exec effort row."
-  (or triage-launch--executor-thinking (triage-launch--executor-effort-default)))
+  (or triage-launch--executor-thinking "Default (Selector level)"))
 
 (defun triage-launch--directory-text ()
   "Return the value shown in the Directory row."
@@ -351,10 +338,10 @@ One key changes an option, the way a Magit menu does."
 (defun triage-launch--offers-p (key)
   "Return non-nil when KEY names an option on this sheet."
   (pcase key
-    ((or "x" "X") (and (equal (triage-launch--effective-mode) "plan-into") (not (triage-launch--dsh-p))))
+    ((or "x" "X") (equal (triage-launch--effective-mode) "plan-into"))
     ("d" (memq triage-launch--kind '(compose context)))
     ("s" (and (memq triage-launch--kind '(compose context))
-              (not (member (triage-launch--effective-engine) '("dsh" "ompsdk")))))
+              (not (equal (triage-launch--effective-engine) "ompsdk"))))
     (_ t)))
 
 (defun triage-launch--require (key)
@@ -635,8 +622,6 @@ Port of submitCompose in ui/app.js."
          (prompt (if context triage-launch--context (string-trim (triage-launch--body))))
          (mode (triage-launch--effective-mode))
          (task (or (triage-launch--valid triage-launch--task triage-card-tasks) "fix"))
-         (engine (triage-launch--effective-engine))
-         (dsh (equal engine "dsh"))
          (buffer (current-buffer)))
     (when (string-empty-p prompt)
       (user-error "Type what the session should do"))
@@ -665,9 +650,7 @@ Port of submitCompose in ui/app.js."
                  (when (buffer-live-p buffer)
                    (kill-buffer buffer))
                  (message "%s"
-                          (cond ((alist-get 'starting response)
-                                 (if dsh "Starting a dsh session." "Starting the session."))
-                                ((string-prefix-p "dsh:" (or (alist-get 'pane response) "")) "Started a dsh session.")
+                          (cond ((alist-get 'starting response) "Starting the session.")
                                 (t (format "Started · %s" (alist-get 'pane response))))))
          :else (lambda (_status message)
                  (when (buffer-live-p buffer)
@@ -725,8 +708,7 @@ openDispatch in ui/app.js."
       (triage-launch--remember-current)
       (unless (derived-mode-p 'triage-launch-mode)
         (triage-launch-mode))
-      (let* ((engine (cond ((triage-card-dsh-id card) "dsh")
-                           ((triage-card-ompsdk-id card) "ompsdk")
+      (let* ((engine (cond ((triage-card-ompsdk-id card) "ompsdk")
                            ((alist-get 'pane (alist-get 'source card)) "omp")
                            (t triage-launch--last-dispatch-engine)))
              (draft (triage-queue-draft card)))
@@ -882,7 +864,7 @@ A sheet with answers cannot investigate, because each question decides that."
   (interactive)
   (let ((engine (triage-launch--read-fixed
                  "Engine"
-                 '(("Default" nil) ("omp" "omp") ("dsh" "dsh") ("ompsdk" "ompsdk")))))
+                 '(("Default" nil) ("omp" "omp") ("ompsdk" "ompsdk")))))
     (setq triage-launch--engine engine
           triage-launch--model nil
           triage-launch--thinking nil
@@ -945,15 +927,13 @@ A sheet with answers cannot investigate, because each question decides that."
   "Choose the execution effort for plan-into."
   (interactive)
   (triage-launch--require "X")
-  (when (and (triage-launch--dsh-p) (not triage-launch--executor))
-    (user-error "Choose an execution model first"))
   (let ((engine triage-launch--engine))
     (triage-launch--with-catalog
      engine
      (lambda (catalog)
        (when (equal engine triage-launch--engine)
          (let ((choice (triage-launch--read-level
-                        "Execution effort: " (triage-launch--executor-effort-default)
+                        "Execution effort: " "Default (Selector level)"
                         (triage-card-effort-levels catalog triage-launch--executor))))
            (setq triage-launch--executor-thinking choice)
            (triage-launch--draw)))))))

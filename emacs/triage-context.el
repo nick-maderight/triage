@@ -206,11 +206,5 @@ ENGINE names the launch engine."
   (interactive)
   (triage-delegate "omp"))
 
-;;;###autoload
-(defun triage-delegate-dsh ()
-  "Delegate the current context to dsh through Triage."
-  (interactive)
-  (triage-delegate "dsh"))
-
 (provide 'triage-context)
 ;;; triage-context.el ends here

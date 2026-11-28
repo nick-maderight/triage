@@ -97,22 +97,6 @@
     (should (equal (triage-launch--body) "Keep this"))
     (should (< (point) triage-launch--body-start))))
 
-(ert-deftest triage-launch-test-dsh-offers-both-plan-modes ()
-  "On dsh, Plan and Plan into show their dsh help lines and no execution options."
-  (with-temp-buffer
-    (triage-launch-test--sheet 'compose "goal" "fix")
-    (setq triage-launch--engine "dsh")
-    (triage-launch--set-mode "plan")
-    (triage-launch--draw)
-    (should (equal triage-launch--mode "plan"))
-    (should (string-match-p (regexp-quote triage-card-dsh-plan-help) (buffer-string)))
-    (triage-launch--set-mode "plan-into")
-    (triage-launch--draw)
-    (should (equal triage-launch--mode "plan-into"))
-    (should-not (triage-launch--offers-p "x"))
-    (should-not (triage-launch--offers-p "X"))
-    (should (string-match-p (regexp-quote triage-card-dsh-plan-into-help) (buffer-string)))))
-
 (ert-deftest triage-launch-test-ompsdk-offers-no-tmux-session ()
   "An ompsdk launch, picked or the daemon's default, has no tmux session row."
   (with-temp-buffer
@@ -141,7 +125,7 @@
                 ((symbol-function 'read-multiple-choice)
                  (lambda (_prompt choices)
                    (setq used-multiple-choice t)
-                   (should (equal (mapcar #'car choices) '(?d ?o ?D ?O)))
+                   (should (equal (mapcar #'car choices) '(?d ?o ?O)))
                    (nth 1 choices)))
                 ((symbol-function 'completing-read)
                  (lambda (&rest _args) "omp")))
@@ -213,7 +197,7 @@
                   ((symbol-function 'triage-launch--with-catalog)
                    (lambda (engine _fn) (setq catalog-engine engine)))
                   ((symbol-function 'pop-to-buffer) #'ignore))
-          (triage-launch-context "Org: Child\n\nChild body\n" "/tmp/" "dsh")
+          (triage-launch-context "Org: Child\n\nChild body\n" "/tmp/" "ompsdk")
           (with-current-buffer buffer
             (should (eq triage-launch--kind 'context))
             (should-not triage-launch--mode)
@@ -221,11 +205,11 @@
             (should (equal triage-launch--task "fix"))
             (should (equal (triage-launch--body) ""))
             (should (equal triage-launch--cwd "/tmp/"))
-            (should (equal triage-launch--engine "dsh"))
+            (should (equal triage-launch--engine "ompsdk"))
             (should-not triage-launch--executor)
             (should-not triage-launch--executor-thinking)
             (should (= (point) (point-min))))
-          (should (equal catalog-engine "dsh")))
+          (should (equal catalog-engine "ompsdk")))
       (when (buffer-live-p buffer)
         (kill-buffer buffer)))))
 

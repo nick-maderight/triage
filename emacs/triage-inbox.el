@@ -147,9 +147,7 @@ Signal a `user-error' when CARD is no longer in the queue."
 
 (defun triage-inbox--read-only-notice (card)
   "Return the notice that explains how to answer CARD outside the deck."
-  (cond ((triage-card-dsh-id card)
-         "Answer in the dsh web UI. This prompt is read only here.")
-        ((triage-card-ompsdk-id card)
+  (cond ((triage-card-ompsdk-id card)
          "Answer in the CLI. This prompt is read only here.")
         (t "Answer in the pane. This prompt is read only here.")))
 
@@ -672,15 +670,13 @@ The choices come from the engine's catalog."
   (let* ((card (triage-inbox--card 'executor))
          (id (alist-get 'id card))
          (draft (triage-queue-draft card))
-         (engine (or (alist-get 'engine card) "omp"))
-         (dsh (equal engine "dsh")))
+         (engine (or (alist-get 'engine card) "omp")))
     (triage-launch--with-catalog
      engine
      (lambda (catalog)
        (when (equal id (alist-get 'id triage-inbox--shown-card))
          (let* ((models (alist-get 'execution_models catalog))
-                (default (format "Default (%s)"
-                                 (if dsh "current model" "omp smol role")))
+                (default "Default (omp smol role)")
                 (names (mapcar (lambda (model)
                                  (cons (alist-get 'selector model) (alist-get 'name model)))
                                models))
@@ -693,31 +689,6 @@ The choices come from the engine's catalog."
                                          nil t nil nil default))
                 (selector (if (equal choice default) "" choice)))
            (setf (triage-draft-executor draft) selector)
-           (when (and dsh
-                      (not (member (triage-draft-executor-thinking draft)
-                                   (triage-card-effort-levels catalog selector))))
-             (setf (triage-draft-executor-thinking draft) ""))
-           (triage-inbox--render)))))))
-
-(defun triage-inbox-effort ()
-  "Choose the execution effort for the shown plan card.
-Signal a `user-error' until an execution model is chosen."
-  (interactive)
-  (let* ((card (triage-inbox--card 'effort))
-         (id (alist-get 'id card))
-         (draft (triage-queue-draft card))
-         (executor (triage-draft-executor draft)))
-    (when (string-empty-p executor)
-      (user-error "Choose an execution model first (e)"))
-    (triage-launch--with-catalog
-     (or (alist-get 'engine card) "omp")
-     (lambda (catalog)
-       (when (equal id (alist-get 'id triage-inbox--shown-card))
-         (let* ((default "Default (Planner effort)")
-                (levels (triage-card-effort-levels catalog executor))
-                (choice (triage-launch--read-level
-                         "Execution effort: " default levels)))
-           (setf (triage-draft-executor-thinking draft) (or choice ""))
            (triage-inbox--render)))))))
 
 (defun triage-inbox-peek ()
@@ -731,22 +702,16 @@ Signal a `user-error' until an execution model is chosen."
   (triage-context-open (alist-get 'id (triage-inbox--card 'context))))
 
 (defun triage-inbox-jump ()
-  "Jump to the shown card's pane, or open its dsh session on the desktop."
+  "Jump to the shown card's pane."
   (interactive)
-  (let ((card (triage-inbox--card 'jump)))
-    (if (triage-card-dsh-id card)
-        (triage-api-request
-         'post "/v1/dsh/open"
-         :then (lambda (_body) (message "Opened dsh on the desktop."))
-         :else (lambda (_status text)
-                 (message "%s" (propertize (format "Open failed: %s" text) 'face 'error))))
-      (let ((pane (triage-card-pane card))
-            (target (alist-get 'target (alist-get 'source card))))
-        (triage-api-request
-         'post (triage-api-session-path pane "jump")
-         :then (lambda (_body) (message "Jumped to %s" (or target pane)))
-         :else (lambda (_status text)
-                 (message "%s" (propertize text 'face 'error))))))))
+  (let* ((card (triage-inbox--card 'jump))
+         (pane (triage-card-pane card))
+         (target (alist-get 'target (alist-get 'source card))))
+    (triage-api-request
+     'post (triage-api-session-path pane "jump")
+     :then (lambda (_body) (message "Jumped to %s" (or target pane)))
+     :else (lambda (_status text)
+             (message "%s" (propertize text 'face 'error))))))
 
 (defun triage-inbox-refresh ()
   "Retry the queue stream now and refresh the deck."
@@ -775,9 +740,7 @@ Signal a `user-error' until an execution model is chosen."
     ("w" "Copy reply" triage-inbox-copy
      :inapt-if-not (lambda () (triage-inbox--offers-p 'copy)))
     ("e" "Execution model" triage-inbox-executor
-     :inapt-if-not (lambda () (triage-inbox--offers-p 'executor)))
-    ("E" "Execution effort" triage-inbox-effort
-     :inapt-if-not (lambda () (triage-inbox--offers-p 'effort)))]
+     :inapt-if-not (lambda () (triage-inbox--offers-p 'executor)))]
    ["Launch"
     ("d" "Dispatch" triage-inbox-dispatch
      :inapt-if-not (lambda () (triage-inbox--offers-p 'dispatch)))

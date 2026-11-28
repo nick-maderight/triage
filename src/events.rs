@@ -140,7 +140,7 @@ pub struct Card {
     /// Info replies without a status line can request a final report.
     #[serde(default)]
     pub report_due: bool,
-    /// Harness of a session that is not omp, such as `dsh`. A plan card omp wrote for dsh names dsh too.
+    /// Harness of the card's session when it is not omp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
     /// The card's own outcome, shown above its title. A card stored before this field existed
@@ -156,7 +156,7 @@ pub struct CardQuestion {
     pub question: String,
     #[serde(default)]
     pub options: Vec<CardOption>,
-    /// Whether the dialog offers custom text ("Other"). Legacy and dsh asks always do.
+    /// Whether the dialog offers custom text ("Other"). Legacy asks always do.
     #[serde(default = "default_allow_other")]
     pub allow_other: bool,
     /// The question's own STAR, shown on its step in place of the card's. Finding questions and
@@ -217,7 +217,7 @@ pub struct AnswerReq {
     #[serde(default)]
     pub executor: Option<String>,
     /// Effort the execution model takes in a Plan into launch or approval. Empty keeps the
-    /// planner's level, which is the session's launch effort for dsh.
+    /// planner's level.
     #[serde(default)]
     pub executor_thinking: Option<String>,
     #[serde(default)]

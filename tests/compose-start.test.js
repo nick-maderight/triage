@@ -40,7 +40,7 @@ function harness() {
       '#compose-prompt': prompt,
       '#compose-cwd': { value: '' },
       '#compose-session': { value: '' },
-      '#compose-engine': { value: 'dsh' },
+      '#compose-engine': { value: 'ompsdk' },
       '#compose-model': { value: '' },
       '#compose-thinking': { value: '' },
       '#compose': compose,
@@ -97,12 +97,12 @@ test('Start closes the sheet while the daemon launches', async () => {
     h.toasts.map((toast) => [toast.message, toast.keep]),
     [['Starting…', true]],
   );
-  h.answer.resolve({ ok: true, json: async () => ({ pane: 'dsh:abc' }) });
+  h.answer.resolve({ ok: true, json: async () => ({ pane: 'ompsdk:abc' }) });
   await submitted;
-  assert.deepEqual(h.announcements, ['Starting a session.', 'Started · dsh:abc']);
+  assert.deepEqual(h.announcements, ['Starting a session.', 'Started · ompsdk:abc']);
   assert.deepEqual(
     h.toasts.map((toast) => toast.message),
-    ['Starting…', 'Started a dsh session.'],
+    ['Starting…', 'Started · ompsdk:abc'],
   );
   assert.equal(h.toasts[0].removed, true);
   assert.equal(h.start.disabled, false);
@@ -125,7 +125,7 @@ test('Start reports a launch the daemon accepted', async () => {
     h.toasts.map((toast) => [toast.message, toast.error]),
     [
       ['Starting…', false],
-      ['Starting a dsh session.', false],
+      ['Starting the session.', false],
     ],
   );
   assert.equal(h.toasts[0].removed, true);
@@ -139,17 +139,17 @@ test('a failed Start puts its prompt back and reopens the sheet', async () => {
   h.answer.resolve({
     ok: false,
     status: 400,
-    json: async () => ({ error: 'dsh bridge unreachable: timeout: global' }),
+    json: async () => ({ error: 'ompsdk daemon unreachable: timeout: global' }),
   });
   await submitted;
   assert.equal(h.prompt.value, 'Make the inbox snappy');
-  assert.equal(h.hint.textContent, 'dsh bridge unreachable: timeout: global');
+  assert.equal(h.hint.textContent, 'ompsdk daemon unreachable: timeout: global');
   assert.equal(h.compose.open, true);
   assert.deepEqual(
     h.toasts.map((toast) => [toast.message, toast.error]),
     [
       ['Starting…', false],
-      ['dsh bridge unreachable: timeout: global', true],
+      ['ompsdk daemon unreachable: timeout: global', true],
     ],
   );
   assert.equal(h.toasts[0].removed, true);

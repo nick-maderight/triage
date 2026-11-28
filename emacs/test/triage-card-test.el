@@ -23,7 +23,7 @@
   (mapcar (lambda (card) (alist-get 'id card)) cards))
 
 (defconst triage-card-test--catalog
-  '((engine . "dsh")
+  '((engine . "ompsdk")
     (thinking . ("low" "high"))
     (default . "n")
     (models . (((selector . "m") (name . "M") (efforts))
@@ -133,17 +133,6 @@
                 (options . (((label . "Yes")))))))
     (should (eq (triage-card-lead card 0) 'peek))))
 
-(ert-deftest triage-card-test-dsh-session-pane ()
-  "A dsh card takes its pane from the session uri and jumps with Open."
-  (let ((card '((id . "d1") (kind . "info") (title . "Plain") (engine . "dsh")
-                (source . ((uri . "dsh://session/abc") (label . "L"))))))
-    (should (equal (triage-card-dsh-id card) "abc"))
-    (should (equal (triage-card-pane card) "dsh:abc"))
-    (should (equal (triage-card-label card 'jump 0) "Open")))
-  (should-not (triage-card-dsh-id
-               '((id . "d2") (kind . "info") (engine . "omp")
-                 (source . ((uri . "dsh://session/abc")))))))
-
 (ert-deftest triage-card-test-ompsdk-session-id ()
   "An ompsdk card offers Close, Request report and Open in CLI, not Peek or Jump."
   (let ((card '((id . "a1") (kind . "info") (title . "Plain") (engine . "ompsdk")
@@ -224,8 +213,8 @@
                  "fix login"))
   (should (equal (triage-card-source-name '((label . "") (cwd . "/home/u/proj/")))
                  "proj"))
-  (should (equal (triage-card-source-name '((label . "") (uri . "dsh://session/x")))
-                 "dsh://session/x"))
+  (should (equal (triage-card-source-name '((label . "") (uri . "ompsdk://session/x")))
+                 "ompsdk://session/x"))
   (should (equal (triage-card-source-name '()) "unknown")))
 
 (ert-deftest triage-card-test-directory ()
@@ -343,8 +332,8 @@
                  '(?g ?p ?P)))
   (should (equal (triage-card-choice-keys (mapcar #'cadr triage-card-tasks))
                  '(?i ?f ?a ?v ?s)))
-  (should (equal (triage-card-choice-keys '("Default" "omp" "dsh" "ompsdk"))
-                 '(?d ?o ?D ?O)))
+  (should (equal (triage-card-choice-keys '("Default" "omp" "ompsdk"))
+                 '(?d ?o ?O)))
   (should (equal (triage-card-choice-keys
                   '("Default (omp default)" "auto" "off" "minimal"
                     "low" "medium" "high" "xhigh" "max"))

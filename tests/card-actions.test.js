@@ -57,7 +57,6 @@ const calls = [],
     openContext: (id) => calls.push(['context', id]),
     openPeek: (card) => calls.push(['peek', card.id]),
     jump: (card) => calls.push(['jump', card.id]),
-    openDsh: () => calls.push(['open dsh']),
     toggleOther: (card) => calls.push(['other', card.id]),
     copyReport: (card) => calls.push(['copy', card.id]),
     keyPicker: (id) => calls.push(['picker', id]),
@@ -92,7 +91,6 @@ const buttonsOf = (card) =>
   }));
 
 const tmux = (pane) => ({ uri: `tmux://pane/${pane}`, pane }),
-  dsh = (session) => ({ uri: `dsh://session/${session}` }),
   options = [{ label: 'Yes', recommended: true }, { label: 'No' }],
   questions = [
     { label: 'First', question: 'Which one?', options },
@@ -106,19 +104,13 @@ const SHAPES = {
   ask: { id: 'ask', kind: 'ask', source: tmux('%1'), allow_other: true, options },
   'ask with questions': { id: 'ask-questions', kind: 'ask', source: tmux('%2'), allow_other: true, options, questions },
   'read-only ask': { id: 'ask-read-only', kind: 'ask', source: tmux('%3'), allow_other: true, answerable: false, options },
-  'dsh ask': { id: 'dsh-ask', kind: 'ask', engine: 'dsh', source: dsh('a'), allow_other: true, options },
-  'read-only dsh ask': { id: 'dsh-ask-read-only', kind: 'ask', engine: 'dsh', source: dsh('b'), allow_other: true, answerable: false, options },
   plan: { id: 'plan', kind: 'plan', source: tmux('%4'), allow_other: true, options },
-  'dsh plan': { id: 'dsh-plan', kind: 'plan', engine: 'dsh', source: dsh('c'), allow_other: true, options },
   finding: { id: 'finding', kind: 'finding', source: { uri: 'urn:rule' }, options },
   'finding with questions': { id: 'finding-questions', kind: 'finding', source: { uri: 'urn:rule' }, allow_other: true, options, questions },
   reply: { id: 'done:%5:entry', kind: 'info', source: tmux('%5'), body: 'Shipped the fix.' },
   'report with an open step': { id: 'done:%6:entry', kind: 'info', source: tmux('%6'), star: step },
   'reply without a final report': { id: 'done:%7:entry', kind: 'info', source: tmux('%7'), report_due: true },
   'ended session': { id: 'exited:%8:-', kind: 'info', source: tmux('%8') },
-  'dsh reply': { id: 'done:dsh:d:1', kind: 'info', engine: 'dsh', source: dsh('d') },
-  'dsh report with an open step': { id: 'done:dsh:e:1', kind: 'info', engine: 'dsh', source: dsh('e'), star: step },
-  'dsh reply without a final report': { id: 'done:dsh:f:1', kind: 'info', engine: 'dsh', source: dsh('f'), report_due: true },
   notice: { id: 'notice', kind: 'info', source: { uri: 'urn:job' } },
   'notice with an open step': { id: 'notice-step', kind: 'info', source: { uri: 'urn:job' }, star: step },
 };
@@ -133,19 +125,13 @@ const DOCKS = {
   ask: [...PROMPT, 'Peek v', 'Jump J'],
   'ask with questions': [...PROMPT, 'Peek v', 'Jump J'],
   'read-only ask': ['*Peek v', ...PROMPT, 'Jump J'],
-  'dsh ask': [...PROMPT, 'Peek v', 'Open J'],
-  'read-only dsh ask': ['*Peek v', ...PROMPT, 'Open J'],
   plan: [...PROMPT, 'Peek v', 'Jump J'],
-  'dsh plan': [...PROMPT, 'Peek v', 'Open J'],
   finding: ['Dispatch d', ...REST],
   'finding with questions': ['Dispatch d', ...REST],
   reply: ['*Acknowledge & close C', 'Dispatch d', ...REPLY, 'Peek v', 'Jump J'],
   'report with an open step': [...STEP, 'Acknowledge & close C', ...REPLY, 'Peek v', 'Jump J'],
   'reply without a final report': ['*Acknowledge & close C', 'Dispatch d', 'Request final report r', ...REPLY, 'Peek v', 'Jump J'],
   'ended session': ['*Acknowledge & close C', 'Dispatch d', 'Restore run R', ...REPLY, 'Peek v', 'Jump J'],
-  'dsh reply': ['*Acknowledge & close C', 'Dispatch d', ...REPLY, 'Peek v', 'Open J'],
-  'dsh report with an open step': [...STEP, 'Acknowledge & close C', ...REPLY, 'Peek v', 'Open J'],
-  'dsh reply without a final report': ['*Acknowledge & close C', 'Dispatch d', 'Request final report r', ...REPLY, 'Peek v', 'Open J'],
   notice: ['*Acknowledge a', 'Dispatch d', ...REST],
   'notice with an open step': [...STEP, ...REPLY],
 };
@@ -153,10 +139,9 @@ const DOCKS = {
 // field. The rest work only on the shapes listed beside them.
 const KEYS_WITHOUT_BUTTON = ['p', 'f', 'A', 'P', 'n'],
   SHAPE_KEYS = {
-    o: ['ask', 'ask with questions', 'dsh ask', 'plan', 'dsh plan', 'finding with questions'],
+    o: ['ask', 'ask with questions', 'plan', 'finding with questions'],
     w: ['reply'],
-    e: ['plan', 'dsh plan'],
-    E: ['dsh plan'],
+    e: ['plan'],
   };
 
 // Pinned on purpose, because a key that moves makes the user relearn it.
@@ -181,7 +166,6 @@ const KEYS = {
   other: 'o',
   copy: 'w',
   executor: 'e',
-  effort: 'E',
 };
 
 test('every action keeps one key', () => {
@@ -242,7 +226,6 @@ test('each key keeps one meaning on every card', () => {
     report = SHAPES['report with an open step'];
   assert.deepEqual(press(reply, 'C'), ['close done:%5:entry']);
   assert.deepEqual(press(ask, 'C'), ['close ask'], 'C closes the session of a prompt too');
-  assert.deepEqual(press(SHAPES['dsh reply'], 'C'), ['close done:dsh:d:1'], 'C closes a dsh session');
   assert.deepEqual(press(reply, 'a'), ['answer done:%5:entry']);
   assert.deepEqual(press(notice, 'a'), ['answer notice']);
   assert.deepEqual(press(SHAPES['reply without a final report'], 'r'), ['report done:%7:entry']);
@@ -254,7 +237,6 @@ test('each key keeps one meaning on every card', () => {
   assert.deepEqual(press(ask, 'o'), ['other ask']);
   assert.deepEqual(press(ask, 'v'), ['peek ask']);
   assert.deepEqual(press(ask, 'J'), ['jump ask']);
-  assert.deepEqual(press(SHAPES['dsh ask'], 'J'), ['open dsh'], 'J opens dsh for a dsh card');
   // Dispatch opens in the card's session. A report's open step starts a session of its own.
   const launches = { d: ['', 'investigate'], f: ['', 'fix'], A: ['', 'act'], p: ['plan', 'act'], P: ['plan-into', 'act'] };
   for (const [key, [mode, task]] of Object.entries(launches))
@@ -264,7 +246,6 @@ test('each key keeps one meaning on every card', () => {
   assert.deepEqual(press(report, 'd'), ['dispatch done:%6:entry  investigate card session']);
   assert.deepEqual(press(reply, 'w'), ['copy done:%5:entry']);
   assert.deepEqual(press(SHAPES.plan, 'e'), ['picker plan-executor']);
-  assert.deepEqual(press(SHAPES['dsh plan'], 'E'), ['picker plan-executor-effort']);
 });
 
 test('Dispatch advertises the mode keys that have no button of their own', () => {

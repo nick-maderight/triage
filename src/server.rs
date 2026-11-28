@@ -194,9 +194,6 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/panes/{pane}/peek", axum::routing::get(peek))
         .route("/v1/panes/{pane}/send", axum::routing::post(send))
         .route("/v1/panes/{pane}/jump", axum::routing::post(jump))
-        .route("/v1/dsh/open", axum::routing::post(dsh_open))
-        .route("/v1/dsh/{id}/peek", axum::routing::get(dsh_peek))
-        .route("/v1/dsh/{id}/send", axum::routing::post(dsh_send))
         // A prompt image rides the request as base64; everything else stays far below this.
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(state)
@@ -413,7 +410,7 @@ async fn answer(
     axum::extract::Path(id): axum::extract::Path<String>,
     axum::Json(request): axum::Json<AnswerRequest>,
 ) -> axum::response::Response {
-    let mut answer = request.answer;
+    let answer = request.answer;
     if answer.task.as_deref().is_some_and(|task| crate::cards::Task::parse(task).is_none()) {
         return error_response(axum::http::StatusCode::BAD_REQUEST, "unknown task");
     }
@@ -426,12 +423,6 @@ async fn answer(
     ) {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }
-    plan_dsh_in_omp(
-        &mut launch,
-        answer.mode.as_deref(),
-        &mut answer.executor,
-        &mut answer.executor_thinking,
-    );
     let checked = crate::cards::Start::parse(
         answer.mode.as_deref(),
         launch.engine,
@@ -457,11 +448,7 @@ async fn answer(
     .await
 }
 
-fn shares_selectors(a: crate::cards::Engine, b: crate::cards::Engine) -> bool {
-    a == b || (a != crate::cards::Engine::Dsh && b != crate::cards::Engine::Dsh)
-}
-
-/// A new engine drops the daemon's model and thinking level, unless the old and new engines share their selectors.
+/// Engines share omp selectors. Switching keeps the daemon's model and thinking level.
 fn apply_launch_choices(
     launch: &mut crate::cards::Launch,
     engine: Option<&str>,
@@ -469,14 +456,9 @@ fn apply_launch_choices(
     thinking: Option<&str>,
 ) -> Result<(), String> {
     if let Some(engine) = engine.map(str::trim).filter(|engine| !engine.is_empty()) {
-        let engine = crate::cards::Engine::parse(engine).ok_or_else(|| format!("unknown engine {engine}"))?;
-        if !shares_selectors(launch.engine, engine) {
-            launch.model = None;
-            launch.thinking = None;
-        }
-        launch.engine = engine;
+        launch.engine = crate::cards::Engine::parse(engine).ok_or_else(|| format!("unknown engine {engine}"))?;
     }
-    if let Some(model) = crate::cards::engine_selector(launch.engine, model)? {
+    if let Some(model) = crate::cards::model_selector(model)? {
         launch.model = Some(model.to_owned());
     }
     if let Some(thinking) = thinking.map(str::trim).filter(|thinking| !thinking.is_empty()) {
@@ -486,23 +468,6 @@ fn apply_launch_choices(
         launch.thinking = Some(thinking.to_owned());
     }
     Ok(())
-}
-
-/// A dsh `plan` or `plan-into` request opens an omp planner, because a dsh session starts only
-/// in goal mode. Approve on the plan card hands a `plan` plan to dsh. The daemon approves a
-/// `plan-into` plan itself. The request's execution fields are dropped, because they name an
-/// omp execution model.
-fn plan_dsh_in_omp(
-    launch: &mut crate::cards::Launch,
-    mode: Option<&str>,
-    executor: &mut Option<String>,
-    executor_thinking: &mut Option<String>,
-) {
-    if launch.engine == crate::cards::Engine::Dsh && matches!(mode, Some("plan" | "plan-into")) {
-        *launch = launch.dsh_planner(mode == Some("plan-into"));
-        *executor = None;
-        *executor_thinking = None;
-    }
 }
 
 async fn card_action<F>(state: Arc<AppState>, id: String, action: F) -> axum::response::Response
@@ -549,14 +514,12 @@ struct CardNoteRequest {
 }
 
 /// An image a prompt carries, encoded as the inbox holds it. The daemon saves one copy under
-/// `uploads/` and hands the engines that copy: omp as an `@` reference, dsh as the same bytes.
+/// `uploads/` and hands the engines that copy: omp as an `@` reference, ompsdk as the same bytes.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ImageRequest {
     media_type: String,
     data: String,
-    #[serde(default)]
-    name: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -589,8 +552,7 @@ struct DispatchRequest {
     executor_thinking: Option<String>,
     #[serde(default)]
     image: Option<ImageRequest>,
-    /// Open an omp window for the brief instead of typing it into the card's waiting pane. A dsh
-    /// card ignores it.
+    /// Open an omp window for the brief instead of typing it into the card's waiting pane.
     #[serde(default)]
     new_window: bool,
 }
@@ -600,7 +562,7 @@ async fn dispatch(
     axum::extract::Path(id): axum::extract::Path<String>,
     request: Option<axum::Json<DispatchRequest>>,
 ) -> axum::response::Response {
-    let mut request = request.map(|request| request.0).unwrap_or_default();
+    let request = request.map(|request| request.0).unwrap_or_default();
     let task = match request.task.as_deref() {
         None => crate::cards::Task::Investigate,
         Some(task) => match crate::cards::Task::parse(task) {
@@ -617,12 +579,6 @@ async fn dispatch(
     ) {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }
-    plan_dsh_in_omp(
-        &mut launch,
-        request.mode.as_deref(),
-        &mut request.executor,
-        &mut request.executor_thinking,
-    );
     let checked = crate::cards::Start::parse(
         request.mode.as_deref(),
         launch.engine,
@@ -679,7 +635,7 @@ async fn store_image(
     };
     let db_file = db_file.to_path_buf();
     match tokio::task::spawn_blocking(move || {
-        crate::uploads::store(&db_file, &image.media_type, &image.data, image.name.as_deref())
+        crate::uploads::store(&db_file, &image.media_type, &image.data)
     })
     .await
     {
@@ -695,8 +651,7 @@ async fn close(
     request: Option<axum::Json<CardNoteRequest>>,
 ) -> axum::response::Response {
     let note = request.and_then(|request| request.0.note).filter(|note| !note.trim().is_empty());
-    let launch = state.launch.clone();
-    card_action(state, id, move |db, card| crate::cards::close(db, &card, note.as_deref(), &launch)).await
+    card_action(state, id, move |db, card| crate::cards::close(db, &card, note.as_deref())).await
 }
 async fn request_report(
     State(state): State<Arc<AppState>>,
@@ -790,7 +745,7 @@ struct SessionRequest {
     note: Option<String>,
     #[serde(default)]
     executor: Option<String>,
-    /// Effort the Plan into execution model takes, which only a dsh plan can name.
+    /// Effort the Plan into execution model takes.
     #[serde(default)]
     executor_thinking: Option<String>,
     #[serde(default)]
@@ -1010,61 +965,17 @@ async fn models(
         },
         None => state.launch.engine,
     };
-    let daemon = shares_selectors(state.launch.engine, engine);
-    if engine == crate::cards::Engine::Dsh {
-        // dsh's own catalog decides the list: its settings add and remove model
-        // routes, and a pair triage remembered would be rejected at launch.
-        let host = state.launch.dsh_host.clone();
-        let catalog = tokio::task::spawn_blocking(move || crate::dsh::catalog(host.as_deref()))
-            .await
-            .ok()
-            .flatten();
-        // Each entry carries the efforts that model accepts, so a picker never
-        // offers a level dsh would refuse.
-        let models: Vec<serde_json::Value> = catalog
-            .iter()
-            .flat_map(|catalog| catalog.models.iter())
-            .map(|model| {
-                serde_json::json!({
-                    "selector": model.selector,
-                    "name": model.name.clone().unwrap_or_else(|| model.selector.clone()),
-                    "efforts": model.efforts,
-                })
-            })
-            .collect();
-        // The daemon's own dsh model wins when the host still offers it.
-        let daemon_model = state.launch.model.as_deref().filter(|model| {
-            catalog.as_ref().is_some_and(|catalog| catalog.offers(model))
-        });
-        let default = match (daemon, daemon_model) {
-            (true, Some(model)) => Some(model.to_owned()),
-            _ => catalog.as_ref().and_then(|catalog| catalog.default_selector().map(str::to_owned)),
-        };
-        let default_thinking = if daemon { state.launch.thinking.clone() } else { None };
-        return axum::Json(serde_json::json!({
-            "engine": engine.name(),
-            "models": models,
-            "execution_models": models,
-            "default": default,
-            "thinking": crate::dsh::THINKING,
-            "default_thinking": default_thinking,
-            "default_mode": engine.default_mode(),
-        }))
-        .into_response();
-    }
     // Never waits for the load. Before the first snapshot, both lists are empty.
     let catalog = MODELS.try_read().map(|slot| slot.clone()).unwrap_or_default();
-    let mut body = serde_json::json!({
+    let body = serde_json::json!({
         "engine": engine.name(),
         "models": catalog.models,
         "execution_models": catalog.execution_models,
         "thinking": crate::cards::THINKING_LEVELS,
         "default_mode": engine.default_mode(),
+        "default": state.launch.model,
+        "default_thinking": state.launch.thinking,
     });
-    if daemon {
-        body["default"] = serde_json::json!(state.launch.model);
-        body["default_thinking"] = serde_json::json!(state.launch.thinking);
-    }
     axum::Json(body).into_response()
 }
 
@@ -1104,7 +1015,7 @@ fn pane_directories<'a>(cwds: impl IntoIterator<Item = &'a str>) -> Vec<String> 
 
 async fn start_session(
     State(state): State<Arc<AppState>>,
-    axum::Json(mut request): axum::Json<SessionRequest>,
+    axum::Json(request): axum::Json<SessionRequest>,
 ) -> axum::response::Response {
     let cwd = match crate::cards::workdir(request.cwd.as_deref().unwrap_or_default()) {
         Ok(cwd) => cwd,
@@ -1122,12 +1033,6 @@ async fn start_session(
     ) {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }
-    plan_dsh_in_omp(
-        &mut launch,
-        request.mode.as_deref(),
-        &mut request.executor,
-        &mut request.executor_thinking,
-    );
     // Reject a bad mode or task now; the worker parses the mode again, because `Start` borrows
     // the request.
     let checked = crate::cards::Start::parse(
@@ -1153,9 +1058,8 @@ async fn start_session(
             None => return error_response(axum::http::StatusCode::BAD_REQUEST, "unknown task"),
         },
     };
-    // The launch outlives the answer: a slow dsh host takes tens of seconds, and the inbox
-    // must not wait on it. A worker sends its outcome once; the handler waits LAUNCH_GRACE
-    // for it, and a watcher turns a later failure into a card.
+    // A slow session start must not hold the response. A worker sends its outcome once; the
+    // handler waits LAUNCH_GRACE for it, and a watcher turns a later failure into a card.
     let (tx, mut rx) = tokio::sync::watch::channel::<Option<Result<String, String>>>(None);
     let action_state = Arc::clone(&state);
     let prompt = request.prompt.clone();
@@ -1172,7 +1076,6 @@ async fn start_session(
                     action_state.db.path(),
                     &image.media_type,
                     &image.data,
-                    image.name.as_deref(),
                 )?),
                 None => None,
             };
@@ -1503,76 +1406,6 @@ async fn send(
     }
 }
 
-async fn dsh_open(State(state): State<Arc<AppState>>) -> axum::response::Response {
-    let host = state.launch.dsh_host.clone();
-    match tokio::task::spawn_blocking(move || {
-        crate::dsh::connect(host.as_deref(), crate::dsh::ACTION_TIMEOUT)?.open()
-    })
-    .await
-    {
-        Ok(Ok(())) => axum::Json(serde_json::json!({"ok": true})).into_response(),
-        Ok(Err(error)) => pane_error_response(&error, axum::http::StatusCode::CONFLICT),
-        Err(error) => internal_error(error),
-    }
-}
-
-/// Peek view of a dsh session that shows its state and then its recent events as text.
-async fn dsh_peek(
-    State(state): State<Arc<AppState>>,
-    axum::extract::Path(id): axum::extract::Path<String>,
-) -> axum::response::Response {
-    let host = state.launch.dsh_host.clone();
-    match tokio::task::spawn_blocking(move || -> Result<(crate::dsh::State, Vec<crate::dsh::Event>), String> {
-        let client = crate::dsh::connect(host.as_deref(), crate::dsh::ACTION_TIMEOUT)?;
-        let session = client.state(&id)?;
-        Ok((session, client.events(&id, 80)?))
-    })
-    .await
-    {
-        Ok(Ok((session, events))) => {
-            let text = crate::omp::redact(&crate::dsh::peek_text(&events));
-            let label = if !session.pending_input.is_empty() {
-                "asking"
-            } else if session.running {
-                "working"
-            } else {
-                "waiting"
-            };
-            let width = text.lines().map(|line| line.chars().count()).max().unwrap_or(0).clamp(1, 200);
-            let height = text.lines().count().max(1);
-            axum::Json(serde_json::json!({"text": text, "state": label, "width": width, "height": height}))
-                .into_response()
-        }
-        Ok(Err(error)) => pane_error_response(&error, axum::http::StatusCode::CONFLICT),
-        Err(error) => internal_error(error),
-    }
-}
-
-async fn dsh_send(
-    State(state): State<Arc<AppState>>,
-    axum::extract::Path(id): axum::extract::Path<String>,
-    axum::Json(request): axum::Json<SendRequest>,
-) -> axum::response::Response {
-    let host = state.launch.dsh_host.clone();
-    match tokio::task::spawn_blocking(move || {
-        if crate::cards::blocked_command_prefix(&request.text) {
-            return Err("text starts with a blocked command prefix".to_owned());
-        }
-        let client = crate::dsh::connect(host.as_deref(), crate::dsh::ACTION_TIMEOUT)?;
-        let session = client.state(&id)?;
-        if session.running || !session.pending_input.is_empty() {
-            return Err("session is not waiting".to_owned());
-        }
-        client.prompt(&id, &request.text, None)
-    })
-    .await
-    {
-        Ok(Ok(())) => axum::Json(serde_json::json!({"ok": true})).into_response(),
-        Ok(Err(error)) => pane_error_response(&error, axum::http::StatusCode::CONFLICT),
-        Err(error) => internal_error(error),
-    }
-}
-
 async fn jump(
     axum::extract::Path(pane): axum::extract::Path<String>,
 ) -> axum::response::Response {
@@ -1771,13 +1604,9 @@ pub async fn serve(
             let result = tokio::task::spawn_blocking(move || {
                 let before = state.db.queue(last_poll_ms)?;
                 let mut tracker = state.tracker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let mut written = tracker.tick(&state.db).written
-                    + tracker.dsh_tick(&state.db, state.launch.dsh_host.as_deref()).written
-                    + tracker.chase_missing_reports(&state.db, &state.launch).written;
+                let written = tracker.tick(&state.db).written
+                    + tracker.chase_missing_reports(&state.db).written;
                 drop(tracker);
-                // shortcut: the poll waits while a Plan into plan starts its dsh session, up to
-                // dsh::LAUNCH_TIMEOUT. Move it to a task of its own if those waits slow the inbox.
-                written += crate::cards::approve_plans_into_dsh(&state.db, &state.launch);
                 let after = state.db.queue(now_ms)?;
                 let previous: std::collections::HashSet<_> = before.iter().map(|card| card.id.as_str()).collect();
                 let added = after.iter().any(|card| !previous.contains(card.id.as_str()));

@@ -92,7 +92,7 @@ vm.runInContext(
 );
 
 test('a model with its own efforts offers only those levels', () => {
-  const dsh = {
+  const catalog = {
     thinking: ['off', 'low', 'high', 'max'],
     models: [
       { selector: 'opencode-go/deepseek-v4.1-flash', efforts: ['off', 'low', 'high', 'max'] },
@@ -100,10 +100,10 @@ test('a model with its own efforts offers only those levels', () => {
     ],
   };
   assert.deepEqual(
-    [...effortContext.effortLevels(dsh, 'opencode-go/deepseek-v4.1-flash')],
+    [...effortContext.effortLevels(catalog, 'opencode-go/deepseek-v4.1-flash')],
     ['off', 'low', 'high', 'max'],
   );
-  assert.deepEqual([...effortContext.effortLevels(dsh, 'opencode-go/beam-free')], []);
+  assert.deepEqual([...effortContext.effortLevels(catalog, 'opencode-go/beam-free')], []);
 });
 
 test('an engine without per-model efforts keeps its whole list', () => {
@@ -113,7 +113,7 @@ test('an engine without per-model efforts keeps its whole list', () => {
 });
 
 test('an unchosen model takes the default model efforts', () => {
-  const dsh = {
+  const catalog = {
     default: 'opencode-go/deepseek-v4.1-flash',
     thinking: ['off', 'low', 'high', 'max'],
     models: [
@@ -121,9 +121,9 @@ test('an unchosen model takes the default model efforts', () => {
       { selector: 'opencode-go/beam-free', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     ],
   };
-  assert.deepEqual([...effortContext.effortLevels(dsh, '')], ['low', 'high', 'max']);
+  assert.deepEqual([...effortContext.effortLevels(catalog, '')], ['low', 'high', 'max']);
   assert.deepEqual(
-    [...effortContext.effortLevels(dsh, 'opencode-go/beam-free')],
+    [...effortContext.effortLevels(catalog, 'opencode-go/beam-free')],
     ['low', 'medium', 'high', 'xhigh', 'max'],
   );
 });

@@ -107,10 +107,6 @@ function sheet(cards, daemon = 'omp') {
       },
       titleOf: (c) => c.title,
       sourceName: (s) => s.label || 'unknown',
-      dshOf: (c) =>
-        c.engine === 'dsh' && c.source?.uri?.startsWith('dsh://session/')
-          ? c.source.uri.slice(14)
-          : null,
       snapshot: () => ({}),
       render() {},
       enc: encodeURIComponent,
@@ -166,7 +162,7 @@ function sheet(cards, daemon = 'omp') {
 }
 
 const report = { id: 'report', kind: 'info', title: 'Report', source: { pane: '%5' }, star: { action: 'Add both as read collaborators.' } },
-  dshReport = { id: 'dsh-report', kind: 'info', title: 'dsh report', engine: 'dsh', source: { uri: 'dsh://session/abc' } },
+  ompsdkReport = { id: 'ompsdk-report', kind: 'info', title: 'ompsdk report', engine: 'ompsdk', source: { uri: 'ompsdk://session/abc' } },
   finding = { id: 'finding', kind: 'finding', title: 'Finding', source: { uri: 'urn:rule' }, options: [{ label: 'Fix it' }] };
 
 // A next-step button opens the sheet with the card attached. Start then asks the daemon for a
@@ -261,39 +257,20 @@ test('the sheet offers every mode, and every task but Investigate for a finding 
   assert.equal(ui.task(), 'act', 'an answered finding falls back to Act');
 });
 
-// A dsh plan runs in an omp planner. Plan waits for review and Plan into runs without one. Both
-// hide the omp execution fields, because the dsh Model and Thinking carry the plan out.
-test('dsh offers Plan and Plan into, each with its dsh help line and no execution fields', () => {
-  const ui = sheet([report, finding]);
-  ui.context.openSheet(null, 'goal', 'fix');
-  ui.elements['#compose-engine'].value = 'dsh';
-  ui.context.setSheetMode('plan');
-  assert.equal(ui.state.composeMode, 'plan');
-  assert.equal(ui.elements['#compose-models'].hidden, true);
-  assert.match(ui.elements['#compose-mode-help'].textContent, /The plan arrives here for review/);
-  ui.context.setSheetMode('plan-into');
-  assert.equal(ui.state.composeMode, 'plan-into');
-  assert.equal(ui.elements['#compose-models'].hidden, true);
-  assert.match(ui.elements['#compose-mode-help'].textContent, /without asking you/);
-  ui.elements['#compose-engine'].value = 'omp';
-  ui.context.setSheetMode('plan-into');
-  assert.equal(ui.elements['#compose-models'].hidden, false);
-});
-
 test('the sheet opens on the engine of the card session, and on the last pick for a card without one', () => {
-  const ui = sheet([dshReport, report, finding]);
-  ui.context.openSheet(dshReport, 'goal', 'investigate');
-  assert.equal(ui.engine(), 'dsh', 'a dsh card continues in dsh');
+  const ui = sheet([ompsdkReport, report, finding]);
+  ui.context.openSheet(ompsdkReport, 'goal', 'investigate');
+  assert.equal(ui.engine(), 'ompsdk', 'an ompsdk card continues in ompsdk');
   ui.context.openSheet(report, 'goal', 'investigate');
-  assert.equal(ui.engine(), 'omp', 'a tmux card after a dsh card is back on omp');
+  assert.equal(ui.engine(), 'omp', 'a tmux card after an ompsdk card is back on omp');
   ui.context.openSheet(finding, 'goal', 'investigate');
   assert.equal(ui.engine(), '', 'a card without a session keeps Default, the last pick');
-  assert.deepEqual(ui.cleared, ['dsh', 'omp'], 'the model list resets only when the engine in effect changes');
+  assert.deepEqual(ui.cleared, ['ompsdk', 'omp'], 'the model list resets only when the engine in effect changes');
 
   // The picker stores the engine the user picks. Only cards without a session follow it.
-  ui.state.sheetEngine = 'dsh';
+  ui.state.sheetEngine = 'ompsdk';
   ui.context.openSheet(finding, 'goal', 'investigate');
-  assert.equal(ui.engine(), 'dsh');
+  assert.equal(ui.engine(), 'ompsdk');
   ui.context.openSheet(report, 'goal', 'investigate');
   assert.equal(ui.engine(), 'omp');
 });

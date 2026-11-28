@@ -33,9 +33,6 @@ A status without a tone is stored as (LABEL), so its tone is nil.")
     ("Plan ready: " . "plan-ready"))
   "Title prefixes that state a report's outcome, mapped to that status.")
 
-(defconst triage-card--dsh-uri-prefix "dsh://session/"
-  "URI prefix of a card that belongs to a dsh session.")
-
 (defconst triage-card--ompsdk-uri-prefix "ompsdk://session/"
   "URI prefix of a card that belongs to an ompsdk session.")
 
@@ -91,14 +88,6 @@ A status without a tone is stored as (LABEL), so its tone is nil.")
     ("plan-into" "Plan into"
      "The planner drafts a plan read-only, the harness approves it without review, and the execution model carries it out at the execution effort chosen below."))
   "Launch sheet modes as (WIRE LABEL HELP) rows, the ways a session starts.")
-
-(defconst triage-card-dsh-plan-help
-  "omp drafts the plan read-only on its plan role. The plan arrives here for review. A dsh session carries out the plan you approve."
-  "Help line of Plan on the dsh engine.")
-
-(defconst triage-card-dsh-plan-into-help
-  "omp drafts the plan read-only on its plan role. A dsh session then carries it out without asking you."
-  "Help line of Plan into on the dsh engine.")
 
 (defconst triage-card-tasks
   '(("investigate" "Investigate" "Read-only. The session checks the facts and reports back." "Investigating")
@@ -174,20 +163,14 @@ Port of cardStatus and legacyStatus in ui/app.js."
       (let ((id (substring uri (length prefix))))
         (and (not (string-empty-p id)) id)))))
 
-(defun triage-card-dsh-id (card)
-  "Return the dsh session id of CARD, or nil when it has none."
-  (triage-card--session-id card "dsh" triage-card--dsh-uri-prefix))
-
 (defun triage-card-ompsdk-id (card)
   "Return the ompsdk session id of CARD, or nil when it has none."
   (triage-card--session-id card "ompsdk" triage-card--ompsdk-uri-prefix))
 
 (defun triage-card-pane (card)
   "Return the pane that CARD came from, or nil.
-A dsh card names its pane as dsh:ID, and an ompsdk card as ompsdk:ID."
+An ompsdk card names its pane as ompsdk:ID."
   (or (alist-get 'pane (alist-get 'source card))
-      (let ((id (triage-card-dsh-id card)))
-        (and id (concat "dsh:" id)))
       (let ((id (triage-card-ompsdk-id card)))
         (and id (concat "ompsdk:" id)))))
 
@@ -476,7 +459,7 @@ Port resultMessage from ui/app.js."
          :offered (lambda (card _step) (triage-card-shown-pane card))
          :command 'triage-inbox-peek)
    (list 'jump :key "J"
-         :label (lambda (card) (if (triage-card-dsh-id card) "Open" "Jump"))
+         :label "Jump"
          :offered (lambda (card _step) (triage-card-shown-pane card))
          :command 'triage-inbox-jump)
    (list 'note :key "n" :command 'triage-inbox-note)
@@ -491,13 +474,7 @@ Port resultMessage from ui/app.js."
          :offered (lambda (card _step)
                     (and (equal (alist-get 'kind card) "plan")
                          (triage-card-answerable-p card)))
-         :command 'triage-inbox-executor)
-   (list 'effort :key "E"
-         :offered (lambda (card _step)
-                    (and (equal (alist-get 'kind card) "plan")
-                         (triage-card-answerable-p card)
-                         (equal (alist-get 'engine card) "dsh")))
-         :command 'triage-inbox-effort))
+         :command 'triage-inbox-executor))
   "Every card action in dock order, one row per action.
 
 Each row is (ID :key K :label L :offered P :command C).

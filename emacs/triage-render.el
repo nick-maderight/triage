@@ -374,7 +374,6 @@ DRAFT supplies the text and ACTIONS-FN supplies the `other' action."
   (triage-render--gap)
   (insert triage-render--indent
           (pcase (alist-get 'engine card)
-            ("dsh" "Answer in the dsh web UI. This prompt is read only here.")
             ("ompsdk" "Answer in the CLI. This prompt is read only here.")
             (_ "Answer in the pane. This prompt is read only here."))
           "\n")
@@ -433,30 +432,18 @@ DRAFT supplies the answers and ACTIONS-FN supplies the actions."
     (insert "\n")
     (triage-render--gap)))
 
-(defun triage-render--execution (card draft actions-fn)
-  "Insert the execution model and, for dsh, effort lines of a live plan CARD.
-DRAFT supplies the chosen values and ACTIONS-FN supplies the actions."
-  (let* ((dsh (equal (alist-get 'engine card) "dsh"))
-         (executor (triage-draft-executor draft))
-         (thinking (triage-draft-executor-thinking draft))
-         (has-executor (triage-render--present-p executor)))
+(defun triage-render--execution (draft actions-fn)
+  "Insert the execution model line of a live plan.
+DRAFT supplies the chosen model and ACTIONS-FN supplies the actions."
+  (let ((executor (triage-draft-executor draft)))
     (insert triage-render--indent)
     (triage-render-button
      (format "Execution model: %s"
-             (cond (has-executor executor)
-                   (dsh "Default (current model)")
-                   (t "Default (omp smol role)")))
+             (if (triage-render--present-p executor)
+                 executor
+               "Default (omp smol role)"))
      "e" nil (funcall actions-fn 'executor))
     (insert "\n")
-    (when dsh
-      (insert triage-render--indent)
-      (triage-render-button
-       (format "Execution effort: %s"
-               (cond ((triage-render--present-p thinking) thinking)
-                     (has-executor "Default (Planner effort)")
-                     (t "Default (needs an execution model)")))
-       "E" nil (funcall actions-fn 'effort))
-      (insert "\n"))
     (triage-render--gap)))
 
 (defun triage-render--note (draft actions-fn)
@@ -494,7 +481,7 @@ DRAFT supplies its text, ACTIONS-FN supplies actions and STAR is active."
        (t
         (triage-render--plain-options card draft actions-fn)
         (when (equal kind "plan")
-          (triage-render--execution card draft actions-fn))))
+          (triage-render--execution draft actions-fn))))
       (triage-render--note draft actions-fn))))
 
 (defun triage-render--separate (columns separator)

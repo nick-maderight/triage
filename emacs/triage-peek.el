@@ -19,9 +19,6 @@ Toggling fit in one peek also sets this, so the choice persists.")
 (defvar-local triage-peek--pane nil
   "Pane id that this peek buffer reads.")
 
-(defvar-local triage-peek--dsh-p nil
-  "Non-nil when this peek buffer reads a dsh session.")
-
 (defvar-local triage-peek--target nil
   "Target of the card behind this peek buffer, or nil.")
 
@@ -145,38 +142,27 @@ A fetch that answers after a reopen does nothing."
                     buffer token (lambda () (triage-peek--fail msg))))))))))
 
 (defun triage-peek-jump-pane (pane &optional target)
-  "Jump to PANE, or open the dsh session on the desktop when PANE is dsh.
+  "Jump to PANE.
 TARGET, when non-nil, names the pane in the echo area."
-  (if (string-prefix-p "dsh:" pane)
-      (triage-api-request
-       'post "/v1/dsh/open"
-       :then (lambda (_) (message "Opened dsh on the desktop."))
-       :else (lambda (_status msg)
-               (message "%s" (propertize (format "Open failed: %s" msg)
-                                         'face 'error))))
-    (triage-api-request
-     'post (triage-api-session-path pane "jump")
-     :then (lambda (_) (message "Jumped to %s" (or target pane)))
-     :else (lambda (_status msg)
-             (message "%s" (propertize msg 'face 'error))))))
+  (triage-api-request
+   'post (triage-api-session-path pane "jump")
+   :then (lambda (_) (message "Jumped to %s" (or target pane)))
+   :else (lambda (_status msg)
+           (message "%s" (propertize msg 'face 'error)))))
 
 (defun triage-peek-open (card)
   "Open a live peek of the pane behind CARD."
   (let* ((pane (or (triage-card-pane card)
                    (user-error "This card has no pane to peek")))
          (source (alist-get 'source card))
-         (dsh-p (string-prefix-p "dsh:" pane))
          (target (triage-peek--nonempty (alist-get 'target source)))
-         (name (or target
-                   (and dsh-p (triage-peek--nonempty (alist-get 'label source)))
-                   pane))
+         (name (or target pane))
          (buffer (get-buffer-create (format "*triage peek: %s*" name))))
     (with-current-buffer buffer
       (unless (derived-mode-p 'triage-peek-mode)
         (triage-peek-mode))
       (triage-peek--cancel-timer)
       (setq triage-peek--pane pane
-            triage-peek--dsh-p dsh-p
             triage-peek--target target
             triage-peek--name name
             triage-peek--state "connecting"
@@ -197,27 +183,22 @@ TARGET, when non-nil, names the pane in the echo area."
   (interactive)
   (unless (equal triage-peek--state "waiting")
     (user-error "Sending unlocks when the pane is waiting for input"))
-  (let ((text (read-string (if triage-peek--dsh-p
-                               "Send to the dsh session: "
-                             "Send to the pane: "))))
+  (let ((text (read-string "Send to the pane: ")))
     (when (string-empty-p (string-trim text))
       (user-error "Type text to send"))
-    (let ((buffer (current-buffer))
-          (dsh-p triage-peek--dsh-p))
+    (let ((buffer (current-buffer)))
       (triage-api-request
        'post (triage-api-session-path triage-peek--pane "send")
        :body `((text . ,text))
        :then (lambda (_)
-               (message (if dsh-p
-                            "Sent to the dsh session."
-                          "Sent to the pane."))
+               (message "Sent to the pane.")
                (triage-peek--refresh buffer))
        :else (lambda (_status msg)
                (message "%s" (propertize (format "Send failed: %s" msg)
                                          'face 'error)))))))
 
 (defun triage-peek-jump ()
-  "Jump to the pane of this peek, or open dsh when it is a dsh session."
+  "Jump to the pane of this peek."
   (interactive)
   (triage-peek-jump-pane triage-peek--pane triage-peek--target))
 

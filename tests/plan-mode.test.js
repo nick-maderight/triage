@@ -89,7 +89,6 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
       },
       titleOf: (current) => current.title,
       sourceName: () => 'unknown',
-      dshOf: () => null,
       enc: encodeURIComponent,
       Date: { now: () => 1000 },
       document: {
@@ -296,7 +295,7 @@ test('the session sheet posts model and thinking for every card mode', async () 
       '#compose-hint': hint,
       '#compose-prompt': { value: 'Make a plan' },
       '#compose-model': { value: 'provider/planner' },
-      '#compose-engine': { value: 'dsh' },
+      '#compose-engine': { value: 'ompsdk' },
       '#compose-thinking': { value: 'high' },
       '#compose-executor': { value: '' },
       '#compose-executor-effort': { value: '' },
@@ -325,7 +324,7 @@ test('the session sheet posts model and thinking for every card mode', async () 
     mode: 'plan',
     task: 'act',
     note: 'Make a plan',
-    engine: 'dsh',
+    engine: 'ompsdk',
     model: 'provider/planner',
     thinking: 'high',
     new_window: false,
@@ -339,7 +338,7 @@ test('the session sheet posts model and thinking for every card mode', async () 
   assert.deepEqual(JSON.parse(JSON.stringify(requests[0].body)), {
     mode: 'plan-into',
     task: 'act',
-    engine: 'dsh',
+    engine: 'ompsdk',
     note: 'Make a plan',
     model: 'provider/planner',
     thinking: 'high',
@@ -420,7 +419,6 @@ test('finding options open the session sheet and answer with its choices', async
       loadComposeSessions() {},
       titleOf: (current) => current.title,
       sourceName: () => 'unknown',
-      dshOf: () => null,
       ompsdkOf: () => null,
       setPickerValue() {},
       clearModels() {},
@@ -476,7 +474,7 @@ test('a plain session posts its mode and the execution model only for Plan into'
       '#compose-start': start,
       '#compose-hint': { textContent: '' },
       '#compose-session': { value: '' },
-      '#compose-engine': { value: 'dsh' },
+      '#compose-engine': { value: 'ompsdk' },
       '#compose-model': { value: '' },
       '#compose-thinking': { value: '' },
       '#compose-executor': { value: 'provider/executor' },
@@ -510,7 +508,7 @@ test('a plain session posts its mode and the execution model only for Plan into'
 
   const bodies = requests.map(({ init }) => JSON.parse(init.body));
   assert.equal(bodies.length, 3);
-  assert.ok(bodies.every((body) => body.engine === 'dsh'));
+  assert.ok(bodies.every((body) => body.engine === 'ompsdk'));
   assert.equal(bodies[0].prompt, 'Start a session');
   assert.equal(bodies[1].prompt, 'Start in plan mode');
   assert.equal(bodies[2].prompt, 'Start in plan into mode');
@@ -577,17 +575,17 @@ test('the session sheet lists the models of the engine its Engine field picks', 
     ),
     catalogs = {
       omp: { engine: 'omp', models: [{ selector: '@kimi', name: '@kimi' }], execution_models: [], default: '@kimi', thinking: ['high'] },
-      dsh: { engine: 'dsh', models: [{ selector: 'p/m', name: 'p/m' }], execution_models: [], default: null, thinking: ['high'] },
+      ompsdk: { engine: 'ompsdk', models: [{ selector: 'p/m', name: 'p/m' }], execution_models: [], default: null, thinking: ['high'] },
     },
     requested = [],
     context = vm.createContext({
       PICKERS: pickers,
       modelLoad: 0,
-      $: (selector) => ({ value: selector === '#compose-engine' ? 'dsh' : '' }),
+      $: (selector) => ({ value: selector === '#compose-engine' ? 'ompsdk' : '' }),
       pickerOption: (value, label, hint) => ({ value, label, hint }),
       api: async (path) => {
         requested.push(path);
-        return catalogs[path.endsWith('dsh') ? 'dsh' : 'omp'];
+        return catalogs[path.endsWith('ompsdk') ? 'ompsdk' : 'omp'];
       },
       refreshPicker() {},
       setPickerValue() {},
@@ -598,142 +596,20 @@ test('the session sheet lists the models of the engine its Engine field picks', 
     context,
   );
   await context.loadModels();
-  assert.deepEqual(requested, ['/v1/models', '/v1/models?engine=dsh']);
+  assert.deepEqual(requested, ['/v1/models', '/v1/models?engine=ompsdk']);
   assert.deepEqual(pickers['compose-model'].options.map((option) => option.value), ['p/m']);
-  assert.equal(pickers['compose-model'].fallback, 'dsh default');
-  assert.equal(pickers['compose-executor'].fallback, 'planner model');
+  assert.equal(pickers['compose-model'].fallback, 'ompsdk default');
+  assert.equal(pickers['compose-executor'].fallback, 'omp smol role');
   assert.equal(pickers['compose-engine'].fallback, 'omp');
-  // The dsh sheet offers no execution effort until it names an execution model.
+  // The ompsdk sheet's executor effort lists the levels of its catalog.
   const values = (id) => Array.from(pickers[id].options, (option) => option.value);
-  assert.deepEqual(values('compose-executor-effort'), []);
-  assert.equal(pickers['compose-executor-effort'].fallback, 'needs an execution model');
+  assert.deepEqual(values('compose-executor-effort'), ['high']);
+  assert.equal(pickers['compose-executor-effort'].fallback, 'Selector level');
   // The plan card lists the levels of the model it runs on, and names the leftover omp level.
   assert.deepEqual(values('plan-executor-effort'), ['high']);
   assert.equal(pickers['plan-executor-effort'].fallback, 'Role level');
 });
 
-test('a dsh execution effort waits for its execution model', async () => {
-  const fields = {},
-    picked = [],
-    pickers = {
-      'compose-engine': { options: [], fallback: 'Daemon default' },
-      'compose-model': { options: [], fallback: 'Daemon default' },
-      'compose-thinking': { options: [], fallback: 'Daemon default' },
-      'compose-executor': { options: [], fallback: 'omp smol role' },
-      'compose-executor-effort': { options: [], fallback: 'Planner effort' },
-      'plan-executor': { options: [], fallback: 'omp smol role' },
-      'plan-executor-effort': { options: [], fallback: 'Planner effort' },
-    },
-    dsh = {
-      engine: 'dsh',
-      models: [
-        { selector: 'p/fast', name: 'Fast', efforts: ['low', 'high'] },
-        { selector: 'p/plain', name: 'Plain', efforts: [] },
-      ],
-      execution_models: [
-        { selector: 'p/fast', name: 'Fast', efforts: ['low', 'high'] },
-        { selector: 'p/plain', name: 'Plain', efforts: [] },
-      ],
-      default: 'p/fast',
-      thinking: ['low', 'high'],
-    },
-    omp = {
-      engine: 'omp',
-      models: [{ selector: '@kimi', name: '@kimi' }],
-      execution_models: [],
-      default: '@kimi',
-      thinking: ['low', 'high', 'max'],
-    },
-    options = (id) => Array.from(pickers[id].options, (option) => option.value),
-    context = vm.createContext({
-      PICKERS: pickers,
-      modelLoad: 0,
-      $: (selector) => (fields[selector] ??= { value: '' }),
-      pickerOption: (value, label, hint) => ({ value, label, hint }),
-      api: async (path) => (path.endsWith('dsh') ? dsh : omp),
-      refreshPicker() {},
-      setPickerValue: (id, value) => {
-        picked.push([id, value]);
-        fields[`#${id}`].value = value;
-      },
-      current: () => null,
-    });
-  vm.runInContext(
-    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('effortLevels')}\nglobalThis.loadModels = loadModels;\nglobalThis.refreshEfforts = refreshEfforts;`,
-    context,
-  );
-  fields['#compose-engine'] = { value: 'dsh' };
-  await context.loadModels();
-  // dsh waits for an execution model and says so.
-  assert.deepEqual(options('compose-executor-effort'), []);
-  assert.equal(pickers['compose-executor-effort'].fallback, 'needs an execution model');
-
-  // A named model brings its own levels, and Default in the effort names the planner's level.
-  fields['#compose-executor'].value = 'p/fast';
-  context.refreshEfforts('compose');
-  assert.deepEqual(options('compose-executor-effort'), ['low', 'high']);
-  assert.equal(pickers['compose-executor-effort'].fallback, 'Planner effort');
-
-  // Back to Default drops the level that belonged to the model.
-  fields['#compose-executor-effort'].value = 'high';
-  fields['#compose-executor'].value = '';
-  context.refreshEfforts('compose');
-  assert.deepEqual(options('compose-executor-effort'), []);
-  assert.deepEqual(picked.at(-1), ['compose-executor-effort', '']);
-
-  // A dsh plan card follows the same rule.
-  pickers['plan-executor'].data = dsh;
-  fields['#plan-executor'] = { value: '' };
-  context.refreshEfforts('plan');
-  assert.deepEqual(options('plan-executor-effort'), []);
-  assert.equal(pickers['plan-executor-effort'].fallback, 'needs an execution model');
-  fields['#plan-executor'].value = 'p/fast';
-  context.refreshEfforts('plan');
-  assert.deepEqual(options('plan-executor-effort'), ['low', 'high']);
-  assert.equal(pickers['plan-executor-effort'].fallback, 'Planner effort');
-});
-
-// The last catalog read can belong to another card. The field must describe the card it sits on.
-test('the effort field of a dsh plan card describes that card, whatever catalog was read last', () => {
-  const pickers = {
-      'plan-executor': { options: [], fallback: 'omp smol role' },
-      'plan-executor-effort': { options: [{ value: 'max' }], fallback: 'Role level' },
-    },
-    dsh = { engine: 'dsh', models: [{ selector: 'p/fast', efforts: ['low', 'high'] }], default: 'p/fast', thinking: ['low', 'high'] },
-    drafts = { waiting: { executor: '', executorThinking: '' }, chosen: { executor: 'p/fast', executorThinking: '' } },
-    shown = {},
-    context = vm.createContext({
-      PICKERS: pickers,
-      draft: (c) => drafts[c.id],
-      pickerOption: (value) => ({ value }),
-      ident: (name) => name,
-      h: () => ({}),
-      el: () => ({}),
-      bindPicker() {},
-      // An unset field shows its picker's Default row.
-      setPickerValue: (id) => {
-        shown[id] = pickers[id].fallback;
-      },
-    }),
-    effort = (id) => {
-      context.planExecutorView({ id, kind: 'plan', engine: 'dsh' });
-      return [shown['plan-executor-effort'], Array.from(pickers['plan-executor-effort'].options, (option) => option.value)];
-    };
-  vm.runInContext(
-    `${functionSource('planExecutorView')}\n${functionSource('planExecutorLabels')}\n${functionSource('effortLevels')}\nglobalThis.planExecutorView = planExecutorView;`,
-    context,
-  );
-
-  // The catalog of an omp plan card was read last and left the omp label and levels behind.
-  pickers['plan-executor'].data = { engine: 'omp', models: [], thinking: ['max'] };
-  assert.deepEqual(effort('waiting'), ['needs an execution model', []]);
-  // A card that names a model lists that model's levels once the dsh catalog is read.
-  assert.deepEqual(effort('chosen'), ['Planner effort', []]);
-  pickers['plan-executor'].data = dsh;
-  assert.deepEqual(effort('chosen'), ['Planner effort', ['low', 'high']]);
-  // Back on the card without a model, the levels of the other card are gone.
-  assert.deepEqual(effort('waiting'), ['needs an execution model', []]);
-});
 
 test('a catalog that answers late never fills the model field of another engine', async () => {
   const pickers = Object.fromEntries(
@@ -755,8 +631,8 @@ test('a catalog that answers late never fills the model field of another engine'
       default: '@kimi',
       thinking: ['high'],
     },
-    dsh = {
-      engine: 'dsh',
+    ompsdk = {
+      engine: 'ompsdk',
       models: [{ selector: 'p/slow', name: 'Slow' }],
       execution_models: [],
       default: 'p/slow',
@@ -768,12 +644,12 @@ test('a catalog that answers late never fills the model field of another engine'
       modelLoad: 0,
       $: (selector) => (fields[selector] ??= { value: '' }),
       pickerOption: (value, label, hint) => ({ value, label, hint }),
-      // The dsh catalog answers only when the test says so, the way a timing-out bridge holds
+      // The ompsdk catalog answers only when the test says so, the way a timing-out bridge holds
       // one while the sheet moves on.
       api: async (path) => {
-        if (path.endsWith('engine=dsh'))
+        if (path.endsWith('engine=ompsdk'))
           return new Promise((resolve) => {
-            held.answer = () => resolve(dsh);
+            held.answer = () => resolve(ompsdk);
           });
         return omp;
       },
@@ -787,31 +663,31 @@ test('a catalog that answers late never fills the model field of another engine'
     context,
   );
 
-  // The sheet opens on dsh and its catalog read hangs.
-  fields['#compose-engine'].value = 'dsh';
+  // The sheet opens on ompsdk and its catalog read hangs.
+  fields['#compose-engine'].value = 'ompsdk';
   const slow = context.loadModels();
   for (let i = 0; i < 100 && !held.answer; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal(typeof held.answer, 'function', 'the dsh catalog read starts');
+  assert.equal(typeof held.answer, 'function', 'the ompsdk catalog read starts');
 
   // The engine goes back to omp, whose catalog is already in hand.
   fields['#compose-engine'].value = 'omp';
   await context.loadModels();
   assert.deepEqual(values('compose-model'), ['@kimi'], 'the omp field lists the omp catalog');
 
-  // The dsh read answers now, long after the field moved to omp.
+  // The ompsdk read answers now, long after the field moved to omp.
   held.answer();
   await slow;
-  assert.deepEqual(values('compose-model'), ['@kimi'], 'a late dsh catalog leaves the omp field alone');
+  assert.deepEqual(values('compose-model'), ['@kimi'], 'a late ompsdk catalog leaves the omp field alone');
   assert.equal(pickers['compose-model'].fallback, '@kimi');
 
-  // A read made for dsh itself still fills the field.
+  // A read made for ompsdk itself still fills the field.
   held.answer = null;
-  fields['#compose-engine'].value = 'dsh';
+  fields['#compose-engine'].value = 'ompsdk';
   const fresh = context.loadModels();
   for (let i = 0; i < 100 && !held.answer; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
   held.answer();
   await fresh;
-  assert.deepEqual(values('compose-model'), ['p/slow'], 'the dsh field lists the dsh catalog');
+  assert.deepEqual(values('compose-model'), ['p/slow'], 'the ompsdk field lists the ompsdk catalog');
   assert.equal(pickers['compose-model'].fallback, 'Slow');
 });
 

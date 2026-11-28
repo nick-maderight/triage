@@ -200,7 +200,7 @@
         if (
           url.origin === location.origin &&
           method === 'GET' &&
-          /^\/v1\/(panes|dsh)\/[^/]+\/peek$/.test(url.pathname)
+          /^\/v1\/panes\/[^/]+\/peek$/.test(url.pathname)
         ) {
           peekRequests++;
           return Promise.resolve(
@@ -611,7 +611,7 @@
         if (dialog.open) dialog.close();
       }
     },
-    // A catalog read can outlive the engine choice that asked for it. A dsh bridge that is timing
+    // A catalog read can outlive the engine choice that asked for it. An ompsdk bridge that is timing
     // out holds its answer for seconds, so an answer for one engine must never fill the model field
     // that now names another, and the field must still take it when its engine is the chosen one.
     checkModelEngine = async () => {
@@ -631,23 +631,23 @@
           default_thinking: 'high',
           execution_models: [],
         },
-        dsh = {
-          engine: 'dsh',
-          models: [{ selector: 'dsh/only-model', name: 'DSH Only' }],
-          default: 'dsh/only-model',
+        ompsdk = {
+          engine: 'ompsdk',
+          models: [{ selector: 'ompsdk/only-model', name: 'OMPSDK Only' }],
+          default: 'ompsdk/only-model',
           thinking: ['low'],
           default_thinking: 'low',
           execution_models: [],
         },
-        // The dsh catalog answers only when the check releases it, the way a timing-out bridge
+        // The ompsdk catalog answers only when the check releases it, the way a timing-out bridge
         // holds its answer while the sheet moves on.
         held = { answer: null, released: false, requested: false },
-        holdDsh = () =>
+        holdOmpsdk = () =>
           new Promise((resolve) => {
             held.requested = true;
             held.answer = () => {
               held.released = true;
-              resolve(json(dsh));
+              resolve(json(ompsdk));
             };
             if (held.release) held.answer();
           }),
@@ -656,8 +656,8 @@
             method = (init?.method || request?.method || 'GET').toUpperCase(),
             url = new URL(request?.url || String(input), location.href);
           if (url.origin !== location.origin) return nativeFetch.call(this, input, init);
-          if (method === 'GET' && url.pathname === '/v1/models' && url.searchParams.get('engine') === 'dsh')
-            return holdDsh();
+          if (method === 'GET' && url.pathname === '/v1/models' && url.searchParams.get('engine') === 'ompsdk')
+            return holdOmpsdk();
           if (method === 'GET' && url.pathname === '/v1/models') return json(omp);
           if (method === 'GET' && url.pathname === '/v1/tmux-sessions')
             return json({ sessions: ['main'], default: 'main', directories: ['/srv/fixture/a'] });
@@ -694,45 +694,45 @@
           () => dialog.open && text('#compose-model').includes('OMP Alpha'),
           'compose open with the omp catalog',
         );
-        await chooseEngine('dsh');
-        await until(() => held.requested, 'the dsh catalog read starts');
+        await chooseEngine('ompsdk');
+        await until(() => held.requested, 'the ompsdk catalog read starts');
         await chooseEngine('omp');
         await waitFor(
           () => text('#compose-model').includes('OMP Alpha'),
-          'the omp catalog lands while the dsh read is still held',
+          'the omp catalog lands while the ompsdk read is still held',
         );
-        // The dsh read answers now, long after the engine went back to omp.
+        // The ompsdk read answers now, long after the engine went back to omp.
         held.answer();
         await new Promise((resolve) => setTimeout(resolve, 300));
-        assert(held.released, 'the held dsh catalog answered');
+        assert(held.released, 'the held ompsdk catalog answered');
         const settled = await listed();
         assert(
           settled.some((row) => row.includes('OMP Beta')),
-          'the omp field keeps the omp catalog after a late dsh answer',
+          'the omp field keeps the omp catalog after a late ompsdk answer',
         );
         assert(
-          !settled.some((row) => row.includes('DSH Only')),
-          'a late dsh catalog never fills the omp model list',
+          !settled.some((row) => row.includes('OMPSDK Only')),
+          'a late ompsdk catalog never fills the omp model list',
         );
         keydown(document.querySelector('#picker-search'), 'Escape');
         await closePicker();
         assert(text('#compose-model').includes('OMP Alpha'), 'the omp field names the omp default');
-        // The same held read must land when dsh is the engine the field names.
+        // The same held read must land when ompsdk is the engine the field names.
         held.release = true;
-        await chooseEngine('dsh');
-        await waitFor(() => text('#compose-model').includes('DSH Only'), 'the dsh catalog fills the dsh field');
-        const dshRows = await listed();
+        await chooseEngine('ompsdk');
+        await waitFor(() => text('#compose-model').includes('OMPSDK Only'), 'the ompsdk catalog fills the ompsdk field');
+        const ompsdkRows = await listed();
         assert(
-          dshRows.some((row) => row.includes('DSH Only')),
-          'the dsh field offers the dsh catalog it asked for',
+          ompsdkRows.some((row) => row.includes('OMPSDK Only')),
+          'the ompsdk field offers the ompsdk catalog it asked for',
         );
         assert(
-          !dshRows.some((row) => row.includes('OMP Beta')),
-          'the dsh field offers no omp models',
+          !ompsdkRows.some((row) => row.includes('OMP Beta')),
+          'the ompsdk field offers no omp models',
         );
         keydown(document.querySelector('#picker-search'), 'Escape');
         await closePicker();
-        assert(engine.value === 'dsh', 'the engine field keeps the chosen engine');
+        assert(engine.value === 'ompsdk', 'the engine field keeps the chosen engine');
         return { scenario: 'models', passed: true };
       } finally {
         window.fetch = nativeFetch;
@@ -797,16 +797,6 @@
             url = new URL(request?.url || String(input), location.href);
           if (url.origin !== location.origin) return nativeFetch.call(this, input, init);
           if (method === 'GET' && url.pathname === '/v1/models') {
-            if (url.searchParams.get('engine') === 'dsh')
-              return json({
-                engine: 'dsh',
-                models: [{ selector: 'fixture/fast', name: 'Dsh Fast', efforts: ['low', 'high'] }],
-                execution_models: [
-                  { selector: 'fixture/fast', name: 'Dsh Fast', efforts: ['low', 'high'] },
-                ],
-                default: 'fixture/fast',
-                thinking: ['low', 'high'],
-              });
             return json({
               engine: 'omp',
               models: [
@@ -890,36 +880,6 @@
         rows()[0].click();
         await closed(executor, 'execution reset close');
         assert(executor.value === '', 'Default resets the executor');
-        // dsh offers Plan and Plan into with no execution fields. Its Model and Thinking name the
-        // session that carries the plan out.
-        const engineField = document.querySelector('#compose-engine');
-        engineField.click();
-        await waitFor(() => picker.open, 'engine picker open on dsh');
-        setQuery('dsh');
-        await waitFor(() => rows().length === 1, 'dsh narrows to one engine row');
-        keydown(document.querySelector('#picker-search'), 'Enter');
-        await closed(engineField, 'engine picker close');
-        assert(engineField.value === 'dsh', 'the compose engine holds dsh');
-        await waitFor(() => text('#compose-model').includes('Dsh Fast'), 'dsh models load');
-        document.querySelector('#compose-mode-plan').click();
-        assert(visible(document.querySelector('#compose-mode-plan')), 'dsh offers Plan');
-        assert(compose.querySelector('#compose-models').hidden, 'dsh Plan hides the execution fields');
-        assert(text('#compose-mode-help').includes('The plan arrives here for review'), 'dsh Plan waits for review');
-        document.querySelector('#compose-mode-plan-into').click();
-        assert(compose.querySelector('#compose-models').hidden, 'dsh Plan into hides the execution fields');
-        assert(text('#compose-mode-help').includes('without asking you'), 'dsh Plan into runs without review');
-        posted = null;
-        document.querySelector('#compose-prompt').value = 'fixture prompt dsh plan';
-        compose.querySelector('#compose-form').requestSubmit();
-        await waitFor(() => posted, 'dsh plan body posted');
-        assert(posted.engine === 'dsh' && posted.mode === 'plan-into', 'a dsh Plan into posts plan-into to dsh');
-        document.querySelector('#btn-compose').click();
-        await waitFor(() => compose.open, 'compose reopens after the dsh plan');
-        engineField.click();
-        await waitFor(() => picker.open, 'engine picker reopens');
-        rows()[0].click();
-        await closed(engineField, 'engine picker reset close');
-        assert(engineField.value === '', 'Default returns the compose engine');
         await waitFor(() => text('#compose-model').includes('Alpha One'), 'omp models reload');
         document.querySelector('#compose-mode-goal').click();
         assert(compose.querySelector('#compose-models').hidden, 'Goal hides the execution model again');
@@ -932,29 +892,18 @@
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', bubbles: true }));
         await waitFor(() => compose.open, 'the session sheet opens on P');
         const mode = (name) => document.querySelector(`#compose-mode-${name}`);
-        // The sheet opens on the focused card's engine. A dsh card hides the omp execution
-        // fields, because its Model and Thinking carry the plan out.
-        const dshEngine = document.querySelector('#compose-engine').value === 'dsh';
         assert(mode('plan-into').getAttribute('aria-checked') === 'true', 'P preselects Plan into');
         assert(!document.querySelector('#compose-mode-goal').hidden, 'a card shows Goal');
-        assert(
-          compose.querySelector('#compose-models').hidden === dshEngine,
-          'Plan into shows the execution fields on omp only',
-        );
-        assert(
-          visible(document.querySelector('#compose-executor-effort')) === !dshEngine,
-          'Plan into shows the execution effort field on omp only',
-        );
+        assert(!compose.querySelector('#compose-models').hidden, 'Plan into shows the execution fields on omp');
+        assert(visible(document.querySelector('#compose-executor-effort')), 'Plan into shows the execution effort field on omp');
         assert(segmentRow(compose.querySelector('#compose-mode')), 'the three mode segments share one row');
         assert(segmentRow(compose.querySelector('#compose-task')), 'the five task segments share one row');
-        if (!dshEngine) {
-          assert(text('#compose-model').includes('Alpha One'), 'the Model Default names the daemon model');
-          assert(text('#compose-thinking').includes('max'), 'the Thinking Default names the daemon level');
-        }
+        assert(text('#compose-model').includes('Alpha One'), 'the Model Default names the daemon model');
+        assert(text('#compose-thinking').includes('max'), 'the Thinking Default names the daemon level');
         // The sheet reads the new engine's models when it opens, so the executor default settles
         // a moment later.
         await waitFor(
-          () => text('#compose-executor').includes(dshEngine ? 'planner model' : 'omp smol role'),
+          () => text('#compose-executor').includes('omp smol role'),
           'the executor Default names the default of the chosen engine',
         );
         compose.querySelector('#compose-start').scrollIntoView({ block: 'center' });
@@ -966,10 +915,8 @@
         );
         document.querySelector('#compose-mode-goal').click();
         assert(compose.querySelector('#compose-models').hidden, 'Goal hides the execution model field');
-        if (!dshEngine) {
-          assert(text('#compose-model').includes('Alpha One'), 'Goal keeps the Model field visible');
-          assert(text('#compose-thinking').includes('max'), 'Goal keeps the Thinking field visible');
-        }
+        assert(text('#compose-model').includes('Alpha One'), 'Goal keeps the Model field visible');
+        assert(text('#compose-thinking').includes('max'), 'Goal keeps the Thinking field visible');
         return { scenario: 'plan-into', passed: true };
       } finally {
         window.fetch = nativeFetch;
@@ -1509,22 +1456,6 @@
     return { scenario: 'card-keys', passed: true, keys: shown };
   };
 
-  // A dsh session has no tmux pane. Its card offers Open on the Jump key instead.
-  const checkDshCard = async () => {
-    await waitFor(() => text('#jump-btn').startsWith('Open'), 'a dsh card with an Open button');
-    assert(text('#jump-btn kbd') === 'J', 'Open runs on the Jump key');
-    assert(document.querySelector('#peek-btn'), 'dsh card offers Peek');
-    if (document.querySelector('#peek-btn[data-primary]')) {
-      assert(
-        [...document.querySelectorAll('.notice strong')].some((item) =>
-          item.textContent.startsWith('Answer in the dsh web UI'),
-        ),
-        'read-only dsh card points to the dsh web UI',
-      );
-    }
-    return { scenario: 'dsh-card', passed: true };
-  };
-
   // Fakes the browser's speech engines to run the scenario in any browser. The first press uses the on-device
   // engine, the second one the engine Safari offers, which has neither available() nor processLocally. Both report
   // starting, as a real engine does, so the microphone shows that it listens.
@@ -1666,7 +1597,6 @@
     if (scenario === 'plan-approval') return checkPlanApproval();
     if (scenario === 'header') return checkHeader();
     if (scenario === 'card-keys') return checkCardKeys();
-    if (scenario === 'dsh-card') return checkDshCard();
     if (scenario === 'dictation') return checkDictation();
     fail(`unknown scenario ${String(scenario)}`);
   };

@@ -150,13 +150,12 @@ const S = {
     return h('span', { class: 'row-status', 'data-tone': status.tone }, status.label);
   };
   const answerable = (c) => (c.kind !== 'ask' && c.kind !== 'plan') || c.answerable !== false,
-    dshOf = (c) => (c.engine === 'dsh' && c.source?.uri?.startsWith('dsh://session/') ? c.source.uri.slice(14) : null),
     ompsdkUri = 'ompsdk://session/',
     ompsdkOf = (c) => (c.engine === 'ompsdk' && c.source?.uri?.startsWith(ompsdkUri) ? c.source.uri.slice(ompsdkUri.length) : null),
-    paneOf = (c) => c.source?.pane || (dshOf(c) ? `dsh:${dshOf(c)}` : null) || (ompsdkOf(c) ? `ompsdk:${ompsdkOf(c)}` : null),
-    // An ompsdk session has no tmux pane or dsh page, so Peek and Jump are not offered for it.
+    paneOf = (c) => c.source?.pane || (ompsdkOf(c) ? `ompsdk:${ompsdkOf(c)}` : null),
+    // An ompsdk session has no tmux pane, so Peek and Jump are not offered for it.
     shownPane = (c) => (ompsdkOf(c) ? null : paneOf(c)),
-    paneApi = (pane) => (pane.startsWith('dsh:') ? `/v1/dsh/${enc(pane.slice(4))}` : `/v1/panes/${enc(pane)}`),
+    paneApi = (pane) => `/v1/panes/${enc(pane)}`,
     restorable = (c) => c.kind === 'info' && /^(exited|reload:exited):/.test(c.id),
     // The step a report left open, named by its `Recommended action:` line.
     hasStep = (c) => c.kind === 'info' && Boolean(c.star?.action),
@@ -168,11 +167,6 @@ const S = {
     plan: 'Read-only planning. The plan arrives here for review before anything runs.',
     'plan-into':
       'The planner drafts a plan read-only, the harness approves it without review, and the execution model carries it out at the execution effort chosen below.',
-  };
-  // dsh has its own help line for each plan mode, because a dsh plan runs in an omp planner.
-  const DSH_MODES = {
-    plan: 'omp drafts the plan read-only on its plan role. The plan arrives here for review. A dsh session carries out the plan you approve.',
-    'plan-into': 'omp drafts the plan read-only on its plan role. A dsh session then carries it out without asking you.',
   };
   // What a session is asked to do. The daemon keeps each task's direction text. The sheet
   // shows its help line, and the result message names the launch by its verb.
@@ -242,18 +236,11 @@ const S = {
     context: { key: 't', label: 'Context', run: (c) => openContext(c.id) },
     later: { key: 'l', label: 'Later', run: (c) => act(c, 'later', { minutes: 60 }, 'later') },
     peek: { key: 'v', label: 'Peek', offered: shownPane, run: (c) => openPeek(c) },
-    // A dsh session has no tmux pane to jump to. Its card opens the dsh web UI instead.
-    jump: {
-      key: 'J',
-      label: (c) => (dshOf(c) ? 'Open' : 'Jump'),
-      offered: shownPane,
-      run: (c) => (dshOf(c) ? openDsh() : jump(c)),
-    },
+    jump: { key: 'J', label: 'Jump', offered: shownPane, run: (c) => jump(c) },
     note: { key: 'n', run: () => $('#note')?.focus() },
     other: { key: 'o', offered: (c) => otherAllowed(c), run: (c) => toggleOther(c) },
     copy: { key: 'w', offered: (c) => c.kind === 'info' && Boolean(String(c.body ?? '').trim()), run: (c) => copyReport(c) },
     executor: { key: 'e', offered: planFields, run: () => keyPicker('plan-executor') },
-    effort: { key: 'E', offered: (c) => planFields(c) && c.engine === 'dsh', run: () => keyPicker('plan-executor-effort') },
   };
   const offers = (c, id) => !ACTIONS[id].offered || Boolean(ACTIONS[id].offered(c)),
     // The action a key runs on a card. A card that does not offer the action has none.
@@ -1087,18 +1074,9 @@ const S = {
       updateReport(w);
     });
   }
-  async function openDsh() {
-    try {
-      await api('/v1/dsh/open', {});
-      toast('Opened dsh on the desktop.');
-    } catch (e) {
-      toast(`Open failed: ${e.message}`, true);
-    }
-  }
   function planExecutorView(c) {
     const engine = c.engine || 'omp',
       executor = draft(c).executor,
-      catalog = PICKERS['plan-executor'].data,
       pair = (id, label, value) => {
         const field = h('button', {
           type: 'button',
@@ -1116,19 +1094,11 @@ const S = {
         return el('div', 'pair', h('label', { id: `${id}-label`, for: id }, label), field);
       };
     planExecutorLabels(engine);
-    // A dsh effort rides on its execution model. The field describes the shown card, whichever
-    // card's catalog was read last. It lists no level until this card names a model.
-    if (engine === 'dsh')
-      Object.assign(PICKERS['plan-executor-effort'], {
-        fallback: executor ? 'Planner effort' : 'needs an execution model',
-        options: (executor && catalog?.engine === 'dsh' ? effortLevels(catalog, executor) : []).map((level) => pickerOption(level)),
-      });
     // An omp Plan Review slider lists roles only, so its role keeps its own thinking level.
     return el(
       'div',
       'plan-executor',
       pair('plan-executor', 'Execution model', executor),
-      engine === 'dsh' && pair('plan-executor-effort', 'Execution effort', draft(c).executorThinking),
     );
   }
   // Roles loaded for another harness's plan card are dropped until loadModels refills the list.
@@ -1136,8 +1106,8 @@ const S = {
     const cfg = PICKERS['plan-executor'];
     if (cfg.engine !== engine) cfg.options = [];
     cfg.engine = engine;
-    cfg.placeholder = engine === 'dsh' ? 'Search models' : 'Search roles';
-    cfg.fallback = engine === 'dsh' ? 'current model' : 'omp smol role';
+    cfg.placeholder = 'Search roles';
+    cfg.fallback = 'omp smol role';
   }
 
   function otherAllowed(c) {
@@ -1205,7 +1175,7 @@ const S = {
           el(
             'p',
             null,
-            el('strong', null, c.engine === 'dsh' ? 'Answer in the dsh web UI. ' : c.engine === 'ompsdk' ? 'Answer in the CLI. ' : 'Answer in the pane. '),
+            el('strong', null, c.engine === 'ompsdk' ? 'Answer in the CLI. ' : 'Answer in the pane. '),
             'This prompt is read only here.',
           ),
         ),
@@ -2260,7 +2230,7 @@ const S = {
     const token = ++S.peekToken,
       d = $('#peek'),
       pre = $('#peek-text');
-    $('#peek-target').textContent = c.source?.target || (dshOf(c) ? c.source.label : pane);
+    $('#peek-target').textContent = c.source?.target || pane;
     pre.textContent = 'Loading…';
     pre.style.fontSize = S.peekMode === 'readable' ? '12px' : '';
     $('#peek-fit-hint').hidden = true;
@@ -2325,7 +2295,7 @@ const S = {
   const PICKERS = {
     'compose-cwd': { title: 'Working directory', placeholder: 'Search or type a path', free: true, fallback: 'Home directory', options: [] },
     'compose-session': { title: 'tmux session', placeholder: 'Search sessions', free: false, fallback: 'Daemon default', options: [] },
-    'compose-engine': { title: 'Engine', placeholder: 'Search engines', free: false, fallback: 'Daemon default', options: [pickerOption('omp'), pickerOption('dsh'), pickerOption('ompsdk')] },
+    'compose-engine': { title: 'Engine', placeholder: 'Search engines', free: false, fallback: 'Daemon default', options: [pickerOption('omp'), pickerOption('ompsdk')] },
     'compose-model': { title: 'Model', placeholder: 'Search or type a selector', free: true, fallback: 'Daemon default', options: [] },
     'compose-thinking': { title: 'Thinking', placeholder: 'Search levels', free: false, fallback: 'Daemon default', options: [] },
     'compose-executor': { title: 'Execution model', placeholder: 'Search or type a selector', free: true, fallback: 'omp smol role', options: [] },
@@ -2545,10 +2515,8 @@ const S = {
     return ['compose', 'plan'].find((sheet) => id.startsWith(`${sheet}-`)) || null;
   }
   // Each sheet lists the models of the engine its Engine field picks, or the daemon's when Default.
-  // Its model field keeps the catalog data, so an effort list can follow the model picked. A
-  // catalog read can take seconds, most of all a dsh bridge that is timing out, so the newest read
-  // owns the pickers: an older one answering later must not put its engine's models under a field
-  // that now names another engine.
+  // Its model field keeps the catalog data, and an effort list follows the model picked.
+  // A catalog read can take seconds. The newest read owns the pickers. An older read that answers later must not put its engine's models under a field that names another engine.
   let modelLoad = 0;
   async function loadModels() {
     const run = ++modelLoad;
@@ -2577,8 +2545,8 @@ const S = {
         ? model.options.find((option) => option.value === data.default)?.label || data.default
         : `${engine} default`;
       thinking.fallback = data.default_thinking ?? `${engine} default`;
-      executor.fallback = engine === 'dsh' ? 'planner model' : 'omp smol role';
-      $('#compose-session-pair').hidden = engine === 'dsh' || engine === 'ompsdk';
+      executor.fallback = 'omp smol role';
+      $('#compose-session-pair').hidden = engine === 'ompsdk';
       refreshEfforts('compose');
       for (const id of ['engine', 'model', 'thinking', 'executor', 'executor-effort'])
         refreshPicker(`compose-${id}`);
@@ -2597,17 +2565,14 @@ const S = {
       // The server falls back to its launch flags or the engine's defaults.
     }
   }
-  // A model decides which thinking levels it accepts. dsh reports them per model, an
-  // engine that names none offers its whole list, and a model with no reasoning control
-  // offers only Default, which sends no effort.
-  // An execution effort belongs to the model it changes. dsh changes one only along a model,
-  // so its picker waits for one and says so; omp applies an effort alone to its smol role.
+  // A model decides which thinking levels it accepts. A model with no reasoning control offers
+  // only Default, which sends no effort, and an engine that names none offers its whole list.
+  // An execution effort belongs to the model it changes; omp applies it alone to its smol role.
   function refreshEfforts(sheet) {
     const data =
       sheet === 'plan' ? PICKERS['plan-executor'].data : PICKERS[`${sheet}-model`]?.data;
     if (!data) return;
-    const dsh = data.engine === 'dsh',
-      levels = (selector) => effortLevels(data, selector),
+    const levels = (selector) => effortLevels(data, selector),
       value = (id) => $(`#${id}`)?.value.trim() || '';
     const fit = (id, allowed) => {
       const cfg = PICKERS[id];
@@ -2619,11 +2584,10 @@ const S = {
       refreshPicker(id);
     };
     const fitExecutorEffort = (id, executor, ompLabel) => {
-      const cfg = PICKERS[id],
-        waiting = dsh && !executor;
+      const cfg = PICKERS[id];
       if (!cfg) return;
-      cfg.fallback = waiting ? 'needs an execution model' : dsh ? 'Planner effort' : ompLabel;
-      fit(id, waiting ? [] : levels(executor || ''));
+      cfg.fallback = ompLabel;
+      fit(id, levels(executor || ''));
     };
     if (sheet === 'plan') {
       fitExecutorEffort('plan-executor-effort', value('plan-executor'), 'Role level');
@@ -2792,11 +2756,10 @@ const S = {
       // there, and a failure reaches the inbox as a card.
       if (data.starting) {
         announce('Starting the session.');
-        toast(body.engine === 'dsh' ? 'Starting a dsh session.' : 'Starting the session.');
+        toast('Starting the session.');
       } else {
         announce(`Started · ${data.pane}`);
-        if (data.pane?.startsWith('dsh:')) toast('Started a dsh session.');
-        else toast(`Started · ${data.pane}`);
+        toast(`Started · ${data.pane}`);
       }
     } catch (err) {
       // Put the draft back so a retry is one Start, unless a newer draft sits in the sheet.
@@ -2890,15 +2853,12 @@ const S = {
   // An unpicked mode follows the engine's default. A picked mode sticks.
   function setSheetMode(mode, c = sheetCard()) {
     if (!Object.hasOwn(MODES, mode)) mode = null;
-    // dsh displays omp help and fields, which the daemon ignores.
-    const dsh = $('#compose-engine').value === 'dsh';
     if (c) draft(c).dispatchMode = mode;
     else S.composeMode = mode;
     const shown = sheetMode(mode);
     selectSegment($('#compose-mode'), shown);
-    $('#compose-mode-help').textContent = (dsh && DSH_MODES[shown]) || MODES[shown];
-    // dsh has no execution fields, because the sheet's Model and Thinking carry the plan out.
-    $('#compose-models').hidden = dsh || shown !== 'plan-into';
+    $('#compose-mode-help').textContent = MODES[shown];
+    $('#compose-models').hidden = shown !== 'plan-into';
   }
   // Task says what the session is asked to do. A task the context does not offer falls back to Act.
   function setSheetTask(task, c = sheetCard()) {
@@ -2913,8 +2873,7 @@ const S = {
   // Opens the session sheet. With a card it is that card's dispatch, and the context strip names
   // the card until Clear drops it. Without one it starts a plain session. `newWindow` asks for a
   // tmux window of its own instead of the pane that just reported. The next step then never flips
-  // a finished omp session into another mode. The daemon ignores it for a dsh card, whose brief
-  // continues the card's session.
+  // a finished omp session into another mode.
   function openSheet(c, mode, task, { newWindow = false, option = null, answers = null } = {}) {
     if (c && (S.pending || !c.id || Date.now() < S.remoteSwapUntil)) return;
     const field = $('#compose-engine');
@@ -2923,7 +2882,7 @@ const S = {
       const d = draft(c),
         // A card with a session of its own preselects that session's engine, which lets the brief
         // continue there. Every other card keeps the engine last picked in the sheet.
-        engine = dshOf(c) ? 'dsh' : ompsdkOf(c) ? 'ompsdk' : c.source?.pane ? 'omp' : S.sheetEngine,
+        engine = ompsdkOf(c) ? 'ompsdk' : c.source?.pane ? 'omp' : S.sheetEngine,
         // Default names the daemon's engine. A move between those two keeps the model list.
         daemon = PICKERS['compose-engine'].fallback,
         same = (field.value || daemon) === (engine || daemon);
@@ -2952,7 +2911,7 @@ const S = {
       ? 'Optional direction for the session'
       : 'Ask a question, give a task, or start a chat';
     $('#compose-target').hidden = Boolean(c);
-    $('#compose-session-pair').hidden = ['dsh', 'ompsdk'].includes(field.value || PICKERS['compose-engine'].fallback);
+    $('#compose-session-pair').hidden = (field.value || PICKERS['compose-engine'].fallback) === 'ompsdk';
     setSheetMode(mode, c);
     setSheetTask(task, c);
     $('#compose-hint').textContent = '';
@@ -2977,7 +2936,7 @@ const S = {
     $('#compose-target').hidden = false;
     if (field.value !== S.sheetEngine) setPickerValue('compose-engine', S.sheetEngine);
     if (!same) clearModels('compose');
-    $('#compose-session-pair').hidden = ['dsh', 'ompsdk'].includes(field.value || daemon);
+    $('#compose-session-pair').hidden = (field.value || daemon) === 'ompsdk';
     setSheetMode(S.composeMode, null);
     setSheetTask(S.composeTask, null);
     $('#compose-hint').textContent = '';
@@ -2999,7 +2958,7 @@ const S = {
       await api(`${paneApi(pane)}/send`, { text });
       if (token !== S.peekToken || pane !== S.peekPane || !$('#peek').open) return;
       input.value = '';
-      const sent = pane.startsWith('dsh:') ? 'Sent to the dsh session.' : 'Sent to the pane.';
+      const sent = 'Sent to the pane.';
       $('#peek-hint').textContent = sent;
       announce(sent);
       void refreshPeek(token);
