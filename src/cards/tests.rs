@@ -12136,6 +12136,54 @@ fn ompsdk_plan_into_approves_the_first_plan_without_a_card() {
 }
 
 #[test]
+fn ompsdk_brief_into_a_session_that_ran_plans_on_the_launch_model() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = Launch {
+        model: Some("openai/gpt-x".to_owned()),
+        thinking: Some("high".to_owned()),
+        ..ompsdk_launch(&fake)
+    };
+    let brief = ompsdk_brief(scratch.path(), "SCENARIO-plan.md", "Plan the change");
+    let start = Start::PlanInto(Some("anthropic/claude-smol"), None);
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, start, None, "Plan into").unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        fake.find(|m| m["id"] == "plan-1" && m["result"]["content"]["value"] == "Approve and execute")
+            .is_some()
+    });
+    // Approval left the session on its executor. This brief must restore its planner before planning.
+    let before = fake.sent().len();
+    let card = ompsdk_card(&db, "done:ompsdk:sid-1:e1", Kind::Info);
+    let next = ompsdk_brief(scratch.path(), "next.md", "Plan the next change");
+    assert_eq!(
+        ompsdk_track::launch_brief(&db, &card, &launch, &next, start, None).unwrap(),
+        "ompsdk:sid-1"
+    );
+    wait_until("the next brief's prompt", || fake.count("session/prompt") == 2);
+    let turn = fake.sent()[before..].to_vec();
+    let at = |config: &str, value: &str| {
+        turn.iter().position(|m| {
+            m["method"] == "session/set_config_option"
+                && m["params"]["configId"] == config
+                && m["params"]["value"] == value
+        })
+    };
+    let prompt = turn
+        .iter()
+        .position(|m| m["method"] == "session/prompt")
+        .expect("the next brief was never prompted");
+    for (config, value) in [("mode", "plan"), ("model", "openai/gpt-x"), ("thinking", "high")] {
+        assert!(
+            at(config, value).is_some_and(|set| set < prompt),
+            "the next brief's turn never set {config} to {value} before its prompt"
+        );
+    }
+}
+
+#[test]
 fn ompsdk_plan_into_retries_a_failed_approval_without_a_card() {
     let _lock = ompsdk_lock();
     let scratch = Scratch::new();

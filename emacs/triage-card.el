@@ -93,11 +93,11 @@ A status without a tone is stored as (LABEL), so its tone is nil.")
   "Launch sheet modes as (WIRE LABEL HELP) rows, the ways a session starts.")
 
 (defconst triage-card-dsh-plan-help
-  "omp drafts the plan read-only on Opus. The plan arrives here for review. A dsh session carries out the plan you approve."
+  "omp drafts the plan read-only on its plan role. The plan arrives here for review. A dsh session carries out the plan you approve."
   "Help line of Plan on the dsh engine.")
 
 (defconst triage-card-dsh-plan-into-help
-  "omp drafts the plan read-only on Opus. A dsh session then carries it out without asking you."
+  "omp drafts the plan read-only on its plan role. A dsh session then carries it out without asking you."
   "Help line of Plan into on the dsh engine.")
 
 (defconst triage-card-tasks

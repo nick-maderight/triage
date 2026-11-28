@@ -1193,6 +1193,7 @@ pub(super) fn launch_new(
     image: Option<&Upload>,
     title: &str,
 ) -> Result<String, String> {
+    let text = first_prompt(brief, start)?;
     retrying(|| {
         let client = ompsdk::client(socket(launch)?)?;
         let sid = client.new_session(cwd)?;
@@ -1207,7 +1208,7 @@ pub(super) fn launch_new(
             ..Entry::default()
         };
         // A session that started but is not tracked would run on with no poll to report it.
-        let begun = begin(&client, &sid, launch, brief, start, image)
+        let begun = begin(&client, &sid, launch, start, &text, image)
             .and_then(|()| edit(db, |state| state.sessions.push(entry)));
         if let Err(error) = begun {
             let _ = client.close(&sid);
@@ -1217,20 +1218,22 @@ pub(super) fn launch_new(
     })
 }
 
-/// Set a new session up for `start` and send its first prompt.
+/// Start a turn on the launch's model and thinking, in plan mode for a plan. A brief into a
+/// session that already ran starts its turn here too. Otherwise it would plan or work on the
+/// model its last turn ended on, which after a plan-into run is the execution model.
 fn begin(
     client: &Client,
     sid: &str,
     launch: &Launch,
-    brief: &Path,
     start: Start,
+    text: &str,
     image: Option<&Upload>,
 ) -> Result<(), String> {
     if matches!(start, Start::Plan | Start::PlanInto(..)) {
         client.set_config(sid, "mode", "plan")?;
     }
     configure(client, sid, launch.model.as_deref(), launch.thinking.as_deref())?;
-    client.prompt(sid, prompt_blocks(&first_prompt(brief, start)?, image))
+    client.prompt(sid, prompt_blocks(text, image))
 }
 
 /// Give a brief to the card's session, rebuilding a missing state entry from its card.
@@ -1250,15 +1253,11 @@ pub(super) fn launch_brief(
     let text = format!("{}{}", dispatch_prompt(brief), brief_opening(brief)?);
     let taken = retrying(|| {
         let client = ompsdk::client(socket(launch)?)?;
-        let running = bind(db, &client, &entry)?;
-        if planning && !running {
-            client.set_config(sid, "mode", "plan")?;
+        if bind(db, &client, &entry)? && client.steer(sid, &text)? == "injected" {
+            return Ok(true);
         }
-        let taken = running && client.steer(sid, &text)? == "injected";
-        if !taken {
-            client.prompt(sid, prompt_blocks(&text, image))?;
-        }
-        Ok(taken)
+        begin(&client, sid, launch, start, &text, image)?;
+        Ok(false)
     })?;
     let plan_into = plan_into_of(start);
     update(db, sid, |entry| {

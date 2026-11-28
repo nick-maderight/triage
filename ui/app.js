@@ -171,8 +171,8 @@ const S = {
   };
   // dsh has its own help line for each plan mode, because a dsh plan runs in an omp planner.
   const DSH_MODES = {
-    plan: 'omp drafts the plan read-only on Opus. The plan arrives here for review. A dsh session carries out the plan you approve.',
-    'plan-into': 'omp drafts the plan read-only on Opus. A dsh session then carries it out without asking you.',
+    plan: 'omp drafts the plan read-only on its plan role. The plan arrives here for review. A dsh session carries out the plan you approve.',
+    'plan-into': 'omp drafts the plan read-only on its plan role. A dsh session then carries it out without asking you.',
   };
   // What a session is asked to do. The daemon keeps each task's direction text. The sheet
   // shows its help line, and the result message names the launch by its verb.
