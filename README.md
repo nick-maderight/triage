@@ -113,6 +113,8 @@ A pool with many sessions answers late, and triage waits for it. Each call to th
 
 A dispatch goes to the engine the sheet names. With Engine `ompsdk` an ompsdk card's brief continues the card's own session and ignores `new_window`. Picking `omp` for that card opens an omp window instead. A brief that starts a new turn in that session starts it the way a new session does. Plan and Plan into start in plan mode. The turn runs on the Model and Thinking the sheet or the dispatch names, else on the daemon's `--model` and `--thinking`. After a Plan into run the session sits on its execution model, and a later Plan into brief to its card plans on the planner again. A brief the running turn takes through steering keeps that turn's mode and model.
 
+After publishing a report card, triage sets `closing` and sends `session/close` on the next poll unless an ompsdk dispatch reuses the session first. That dispatch clears `closing`, while a later ompsdk dispatch resumes the session from disk if the poll closed it first. An Engine `omp` dispatch opens a separate window and leaves the ompsdk session unused.
+
 Open in CLI (`O`) closes the daemon session and opens `omp --resume=<transcript>` in a tmux window. Triage refuses when another omp holds a lease. If a turn was running, or a restart had cut it, the new window adds "Continue where you stopped." Close (`C`) closes the session. Request final report (`r`) works only while it is idle. Peek and Jump are not offered. Triage rebuilds forgotten session entries from their cards after a reload or dispatch. It blocks resume while another omp holds the lease.
 
 #### Sessions after a restart
