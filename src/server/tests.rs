@@ -131,6 +131,30 @@ fn parse_catalog_keeps_only_enabled_selectors() {
     assert!(super::parse_catalog("not json", &enabled).is_none());
 }
 
+#[test]
+fn parse_catalog_admits_rows_matched_by_enabled_globs() {
+    let catalog = r#"{"models":[
+            {"selector":"magpie/group/deepseek-v4.1-flash","id":"group/deepseek-v4.1-flash","name":"DeepSeek V4.1 Flash (magpie)"},
+            {"selector":"openai/GPT-x","id":"GPT-x","name":"GPT X"},
+            {"selector":"provider/a","id":"a","name":"Alpha"},
+            {"selector":"other/b","id":"b","name":"Beta"}
+        ]}"#;
+    let enabled = ["magpie/**", "gpt-*:high", "provider/a:low"].map(str::to_owned);
+    let models = super::parse_catalog(catalog, &enabled).unwrap();
+    let entries: Vec<(&str, &str)> = models.iter().map(|model| (model.selector.as_str(), model.name.as_str())).collect();
+    assert_eq!(
+        entries,
+        [
+            ("magpie/group/deepseek-v4.1-flash", "DeepSeek V4.1 Flash (magpie)"),
+            ("openai/GPT-x", "GPT X"),
+            ("provider/a", "Alpha")
+        ]
+    );
+
+    let path_component = ["magpie/*".to_owned()];
+    assert!(super::parse_catalog(catalog, &path_component).unwrap().is_empty());
+}
+
 fn event_with_id(event_type: &str, source: &str, id: &str, data: serde_json::Value) -> CloudEvent {
     CloudEvent {
         specversion: "1.0".into(),
