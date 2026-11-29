@@ -943,7 +943,7 @@
       try {
         const engine = document.querySelector('#compose-engine').value,
           catalog = await (await fetch(`/v1/models${engine ? `?engine=${engine}` : ''}`)).json(),
-          expected = catalog.default_mode || 'goal';
+          expected = catalog.default_mode || 'plan-into';
         press('d');
         await waitFor(() => dialog.open, 'session sheet open');
         await waitFor(() => mode(expected).getAttribute('aria-checked') === 'true', 'd opens on the engine default mode');

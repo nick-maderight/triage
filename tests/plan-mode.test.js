@@ -138,13 +138,13 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
   press('d');
   assert.equal(dialog.open, true);
   assert.equal(state.sheetCardId, card.id);
-  assert.equal(selected(), 'goal');
+  assert.equal(selected(), 'plan-into', 'd opens on Plan into, the default mode');
   assert.equal(task(), 'investigate');
   dialog.open = false;
   press('A');
-  assert.equal(selected(), 'goal');
+  assert.equal(selected(), 'plan-into');
   assert.equal(task(), 'act');
-  assert.equal(elements['#compose-models'].hidden, true);
+  assert.equal(elements['#compose-models'].hidden, false);
   dialog.open = false;
   press('p');
   assert.equal(selected(), 'plan');
@@ -161,9 +161,9 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
   assert.match(elements['#compose-mode-help'].textContent, /without review/);
   dialog.open = false;
   press('A');
-  assert.equal(selected(), 'goal');
+  assert.equal(selected(), 'plan-into', 'Act returns to the default mode');
   assert.equal(task(), 'act');
-  assert.equal(elements['#compose-models'].hidden, true);
+  assert.equal(elements['#compose-models'].hidden, false);
   dialog.open = false;
   // c opens a plain session on the remembered mode and task.
   press('c');
@@ -441,14 +441,14 @@ test('finding options open the session sheet and answer with its choices', async
   );
   context.pick(card, 0);
   assert.equal(dialog.open, true);
-  assert.equal(checked(modeButtons), 'goal');
+  assert.equal(checked(modeButtons), 'plan-into', 'a finding option opens on the default mode');
   assert.equal(checked(taskButtons), 'act');
   assert.equal(elements['#compose-prompt'].value, 'Do the safe thing');
   await context.submitSheet({ preventDefault() {} });
   assert.equal(requests[0].url, '/v1/cards/finding-card/answer');
   assert.deepEqual(JSON.parse(JSON.stringify(requests[0].body)), {
-    option: 0, text: null, note: 'Do the safe thing', mode: 'goal', task: 'act',
-    engine: null, model: 'provider/chosen', thinking: 'xhigh',
+    option: 0, text: null, note: 'Do the safe thing', mode: 'plan-into', task: 'act',
+    engine: null, model: 'provider/chosen', thinking: 'xhigh', executor: 'provider/executor', executor_thinking: 'max',
   });
 
   requests.length = 0;
@@ -559,6 +559,11 @@ test('plan picker loads cycle roles without replacing the general model catalog'
   assert.deepEqual(pickers['compose-executor'].options.map((option) => option.value), ['provider/model', '@smol']);
   assert.deepEqual(pickers['compose-executor-effort'].options.map((option) => option.value), ['low', 'high']);
   assert.deepEqual(pickers['plan-executor-effort'].options.map((option) => option.value), ['low', 'high']);
+  assert.equal(
+    pickers['compose-executor'].fallback,
+    'omp smol role',
+    'a catalog without a default executor keeps the smol role',
+  );
 });
 
 test('the session sheet lists the models of the engine its Engine field picks', async () => {
@@ -575,7 +580,7 @@ test('the session sheet lists the models of the engine its Engine field picks', 
     ),
     catalogs = {
       omp: { engine: 'omp', models: [{ selector: '@kimi', name: '@kimi' }], execution_models: [], default: '@kimi', thinking: ['high'] },
-      ompsdk: { engine: 'ompsdk', models: [{ selector: 'p/m', name: 'p/m' }], execution_models: [], default: null, thinking: ['high'] },
+      ompsdk: { engine: 'ompsdk', models: [{ selector: 'p/m', name: 'P M' }], execution_models: [], default: null, default_executor: 'p/m', thinking: ['high'] },
     },
     requested = [],
     context = vm.createContext({
@@ -599,7 +604,7 @@ test('the session sheet lists the models of the engine its Engine field picks', 
   assert.deepEqual(requested, ['/v1/models', '/v1/models?engine=ompsdk']);
   assert.deepEqual(pickers['compose-model'].options.map((option) => option.value), ['p/m']);
   assert.equal(pickers['compose-model'].fallback, 'ompsdk default');
-  assert.equal(pickers['compose-executor'].fallback, 'omp smol role');
+  assert.equal(pickers['compose-executor'].fallback, 'P M');
   assert.equal(pickers['compose-engine'].fallback, 'omp');
   // The ompsdk sheet's executor effort lists the levels of its catalog.
   const values = (id) => Array.from(pickers[id].options, (option) => option.value);

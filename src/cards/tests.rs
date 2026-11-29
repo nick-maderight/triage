@@ -4767,7 +4767,16 @@ fn finding_answer_opens_new_window_and_leaves_idle_dispatched_window_alone() {
         let db = Db::open(&root.join("triage.db")).unwrap();
         let card = finding_card(&root);
         db.insert_card(&card).unwrap();
-        let result = answer(&db, &card, &answer_req(0, None), &Launch::default(), None);
+        let result = answer(
+            &db,
+            &card,
+            &AnswerReq {
+                mode: Some("goal".to_owned()),
+                ..answer_req(0, None)
+            },
+            &Launch::default(),
+            None,
+        );
         let swipe = current_swipe(&db, &card.id);
         let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
         let log = fs::read_to_string(root.join("tmux.log")).unwrap_or_default();
@@ -4807,7 +4816,16 @@ fn finding_answer_with_a_long_brief_launches_within_tmux_limit() {
         let mut card = finding_card(&root);
         card.star.situation = "situation ".repeat(3_000);
         db.insert_card(&card).unwrap();
-        let result = answer(&db, &card, &answer_req(0, None), &Launch::default(), None);
+        let result = answer(
+            &db,
+            &card,
+            &AnswerReq {
+                mode: Some("goal".to_owned()),
+                ..answer_req(0, None)
+            },
+            &Launch::default(),
+            None,
+        );
         let log = fs::read_to_string(root.join("tmux.log")).unwrap_or_default();
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(new_window_count(&root), 1);
@@ -6163,13 +6181,13 @@ fn execution_effort_takes_a_thinking_level_or_none() {
 #[test]
 fn start_parse_refuses_an_execution_effort_outside_plan_into() {
     assert_eq!(
-        Start::parse(Some("plan"), Engine::Omp, None, Some("low")),
+        Start::parse(Some("plan"), &Launch::default(), None, Some("low")),
         Err("executor thinking needs mode plan-into".to_owned())
     );
     assert!(matches!(
         Start::parse(
             Some("plan-into"),
-            Engine::Omp,
+            &Launch::default(),
             Some("deepseek-flash"),
             Some("low")
         ),
@@ -6177,20 +6195,30 @@ fn start_parse_refuses_an_execution_effort_outside_plan_into() {
     ));
 }
 #[test]
-fn a_launch_without_a_mode_starts_in_its_engines_default_mode() {
+fn a_launch_without_a_mode_plans_into_the_daemon_executor() {
+    let bare = Launch::default();
     assert_eq!(
-        Start::parse(None, Engine::Ompsdk, None, None),
+        Start::parse(None, &bare, None, None),
         Ok(Start::PlanInto(None, None))
     );
     assert_eq!(
-        Start::parse(None, Engine::Ompsdk, Some("@smol"), Some("low")),
+        Start::parse(None, &bare, Some("@smol"), Some("low")),
         Ok(Start::PlanInto(Some("@smol"), Some("low")))
     );
-    assert_eq!(Start::parse(None, Engine::Omp, None, None), Ok(Start::Goal));
+    assert_eq!(Start::parse(Some("goal"), &bare, None, None), Ok(Start::Goal));
+    let daemon = Launch {
+        executor: Some("provider/executor".to_owned()),
+        ..Launch::default()
+    };
     assert_eq!(
-        Start::parse(Some("goal"), Engine::Ompsdk, None, None),
-        Ok(Start::Goal)
+        Start::parse(None, &daemon, None, Some("high")),
+        Ok(Start::PlanInto(Some("provider/executor"), Some("high")))
     );
+    assert_eq!(
+        Start::parse(Some("plan-into"), &daemon, Some("@smol"), None),
+        Ok(Start::PlanInto(Some("@smol"), None))
+    );
+    assert_eq!(Start::parse(Some("plan"), &daemon, None, None), Ok(Start::Plan));
 }
 
 #[test]
@@ -6994,10 +7022,13 @@ fn finding_questions_with_actions_launch_one_brief_with_every_decision_and_the_i
             base64: "iVBORw0KGgo=".to_owned(),
             media_type: "image/png".to_owned(),
         };
-        let request = question_req(
-            vec![picked(0), picked(0), typed("Keep the audit log")],
-            Some("review all"),
-        );
+        let request = AnswerReq {
+            mode: Some("goal".to_owned()),
+            ..question_req(
+                vec![picked(0), picked(0), typed("Keep the audit log")],
+                Some("review all"),
+            )
+        };
         let result = answer(&db, &card, &request, &in_session("session"), Some(&image));
         let swipe = current_swipe(&db, &card.id);
         let briefs: Vec<PathBuf> = fs::read_dir(root.join("briefs"))
@@ -8906,6 +8937,35 @@ fn ompsdk_plan_into_approves_the_first_plan_without_a_card() {
     assert!(db.card("plan:ompsdk:sid-1:plan-1").unwrap().is_none());
     assert!(
         fake.find(|m| m["method"] == "session/set_config_option"
+            && m["params"]["value"] == "anthropic/claude-smol")
+            .is_some()
+    );
+}
+
+#[test]
+fn ompsdk_plan_into_without_an_executor_approves_on_the_daemon_executor() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = Launch {
+        executor: Some("anthropic/claude-smol".to_owned()),
+        ..ompsdk_launch(&fake)
+    };
+    let brief = ompsdk_brief(scratch.path(), "SCENARIO-plan.md", "Plan the change");
+    let start = Start::parse(None, &launch, None, None).unwrap();
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, start, None, "Plan into")
+        .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        fake.find(|m| {
+            m["id"] == "plan-1" && m["result"]["content"]["value"] == "Approve and execute"
+        })
+        .is_some()
+    });
+    assert!(
+        fake.find(|m| m["method"] == "session/set_config_option"
+            && m["params"]["configId"] == "model"
             && m["params"]["value"] == "anthropic/claude-smol")
             .is_some()
     );

@@ -339,7 +339,7 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         session: None,
         model: None,
         thinking: None,
-        mode: None,
+        mode: Some("goal".to_owned()),
         task: None,
         note: None,
         executor: None,
@@ -362,7 +362,7 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         session: Some("bill".to_owned()),
         model: Some("provider/chosen".to_owned()),
         thinking: Some("high".to_owned()),
-        mode: None,
+        mode: Some("goal".to_owned()),
         task: None,
         note: None,
         executor: None,
@@ -390,7 +390,7 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         session: None,
         model: None,
         thinking: None,
-        mode: None,
+        mode: Some("goal".to_owned()),
         task: None,
         note: None,
         executor: None,
@@ -2429,52 +2429,40 @@ async fn skip_and_later_reject_missing_or_nonqueued_cards() {
 }
 
 #[tokio::test]
-async fn new_session_defaults_to_plan_into_on_ompsdk() {
-    let directory = TestDir::new("triage-session-default-mode");
-    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
-    let state = state_with(
-        db,
-        crate::cards::Launch {
-            engine: crate::cards::Engine::Ompsdk,
-            ..crate::cards::Launch::default()
-        },
-    );
-    let (address, server) = start_http_server(state).await;
-    let response = http_request(
-        address,
-        "POST",
-        "/v1/sessions",
-        r#"{"prompt":"Reply pong.","executor":"x; rm -rf ~"}"#,
-    )
-    .await;
-    assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    assert_eq!(response.body["error"], "invalid model x; rm -rf ~");
-    server.abort();
+async fn new_session_defaults_to_plan_into_on_every_engine() {
+    for (name, engine) in [
+        ("triage-session-default-mode", crate::cards::Engine::Ompsdk),
+        ("triage-session-omp-default-mode", crate::cards::Engine::Omp),
+    ] {
+        let directory = TestDir::new(name);
+        let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+        let state = state_with(
+            db,
+            crate::cards::Launch {
+                engine,
+                ..crate::cards::Launch::default()
+            },
+        );
+        let (address, server) = start_http_server(state).await;
+        // Only a plan-into start reads the executor, so this selector error proves the mode.
+        let response = http_request(
+            address,
+            "POST",
+            "/v1/sessions",
+            r#"{"prompt":"Reply pong.","executor":"x; rm -rf ~"}"#,
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{}", engine.name());
+        assert_eq!(
+            response.body["error"],
+            "invalid model x; rm -rf ~",
+            "{}",
+            engine.name()
+        );
+        server.abort();
+    }
 }
 
-#[tokio::test]
-async fn new_session_keeps_goal_as_the_omp_default_mode() {
-    let directory = TestDir::new("triage-session-omp-default-mode");
-    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
-    let state = state_with(
-        db,
-        crate::cards::Launch {
-            engine: crate::cards::Engine::Omp,
-            ..crate::cards::Launch::default()
-        },
-    );
-    let (address, server) = start_http_server(state).await;
-    let response = http_request(
-        address,
-        "POST",
-        "/v1/sessions",
-        r#"{"prompt":"Reply pong.","executor":"provider/x"}"#,
-    )
-    .await;
-    assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    assert_eq!(response.body["error"], "executor needs mode plan-into");
-    server.abort();
-}
 #[tokio::test]
 async fn concurrent_skip_and_later_only_accept_one_action() {
     let db = Db::open(Path::new(":memory:")).unwrap();
@@ -3175,11 +3163,12 @@ async fn models_refuse_an_unknown_engine() {
 }
 
 #[tokio::test]
-async fn omp_and_ompsdk_models_name_the_daemon_model_and_level() {
+async fn omp_and_ompsdk_models_name_the_daemon_launch_defaults() {
     let launch = crate::cards::Launch {
         engine: crate::cards::Engine::Ompsdk,
         model: Some("@opus".to_owned()),
         thinking: Some("xhigh".to_owned()),
+        executor: Some("provider/executor".to_owned()),
         ..crate::cards::Launch::default()
     };
     let state = state_with(Db::open(Path::new(":memory:")).unwrap(), launch);
@@ -3204,10 +3193,10 @@ async fn omp_and_ompsdk_models_name_the_daemon_model_and_level() {
             body["default_thinking"], "xhigh",
             "{engine} names the daemon level"
         );
+        assert_eq!(body["default_mode"], "plan-into", "{engine} default mode");
         assert_eq!(
-            body["default_mode"],
-            if engine == "ompsdk" { "plan-into" } else { "goal" },
-            "{engine} default mode"
+            body["default_executor"], "provider/executor",
+            "{engine} default executor"
         );
     }
 }

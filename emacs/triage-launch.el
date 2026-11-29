@@ -47,7 +47,7 @@
   "Engine last chosen in the Dispatch sheet, or nil for Default.")
 
 (defvar triage-launch--last-compose-mode nil
-  "Mode last chosen in the New session sheet, or nil for the engine's default.")
+  "Mode last chosen in the New session sheet, or nil for the default mode.")
 
 (defvar triage-launch--last-compose-task "fix"
   "Task last chosen in the New session sheet.")
@@ -181,10 +181,11 @@ Point on the option rows stays there."
 
 (defun triage-launch--effective-mode ()
   "Return the mode shown by the sheet.
-An unpicked mode is the default mode of the sheet engine's catalog."
+An unpicked mode is the default mode of the sheet engine's catalog, Plan into
+before a catalog loads."
   (or (triage-launch--valid triage-launch--mode triage-card-modes)
       (alist-get 'default_mode (triage-launch--cached-catalog triage-launch--engine))
-      "goal"))
+      "plan-into"))
 
 (defun triage-launch--with-catalog (engine fn)
   "Call FN with the model catalog for ENGINE, loading it asynchronously if needed."
@@ -264,9 +265,15 @@ An unpicked mode is the default mode of the sheet engine's catalog."
          (format "%s default" (triage-launch--engine-name))))))
 
 (defun triage-launch--executor-default ()
-  "Return the Default row label for the execution model."
-  (triage-launch--default-label
-   "omp smol role"))
+  "Return the Default row label for the execution model.
+It names the daemon's execution model, or omp's smol role when it has none."
+  (let* ((catalog (triage-launch--cached-catalog triage-launch--engine))
+         (default (alist-get 'default_executor catalog))
+         (model (triage-launch--find-model catalog default)))
+    (triage-launch--default-label
+     (cond (model (alist-get 'name model))
+           (default default)
+           (t "omp smol role")))))
 
 (defun triage-launch--engine-text ()
   "Return the value shown in the Engine row."
@@ -701,9 +708,9 @@ openDispatch in ui/app.js."
       (triage-launch--remember-current)
       (unless (derived-mode-p 'triage-launch-mode)
         (triage-launch-mode))
-      (let* ((engine (cond ((triage-card-ompsdk-id card) "ompsdk")
-                           ((alist-get 'pane (alist-get 'source card)) "omp")
-                           (t triage-launch--last-dispatch-engine)))
+      (let* ((engine (if (triage-card-ompsdk-id card)
+                         "ompsdk"
+                       triage-launch--last-dispatch-engine))
              (draft (triage-queue-draft card)))
         (unless (equal triage-launch--engine engine)
           (setq triage-launch--model nil

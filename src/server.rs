@@ -425,7 +425,7 @@ async fn answer(
     }
     let checked = crate::cards::Start::parse(
         answer.mode.as_deref(),
-        launch.engine,
+        &launch,
         answer.executor.as_deref(),
         answer.executor_thinking.as_deref(),
     )
@@ -581,7 +581,7 @@ async fn dispatch(
     }
     let checked = crate::cards::Start::parse(
         request.mode.as_deref(),
-        launch.engine,
+        &launch,
         request.executor.as_deref(),
         request.executor_thinking.as_deref(),
     )
@@ -607,7 +607,7 @@ async fn dispatch(
         // `Start` borrows its fields, so the closure parses the owned values again.
         let start = crate::cards::Start::parse(
             mode.as_deref(),
-            launch.engine,
+            &launch,
             executor.as_deref(),
             executor_thinking.as_deref(),
         )?;
@@ -1000,9 +1000,10 @@ async fn models(
         "models": catalog.models,
         "execution_models": catalog.execution_models,
         "thinking": crate::cards::THINKING_LEVELS,
-        "default_mode": engine.default_mode(),
+        "default_mode": crate::cards::DEFAULT_MODE,
         "default": state.launch.model,
         "default_thinking": state.launch.thinking,
+        "default_executor": state.launch.executor,
     });
     axum::Json(body).into_response()
 }
@@ -1065,7 +1066,7 @@ async fn start_session(
     // the request.
     let checked = crate::cards::Start::parse(
         request.mode.as_deref(),
-        launch.engine,
+        &launch,
         request.executor.as_deref(),
         request.executor_thinking.as_deref(),
     )
@@ -1095,7 +1096,7 @@ async fn start_session(
         let outcome = (|| {
             let start = crate::cards::Start::parse(
                 request.mode.as_deref(),
-                launch.engine,
+                &launch,
                 request.executor.as_deref(),
                 request.executor_thinking.as_deref(),
             )?;

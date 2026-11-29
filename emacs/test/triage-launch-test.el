@@ -185,7 +185,7 @@
         (should prompt-called)))))
 
 (ert-deftest triage-launch-test-context-opens-a-dispatch-sheet ()
-  "A context launch opens a Dispatch sheet on the engine default mode and Fix."
+  "A context launch opens a Dispatch sheet on Plan into and Fix."
   (let ((buffer (get-buffer-create triage-launch--context-buffer))
         catalog-engine)
     (with-current-buffer buffer
@@ -201,7 +201,7 @@
           (with-current-buffer buffer
             (should (eq triage-launch--kind 'context))
             (should-not triage-launch--mode)
-            (should (equal (triage-launch--effective-mode) "goal"))
+            (should (equal (triage-launch--effective-mode) "plan-into"))
             (should (equal triage-launch--task "fix"))
             (should (equal (triage-launch--body) ""))
             (should (equal triage-launch--cwd "/tmp/"))
@@ -274,7 +274,7 @@
         (kill-buffer buffer)))))
 
 (ert-deftest triage-launch-test-new-session-repairs-invalid-mode ()
-  "A remembered non-string mode resets to the engine default."
+  "A remembered non-string mode resets to Plan into."
   (let ((buffer (get-buffer-create triage-launch--compose-buffer))
         (triage-launch--last-compose-mode '((mode . "plan"))))
     (unwind-protect
@@ -285,7 +285,7 @@
           (with-current-buffer buffer
             (should-not triage-launch--mode)
             (should-not triage-launch--last-compose-mode)
-            (should (equal (triage-launch--effective-mode) "goal"))
+            (should (equal (triage-launch--effective-mode) "plan-into"))
             (should (= (point) (point-max)))))
       (when (buffer-live-p buffer)
         (kill-buffer buffer)))))
@@ -318,19 +318,21 @@
       (when (buffer-live-p buffer)
         (kill-buffer buffer)))))
 
-(ert-deftest triage-launch-test-unpicked-mode-follows-the-engine-default ()
+(ert-deftest triage-launch-test-unpicked-mode-is-plan-into ()
+  "An unpicked mode is Plan into, on every engine and before a catalog loads."
   (with-temp-buffer
     (triage-launch-mode)
-    (setq triage-launch--catalogs
-          '(("ompsdk" (engine . "ompsdk") (default_mode . "plan-into"))
-            ("omp" (engine . "omp") (default_mode . "goal")))
-          triage-launch--engine "ompsdk")
+    (setq triage-launch--catalogs nil
+          triage-launch--engine "omp")
     (triage-launch--set-mode nil)
     (should (equal (triage-launch--effective-mode) "plan-into"))
-    (setq triage-launch--engine "omp")
-    (should (equal (triage-launch--effective-mode) "goal"))
-    (triage-launch--set-mode "plan")
+    (setq triage-launch--catalogs
+          '(("ompsdk" (engine . "ompsdk") (default_mode . "plan-into"))
+            ("omp" (engine . "omp") (default_mode . "plan-into"))))
+    (should (equal (triage-launch--effective-mode) "plan-into"))
     (setq triage-launch--engine "ompsdk")
+    (triage-launch--set-mode "plan")
+    (setq triage-launch--engine "omp")
     (should (equal (triage-launch--effective-mode) "plan"))))
 
 (ert-deftest triage-launch-test-submit-hides-the-sheet-before-the-daemon-answers ()
@@ -355,7 +357,7 @@
           (with-current-buffer buffer
             (triage-launch--submit-session))
           (should (= calls 1))
-          (should (equal (plist-get (cdr args) :mode) "goal"))
+          (should (equal (plist-get (cdr args) :mode) "plan-into"))
           (should (equal (plist-get (cdr args) :task) "fix"))
           (should-not (plist-get (cdr args) :note))
           (should-not (get-buffer-window buffer))
@@ -411,6 +413,45 @@
             (should (eq triage-launch-options-map map))
             (should (eq (key-binding "T") #'triage-launch-set-task)))
         (keymap-set triage-launch-options-map "T" #'triage-launch-set-task)))))
+
+(ert-deftest triage-launch-test-executor-default-names-the-daemon-executor ()
+  "The Exec model Default row names the daemon's execution model."
+  (with-temp-buffer
+    (triage-launch-mode)
+    (setq triage-launch--engine "ompsdk"
+          triage-launch--catalogs
+          '(("ompsdk" (engine . "ompsdk")
+             (default_executor . "p/m")
+             (models . (((selector . "p/m") (name . "P M")))))))
+    (should (equal (triage-launch--executor-default) "Default (P M)"))
+    (setq triage-launch--catalogs
+          '(("ompsdk" (engine . "ompsdk") (default_executor . "provider/other"))))
+    (should (equal (triage-launch--executor-default) "Default (provider/other)"))
+    (setq triage-launch--catalogs '(("ompsdk" (engine . "ompsdk"))))
+    (should (equal (triage-launch--executor-default) "Default (omp smol role)"))))
+
+(ert-deftest triage-launch-test-a-pane-card-dispatches-on-the-last-pick ()
+  "A tmux card opens on the engine last picked, not on omp, and an ompsdk card on ompsdk."
+  (let ((buffer (get-buffer-create triage-launch--dispatch-buffer))
+        (triage-launch--last-dispatch-engine nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'triage-launch--with-catalog) #'ignore)
+                  ((symbol-function 'triage-queue-find) #'ignore)
+                  ((symbol-function 'pop-to-buffer) #'ignore))
+          (triage-launch-dispatch
+           '((id . "pane") (kind . info) (title . "Pane") (source (pane . "%5")))
+           nil "act")
+          (with-current-buffer buffer
+            (should-not triage-launch--engine)
+            (should (equal (triage-launch--effective-mode) "plan-into")))
+          (triage-launch-dispatch
+           '((id . "session") (kind . info) (title . "Session") (engine . "ompsdk")
+             (source (uri . "ompsdk://session/abc")))
+           nil "act")
+          (with-current-buffer buffer
+            (should (equal triage-launch--engine "ompsdk"))))
+      (when (buffer-live-p buffer)
+        (kill-buffer buffer)))))
 
 (provide 'triage-launch-test)
 ;;; triage-launch-test.el ends here

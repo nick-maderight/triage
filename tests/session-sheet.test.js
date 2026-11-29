@@ -124,7 +124,7 @@ function sheet(cards, daemon = 'omp') {
         return true;
       },
     });
-  const sheetMode = (mode) => mode || PICKERS['compose-model'].data?.default_mode || 'goal';
+  const sheetMode = (mode) => mode || PICKERS['compose-model'].data?.default_mode || 'plan-into';
   vm.runInContext(
     `${functionSource('actionBlocked')}\n` +
     `${slice('  const answerable =', '  const current =')}\n${functionSource('draft')}\n${functionSource('oneLine')}\n` +
@@ -182,7 +182,7 @@ test('a card opens the sheet with its context and dispatches in a new window', a
   assert.equal(ui.task(), 'act');
   const sent = await ui.launch();
   assert.equal(sent.url, '/v1/cards/report/dispatch');
-  assert.deepEqual(plain(sent.body), { mode: 'goal', task: 'act', note: null, engine: 'omp', model: null, thinking: null, new_window: true });
+  assert.deepEqual(plain(sent.body), { mode: 'goal', task: 'act', note: null, engine: null, model: null, thinking: null, new_window: true });
   assert.equal(ui.context.draft(report).note, '', 'an empty Instruction is no card note');
 
   // Dispatch from the same card keeps its own behavior and asks for no new window.
@@ -258,22 +258,27 @@ test('the sheet offers every mode, and every task but Investigate for a finding 
   assert.equal(ui.task(), 'act', 'an answered finding falls back to Act');
 });
 
-test('the sheet opens on the engine of the card session, and on the last pick for a card without one', () => {
+test('an unpicked mode is Plan into before a catalog loads', () => {
+  const ui = sheet([report]);
+  ui.context.openSheet(null, null, 'fix');
+  assert.equal(ui.mode(), 'plan-into', 'a sheet opened without a mode shows Plan into');
+});
+
+test('the sheet opens on ompsdk for an ompsdk card and on the last pick for every other card', () => {
   const ui = sheet([ompsdkReport, report, finding]);
   ui.context.openSheet(ompsdkReport, 'goal', 'investigate');
   assert.equal(ui.engine(), 'ompsdk', 'an ompsdk card continues in ompsdk');
   ui.context.openSheet(report, 'goal', 'investigate');
-  assert.equal(ui.engine(), 'omp', 'a tmux card after an ompsdk card is back on omp');
+  assert.equal(ui.engine(), '', 'a tmux card keeps Default, the last pick');
   ui.context.openSheet(finding, 'goal', 'investigate');
-  assert.equal(ui.engine(), '', 'a card without a session keeps Default, the last pick');
-  assert.deepEqual(ui.cleared, ['ompsdk', 'omp'], 'the model list resets only when the engine in effect changes');
+  assert.equal(ui.engine(), '', 'a card without a session keeps Default too');
 
-  // The picker stores the engine the user picks. Only cards without a session follow it.
+  // The picker stores the engine the user picks. Every card but an ompsdk one follows it.
   ui.state.sheetEngine = 'ompsdk';
   ui.context.openSheet(finding, 'goal', 'investigate');
   assert.equal(ui.engine(), 'ompsdk');
   ui.context.openSheet(report, 'goal', 'investigate');
-  assert.equal(ui.engine(), 'omp');
+  assert.equal(ui.engine(), 'ompsdk', 'a tmux card follows the last pick too');
 });
 
 test('the card and the sheet share one note', async () => {
@@ -322,9 +327,9 @@ test('Clear turns the card sheet back into a plain new session', async () => {
   assert.equal(ui.elements['#compose-prompt'].value, '');
   assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
   assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act', 'verify', 'simplify']);
-  assert.equal(ui.mode(), 'goal');
+  assert.equal(ui.mode(), 'plan-into', 'Clear falls back to the unpicked default mode');
   assert.equal(ui.task(), 'fix', 'Clear restores the last plain-session task');
-  assert.equal(ui.elements['#compose-models'].hidden, true);
+  assert.equal(ui.elements['#compose-models'].hidden, false, 'Clear leaves Plan into showing the execution fields');
 
   ui.elements['#compose-prompt'].value = 'Start something new';
   const sent = await ui.launch();
@@ -336,7 +341,9 @@ test('Clear turns the card sheet back into a plain new session', async () => {
     engine: null,
     model: null,
     thinking: null,
-    mode: 'goal',
+    executor: null,
+    executor_thinking: null,
+    mode: 'plan-into',
     task: 'fix',
   });
 });
@@ -348,7 +355,7 @@ test('Default on an ompsdk daemon hides the tmux session picker', () => {
   assert.equal(pair.hidden, true, 'a plain session on Default');
   ui.elements['#compose'].close();
   ui.context.openSheet(report, 'goal', 'investigate');
-  assert.equal(pair.hidden, false, 'a pane card preselects omp');
+  assert.equal(pair.hidden, true, 'a pane card stays on Default');
   ui.context.clearSheetCard();
   assert.equal(pair.hidden, true, 'Clear goes back to Default');
   ui.elements['#compose'].close();
@@ -414,7 +421,7 @@ test('an attached image rides a card dispatch', async () => {
     mode: 'goal',
     task: 'investigate',
     note: null,
-    engine: 'omp',
+    engine: null,
     model: null,
     thinking: null,
     image,

@@ -2557,7 +2557,9 @@ const S = {
         ? model.options.find((option) => option.value === data.default)?.label || data.default
         : `${engine} default`;
       thinking.fallback = data.default_thinking ?? `${engine} default`;
-      executor.fallback = 'omp smol role';
+      executor.fallback = data.default_executor
+        ? executor.options.find((option) => option.value === data.default_executor)?.label || data.default_executor
+        : 'omp smol role';
       $('#compose-session-pair').hidden = engine === 'ompsdk';
       refreshEfforts('compose');
       for (const id of ['engine', 'model', 'thinking', 'executor', 'executor-effort'])
@@ -2720,7 +2722,7 @@ const S = {
   }
 
   function sheetMode(mode) {
-    return mode || PICKERS['compose-model'].data?.default_mode || 'goal';
+    return mode || PICKERS['compose-model'].data?.default_mode || 'plan-into';
   }
 
   async function startSession(start, hint) {
@@ -2892,9 +2894,9 @@ const S = {
     S.sheetCardId = c ? c.id : null;
     if (c) {
       const d = draft(c),
-        // A card with a session of its own preselects that session's engine, which lets the brief
-        // continue there. Every other card keeps the engine last picked in the sheet.
-        engine = ompsdkOf(c) ? 'ompsdk' : c.source?.pane ? 'omp' : S.sheetEngine,
+        // An ompsdk card preselects ompsdk, which lets the brief continue its session. Every other
+        // card keeps the engine last picked in the sheet.
+        engine = ompsdkOf(c) ? 'ompsdk' : S.sheetEngine,
         // Default names the daemon's engine. A move between those two keeps the model list.
         daemon = PICKERS['compose-engine'].fallback,
         same = (field.value || daemon) === (engine || daemon);

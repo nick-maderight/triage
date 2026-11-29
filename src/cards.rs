@@ -878,24 +878,33 @@ pub enum Start<'a> {
     Goal,
     /// Read-only plan mode through a per-run config overlay; the plan comes back as a card.
     Plan,
-    /// `--plan-yolo`. omp approves the plan itself and hands it to this execution model,
-    /// or to its `smol` role when unset. The effort names the execution model's own level:
-    /// omp appends it to the selector.
+    /// `--plan-yolo`. omp approves the plan itself and hands it to this execution model, which
+    /// is the launch's choice, else the daemon's `--executor`, else omp's `smol` role. The
+    /// effort names the execution model's own level: omp appends it to the selector.
     PlanInto(Option<&'a str>, Option<&'a str>),
 }
 
+/// The mode of a launch that names none, on every engine.
+pub const DEFAULT_MODE: &str = "plan-into";
+
 impl<'a> Start<'a> {
-    /// Read the `mode` of every launch route. A missing mode uses the engine default.
+    /// Read the `mode` of every launch route. A missing mode is `DEFAULT_MODE`. A plan-into
+    /// start that names no execution model takes the launch's `executor`.
     pub fn parse(
         mode: Option<&str>,
-        engine: Engine,
+        launch: &'a Launch,
         executor: Option<&'a str>,
         executor_thinking: Option<&'a str>,
     ) -> Result<Self, String> {
-        let start = match mode.unwrap_or(engine.default_mode()) {
+        let start = match mode.unwrap_or(DEFAULT_MODE) {
             "goal" => Self::Goal,
             "plan" => Self::Plan,
-            "plan-into" => return Ok(Self::PlanInto(executor, executor_thinking)),
+            "plan-into" => {
+                return Ok(Self::PlanInto(
+                    executor.or(launch.executor.as_deref()),
+                    executor_thinking,
+                ));
+            }
             _ => return Err("unknown mode".to_owned()),
         };
         if executor.is_some() {
@@ -978,11 +987,12 @@ fn option_task(label: &str) -> Task {
 
 /// The start a finding answer names. The same body approves a plan card with an executor, so
 /// only plan-into reads the executor fields.
-fn answer_start(req: &AnswerReq, engine: Engine) -> Result<Start<'_>, String> {
-    Ok(match Start::parse(req.mode.as_deref(), engine, None, None)? {
-        Start::PlanInto(..) => {
-            Start::PlanInto(req.executor.as_deref(), req.executor_thinking.as_deref())
-        }
+fn answer_start<'a>(req: &'a AnswerReq, launch: &'a Launch) -> Result<Start<'a>, String> {
+    Ok(match Start::parse(req.mode.as_deref(), launch, None, None)? {
+        Start::PlanInto(executor, _) => Start::PlanInto(
+            req.executor.as_deref().or(executor),
+            req.executor_thinking.as_deref(),
+        ),
         start => start,
     })
 }
@@ -3286,7 +3296,7 @@ fn answer_finding(
         .options
         .get(index)
         .ok_or_else(|| "finding option is out of range".to_owned())?;
-    let start = answer_start(req, launch.engine)?;
+    let start = answer_start(req, launch)?;
     let task = match req.task.as_deref() {
         None => option_task(&option.label),
         Some(value) => Task::parse(value).ok_or_else(|| "unknown task".to_owned())?,
@@ -3383,7 +3393,7 @@ fn answer_finding_questions(
     if req.answers.len() != card.questions.len() {
         return Err("finding answer needs one answer per question".to_owned());
     }
-    let start = answer_start(req, launch.engine)?;
+    let start = answer_start(req, launch)?;
     let task = match req.task.as_deref().map(Task::parse) {
         None => Task::Act,
         Some(None) => return Err("unknown task".to_owned()),
@@ -3965,21 +3975,18 @@ impl Engine {
             Self::Ompsdk => "ompsdk",
         }
     }
-    pub fn default_mode(self) -> &'static str {
-        match self {
-            Self::Ompsdk => "plan-into",
-            Self::Omp => "goal",
-        }
-    }
 }
 
 /// Where and how triage launches sessions, from `triage serve` flags. Unset omp fields fall
-/// back to `DEFAULT_SESSION` and to omp's own configured model and thinking level.
+/// back to `DEFAULT_SESSION`, to omp's own configured model and thinking level, and to omp's
+/// `smol` role for the execution model.
 #[derive(Debug, Clone, Default)]
 pub struct Launch {
     pub session: Option<String>,
     pub model: Option<String>,
     pub thinking: Option<String>,
+    /// Execution model a plan-into start hands its approved plan to when the launch names none.
+    pub executor: Option<String>,
     pub engine: Engine,
     /// The ompsdk daemon's socket, which the ompsdk engine's sessions run through.
     pub ompsdk_socket: Option<PathBuf>,

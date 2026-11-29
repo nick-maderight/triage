@@ -40,6 +40,10 @@ enum Commands {
         /// thinking level for launched sessions [default: the harness's own]
         #[arg(long)]
         thinking: Option<String>,
+        /// execution model a Plan into launch hands its plan to, an omp selector
+        /// [default: omp's smol role]
+        #[arg(long)]
+        executor: Option<String>,
         /// Host name the inbox accepts besides loopback, such as a tailnet name; repeatable
         #[arg(long = "allow-host", value_name = "HOST")]
         allow_hosts: Vec<String>,
@@ -89,9 +93,10 @@ fn main() {
 #[tokio::main]
 async fn run() -> Result<(), String> {
     match Cli::parse().command {
-        Commands::Serve { listen, db, session, engine, model, thinking, allow_hosts, ompsdk_socket } => {
+        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, ompsdk_socket } => {
             // Validate before opening the DB so a bad flag exits 1 before anything is created.
             cards::launch_flags(model.as_deref(), thinking.as_deref())?;
+            cards::model_selector(executor.as_deref())?;
             let path = match db {
                 Some(path) => path,
                 None => default_db_path()?,
@@ -111,6 +116,7 @@ async fn run() -> Result<(), String> {
                     session,
                     model,
                     thinking,
+                    executor: cards::model_selector(executor.as_deref())?.map(str::to_owned),
                     engine,
                     ompsdk_socket: Some(ompsdk_socket.unwrap_or_else(ompsdk::default_socket)),
                 },
