@@ -5152,7 +5152,7 @@ fn plan_into_dispatch_opens_a_new_window_even_when_the_source_pane_waits() {
         assert!(!keys.contains("Read the brief at "), "{keys}");
         assert!(
                 launch_line.contains(&format!(
-                    "--model=provider/planner --plan=provider/planner --plan-yolo --plan-yolo-into=provider/executor '# Plan into + Act: Earlier result' @'{}'",
+                    "--model=provider/planner --plan=provider/planner --plan-yolo --plan-yolo-into=provider/executor:high '# Plan into + Act: Earlier result' @'{}'",
                     brief.display()
                 )),
                 "{launch_line}"
@@ -6079,15 +6079,11 @@ fn plan_into_command_hands_the_plan_to_the_execution_model() {
     assert_eq!(
         chosen,
         format!(
-            "omp --model=provider/planner --plan=provider/planner:high --thinking=high --plan-yolo --plan-yolo-into=provider/executor '# Ship the fix' @'{}'",
+            "omp --model=provider/planner --plan=provider/planner:high --thinking=high --plan-yolo --plan-yolo-into=provider/executor:high '# Ship the fix' @'{}'",
             brief.display()
         )
     );
-    let blank = omp_command(&brief, None, None, Start::PlanInto(Some(" "), None), None).unwrap();
-    assert_eq!(
-        blank,
-        format!("omp --plan-yolo '# Ship the fix' @'{}'", brief.display())
-    );
+    // An unset execution model and effort read omp's config, so the child test covers them.
     let default_with_effort = omp_command(
         &brief,
         None,
@@ -9062,6 +9058,13 @@ fn ompsdk_plan_into_retries_a_failed_approval_without_a_card() {
         })
         .count();
     assert_eq!(model_sets, 2);
+    // An unset execution effort runs the execution model at high.
+    assert!(
+        fake.find(|m| m["method"] == "session/set_config_option"
+            && m["params"]["configId"] == "thinking"
+            && m["params"]["value"] == "high")
+            .is_some()
+    );
     assert!(db.card("plan:ompsdk:sid-1:plan-1").unwrap().is_none());
 }
 
@@ -9179,6 +9182,52 @@ fn ompsdk_default_executor_child() {
     };
     assert!(set("model", "anthropic/claude-smol"));
     assert!(set("thinking", "low"));
+}
+
+// An unset execution effort reads omp's config under $HOME, so this runs in a child with its own HOME.
+
+#[test]
+fn plan_into_effort_defaults_to_the_role_level_else_high() {
+    let scratch = Scratch::new();
+    let home = scratch.path().join("home");
+    run_child("plan_into_effort_default_child", scratch.path(), Some(home.as_path()), None);
+}
+
+#[test]
+fn plan_into_effort_default_child() {
+    let Some(root) = child_root("plan_into_effort_default_child") else {
+        return;
+    };
+    let agent = root.join("home/.omp/agent");
+    fs::create_dir_all(&agent).unwrap();
+    fs::write(
+        agent.join("config.yml"),
+        "modelRoles:\n  smol: provider/small:medium\n  task: provider/task\n",
+    )
+    .unwrap();
+    assert_eq!(default_executor_effort(None).as_deref(), Some("medium"));
+    assert_eq!(default_executor_effort(Some(" ")).as_deref(), Some("medium"));
+    assert_eq!(default_executor_effort(Some("@task")).as_deref(), Some("high"));
+    assert_eq!(default_executor_effort(Some("@gone")).as_deref(), Some("high"));
+    assert_eq!(default_executor_effort(Some("provider/model")).as_deref(), Some("high"));
+    assert_eq!(default_executor_effort(Some("provider/model:low")), None);
+    let brief = root.join("brief.md");
+    fs::write(&brief, "# Ship the fix\n").unwrap();
+    let into = |start| omp_command(&brief, None, None, start, None).unwrap();
+    assert_eq!(
+        into(Start::PlanInto(Some(" "), None)),
+        format!(
+            "omp --plan-yolo --plan-yolo-into=@smol:medium '# Ship the fix' @'{}'",
+            brief.display()
+        )
+    );
+    assert_eq!(
+        into(Start::PlanInto(Some("@task"), None)),
+        format!(
+            "omp --plan-yolo --plan-yolo-into=@task:high '# Ship the fix' @'{}'",
+            brief.display()
+        )
+    );
 }
 
 #[test]

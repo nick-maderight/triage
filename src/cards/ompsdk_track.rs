@@ -3,8 +3,9 @@
 //! cards, and keeps what the poll loop needs in `ompsdk-sessions.json` beside the database.
 
 use super::{
-    DEFAULT_SESSION, Launch, Start, TickReport, brief_heading, brief_opening, dispatch_prompt, finish_cards, workdir,
-    record_swipe, reply_turn, report_request, shell_quote, supersede_info_cards, trail, turn_card,
+    DEFAULT_SESSION, Launch, Start, TickReport, brief_heading, brief_opening, default_executor_effort,
+    dispatch_prompt, finish_cards, workdir, record_swipe, reply_turn, report_request, shell_quote,
+    supersede_info_cards, trail, turn_card,
 };
 use crate::db::Db;
 use crate::events::{self, Answer, AnswerReq, Card, CardOption, CardQuestion, CardStatus, Kind, Source, Star};
@@ -1144,7 +1145,9 @@ fn plan_into_of(start: Start) -> Option<PlanInto> {
     match start {
         Start::PlanInto(model, thinking) => Some(PlanInto {
             model: model.map(str::to_owned),
-            thinking: thinking.map(str::to_owned),
+            thinking: thinking
+                .map(str::to_owned)
+                .or_else(|| default_executor_effort(model)),
         }),
         Start::Goal | Start::Plan => None,
     }

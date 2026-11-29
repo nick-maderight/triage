@@ -752,11 +752,14 @@ struct SessionRequest {
     image: Option<ImageRequest>,
 }
 
-/// A model entry for the shared pickers, named by its omp selector.
+/// A model entry for the shared pickers, named by its omp selector. A role whose model names a
+/// thinking level carries it as `level`, so a sheet can name the level a launch runs at.
 #[derive(Clone, serde::Serialize)]
 struct Model {
     selector: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -834,7 +837,7 @@ fn refresh_models(dir: Option<&std::path::Path>, loaded: &mut Option<ConfigStamp
 /// which `omp --model @web` rejects.
 fn roles_from_config(stdout: &str, chat: Option<&[Model]>) -> Vec<Model> {
     let parsed: serde_json::Value = serde_json::from_str(stdout).unwrap_or_default();
-    let mut roles: Vec<(String, String)> = parsed["value"]
+    let mut roles: Vec<(String, String, Option<String>)> = parsed["value"]
         .as_object()
         .map(|roles| {
             roles
@@ -844,7 +847,8 @@ fn roles_from_config(stdout: &str, chat: Option<&[Model]>) -> Vec<Model> {
                 })
                 .map(|(role, model)| {
                     let model = model.as_str().unwrap_or_default();
-                    (role.clone(), format!("{role} role ({model})"))
+                    let level = crate::ompsdk::split_level(model).1.map(str::to_owned);
+                    (role.clone(), format!("{role} role ({model})"), level)
                 })
                 .collect()
         })
@@ -852,7 +856,7 @@ fn roles_from_config(stdout: &str, chat: Option<&[Model]>) -> Vec<Model> {
     roles.sort();
     roles
         .into_iter()
-        .map(|(role, name)| Model { selector: format!("@{role}"), name })
+        .map(|(role, name, level)| Model { selector: format!("@{role}"), name, level })
         .collect()
 }
 
@@ -904,7 +908,7 @@ fn execution_models(models: &[Model], cycle: &[String]) -> Vec<Model> {
                 .iter()
                 .find(|model| model.selector == selector)
                 .cloned()
-                .unwrap_or_else(|| Model { selector, name: format!("{role} role") })
+                .unwrap_or_else(|| Model { selector, name: format!("{role} role"), level: None })
         })
         .collect()
 }
@@ -965,7 +969,7 @@ fn parse_catalog(stdout: &str, enabled: &[String]) -> Option<Vec<Model>> {
                     return None;
                 }
                 let name = m["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(selector);
-                Some(Model { selector: selector.to_owned(), name: name.to_owned() })
+                Some(Model { selector: selector.to_owned(), name: name.to_owned(), level: None })
             })
             .collect(),
     )

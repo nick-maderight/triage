@@ -73,6 +73,24 @@ fn roles_from_config_leaves_out_roles_outside_the_chat_catalog() {
 }
 
 #[test]
+fn roles_carry_the_thinking_level_their_model_names() {
+    // A role's level is what an unset execution effort runs at, so the pickers name it.
+    let config = r#"{"value":{"plan":"provider/c","smol":"provider/b:medium","zero":"provider/model-v1:0"}}"#;
+    let levels: Vec<(String, Option<String>)> = super::roles_from_config(config, None)
+        .into_iter()
+        .map(|role| (role.selector, role.level))
+        .collect();
+    assert_eq!(
+        levels,
+        [
+            ("@plan".to_owned(), None),
+            ("@smol".to_owned(), Some("medium".to_owned())),
+            ("@zero".to_owned(), None)
+        ]
+    );
+}
+
+#[test]
 fn string_list_from_config_parses_value_arrays() {
     let config = r#"{"key":"enabledModels","value":["provider/a","provider/b"],"type":"list","description":""}"#;
     assert_eq!(
@@ -3288,6 +3306,7 @@ async fn models_serve_the_omp_catalog_for_the_ompsdk_engine() {
         let one = super::Model {
             selector: "provider/one".to_owned(),
             name: "One".to_owned(),
+            level: None,
         };
         catalog.models = vec![one.clone()];
         catalog.execution_models = vec![one];

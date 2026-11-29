@@ -592,7 +592,7 @@ fn option_values(options: &Value, id: &str) -> Vec<String> {
 }
 
 /// The selector a model role maps to in omp's config.
-fn role_selector(role: &str) -> Result<String, String> {
+pub(crate) fn role_selector(role: &str) -> Result<String, String> {
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     let config = std::fs::read_to_string(PathBuf::from(home).join(".omp/agent/config.yml"))
         .map_err(|error| format!("could not read omp config: {error}"))?;

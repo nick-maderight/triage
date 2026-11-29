@@ -3141,12 +3141,19 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
     if let Some(sid) = ompsdk::session_id(card) {
         // Approve runs the plan on omp's smol role unless the answer names a model.
         let executor = executor.or_else(|| (option == Some(0) && ompsdk::has_role("smol")).then_some("@smol"));
+        // An approval that names no effort runs the execution model at its own default level.
+        let default_effort = executor.and_then(|executor| default_executor_effort(Some(executor)));
         return ompsdk_track::answer_plan(
             db,
             card,
             sid,
             req,
-            ompsdk_track::PlanChoice { option, refinement, executor, executor_effort },
+            ompsdk_track::PlanChoice {
+                option,
+                refinement,
+                executor,
+                executor_effort: executor_effort.or(default_effort.as_deref()),
+            },
             launch,
         );
     }
@@ -4074,21 +4081,40 @@ pub(crate) fn plan_into_choices(
     executor_effort(effort).map(|_| ())
 }
 
-/// omp's execution model selector with `effort` as its thinking level. A selector that names
-/// its own level keeps it, because omp takes the last `:<level>` suffix.
-fn omp_execution_model(executor: Option<&str>, effort: Option<&str>) -> Result<Option<String>, String> {
-    let executor = match (model_selector(executor)?, effort) {
-        (None, None) => return Ok(None),
-        (None, Some(_)) => "@smol",
-        (Some(executor), _) => executor,
-    };
-    let named = names_level(executor);
+/// The thinking level an execution model runs at when the launch names no effort. A selector
+/// that names its own level keeps it and gets `None`. A role takes the level its `modelRoles`
+/// entry names, and every other model runs at high. An unset model is omp's smol role.
+fn default_executor_effort(executor: Option<&str>) -> Option<String> {
+    let executor = executor
+        .map(str::trim)
+        .filter(|executor| !executor.is_empty())
+        .unwrap_or("@smol");
+    if names_level(executor) {
+        return None;
+    }
+    let configured = executor
+        .strip_prefix('@')
+        .and_then(|role| ompsdk::role_selector(role).ok());
+    let level = configured
+        .as_deref()
+        .and_then(|selector| ompsdk::split_level(selector).1);
+    Some(level.unwrap_or("high").to_owned())
+}
+
+/// omp's execution model selector with its thinking level. An unset model is omp's smol role,
+/// and an unset effort is [`default_executor_effort`]. A selector that names its own level
+/// keeps it, because omp takes the last `:<level>` suffix.
+fn omp_execution_model(executor: Option<&str>, effort: Option<&str>) -> Result<String, String> {
+    let executor = model_selector(executor)?.unwrap_or("@smol");
+    let effort = effort
+        .map(str::to_owned)
+        .or_else(|| default_executor_effort(Some(executor)));
     let selector = match effort {
-        Some(effort) if !named => format!("{executor}:{effort}"),
+        Some(effort) if !names_level(executor) => format!("{executor}:{effort}"),
         _ => executor.to_owned(),
     };
     model_selector(Some(&selector))?;
-    Ok(Some(selector))
+    Ok(selector)
 }
 
 /// Build the omp launch line for a brief. Goal mode starts omp with an objective made of the
@@ -4139,13 +4165,11 @@ fn omp_command(
             ))
         }
         Start::PlanInto(executor, effort) => {
-            let into = omp_execution_model(executor, executor_effort(effort)?)?
-                .map(|executor| format!("--plan-yolo-into={executor} "))
-                .unwrap_or_default();
+            let into = omp_execution_model(executor, executor_effort(effort)?)?;
             let heading = brief_heading(brief, 120)?;
             let title_arg = format!("{} ", shell_quote(&heading));
             Ok(format!(
-                "omp {flags}--plan-yolo {into}{title_arg}@{}{file}",
+                "omp {flags}--plan-yolo --plan-yolo-into={into} {title_arg}@{}{file}",
                 shell_quote(&brief.to_string_lossy())
             ))
         }
