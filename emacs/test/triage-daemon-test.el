@@ -40,14 +40,17 @@
 (defun triage-test--reset-queue ()
   "Forget the queue state that an earlier test left behind."
   (setq triage-queue-cards nil
-        triage-queue-counts nil
-        triage-queue-version nil
-        triage-queue-initialized nil
-        triage-queue-connection 'connecting
-        triage-queue-unreachable-since nil
-        triage-queue--refreshing nil
-        triage-queue--dirty nil
-        triage-queue--retry-delay 1)
+      triage-queue-shown-id nil
+      triage-queue--advance nil
+      triage-queue--remote-until 0.0
+      triage-queue-counts nil
+      triage-queue-version nil
+      triage-queue-initialized nil
+      triage-queue-connection 'connecting
+      triage-queue-unreachable-since nil
+      triage-queue--refreshing nil
+      triage-queue--dirty nil
+      triage-queue--retry-delay 1)
   (clrhash triage-queue--inflight)
   (clrhash triage-queue--drafts))
 

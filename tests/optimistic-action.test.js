@@ -11,10 +11,11 @@ const functionSource = (name, async = false) => {
   assert.ok(found, `app.js defines ${name}`);
   return found;
 };
+const actionBlockedSource = source.match(/^  function actionBlocked\([^\n]*\) \{[\s\S]*?^  \}/m)?.[0] || '';
 const card = (id, kind = 'ask') => ({ id, kind, title: id.toUpperCase(), options: [{ label: 'Yes' }] });
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ cards, inflight = [], api = async () => ({}), idx = 0 }) {
+function harness({ cards, inflight = [], api = async () => ({}), idx = 0, clock = { now: 1000 } }) {
   const state = {
       cards: [...cards],
       counts: {},
@@ -27,6 +28,7 @@ function harness({ cards, inflight = [], api = async () => ({}), idx = 0 }) {
       initialized: true,
       history: { loaded: true, error: null },
       remoteSwapUntil: 0,
+      advance: { until: 0, id: null, run: null },
       actionRevision: 0,
       dirty: false,
       direction: 1,
@@ -56,13 +58,14 @@ function harness({ cards, inflight = [], api = async () => ({}), idx = 0 }) {
       },
       emptyHistory() {},
       $: () => null,
-      Date: { now: () => 1000 },
+      Date: { now: () => clock.now },
       window: { matchMedia: () => ({ matches: true }) },
     });
   vm.runInContext(
     [
       functionSource('countsFrom'),
       functionSource('resultMessage'),
+      actionBlockedSource,
       functionSource('applyQueue'),
       functionSource('act', true),
       functionSource('settle', true),
@@ -179,4 +182,36 @@ test('a refresh that keeps the shown card updates the header and queue line with
   assert.equal(calls.headers, 1);
   assert.equal(calls.queueLines, 1);
   assert.equal(state.cards.length, 3);
+});
+test('a different action right after an advance leaves the card that moved in', async () => {
+  const sent = [],
+    clock = { now: 1000 },
+    { state, context } = harness({
+      cards: [card('campaign', 'info'), card('hire', 'info'), card('grind', 'info')],
+      api: async (path) => sent.push(path),
+      clock,
+    });
+
+  await context.act(state.cards[0], 'close', { note: null }, 'close');
+  await context.act(state.cards[0], 'skip', {}, 'skip');
+
+  assert.equal(state.shownId, 'hire');
+  assert.deepEqual(sent, ['/v1/cards/campaign/close']);
+  clock.now += 500;
+  await context.act(state.cards[0], 'skip', {}, 'skip');
+  assert.deepEqual(sent, ['/v1/cards/campaign/close', '/v1/cards/hire/skip']);
+});
+
+test('a repeated Acknowledge clears one card per press without waiting', async () => {
+  const sent = [],
+    { state, context } = harness({
+      cards: [card('a', 'info'), card('b', 'info'), card('c', 'info')],
+      api: async (path) => sent.push(path),
+    });
+
+  await context.act(state.cards[0], 'answer', { option: null, text: null }, 'ack');
+  await context.act(state.cards[0], 'answer', { option: null, text: null }, 'ack');
+
+  assert.deepEqual(sent, ['/v1/cards/a/answer', '/v1/cards/b/answer']);
+  assert.equal(state.shownId, 'c');
 });

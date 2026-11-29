@@ -108,7 +108,7 @@ test('pick ignores input during the remote swap guard', () => {
     act: () => actions++,
     noteValue: () => null,
   });
-  vm.runInContext(`${functionSource('pick')}\nglobalThis.pick = pick;`, context);
+  vm.runInContext(`${functionSource('actionBlocked')}\n${functionSource('pick')}\nglobalThis.pick = pick;`, context);
   context.pick(card, 0);
   assert.equal(actions, 0);
 });

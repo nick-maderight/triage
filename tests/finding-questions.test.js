@@ -138,7 +138,7 @@ test('Other on a finding question records typed text and moves to the next quest
       goStep: (current, step) => Object.assign(state.drafts.get(current.id), { step, open: false }),
     });
   vm.runInContext(
-    `${['otherAllowed', 'otherRow', 'questionView', 'toggleOther', 'sendOther', 'answerStep'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { questionView };`,
+    `${['actionBlocked', 'otherAllowed', 'otherRow', 'questionView', 'toggleOther', 'sendOther', 'answerStep'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { questionView };`,
     context,
   );
   const nodeWith = (predicate) => findNodes(context.ui.questionView(card, state.drafts.get(card.id)?.step ?? 0), predicate)[0];
@@ -193,7 +193,7 @@ test('an empty Other submit keeps the field open and says what it wants', () => 
       },
     });
   vm.runInContext(
-    `${['otherAllowed', 'otherRow', 'questionView', 'toggleOther', 'sendOther', 'answerStep'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { questionView };`,
+    `${['actionBlocked', 'otherAllowed', 'otherRow', 'questionView', 'toggleOther', 'sendOther', 'answerStep'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { questionView };`,
     context,
   );
   const form = findNodes(context.ui.questionView(card, 0), (item) => item.props?.class === 'other-form')[0];
@@ -361,7 +361,7 @@ test('Other opens when an action is in flight and brings its field into view', (
       }),
     });
   vm.runInContext(
-    `${['otherAllowed', 'otherRow', 'questionView', 'toggleOther'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { toggleOther };`,
+    `${['actionBlocked', 'otherAllowed', 'otherRow', 'questionView', 'toggleOther'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { toggleOther };`,
     context,
   );
   context.ui.toggleOther(card);
@@ -395,7 +395,7 @@ test('the digit after the last option opens Other', () => {
       goStep: () => assert.fail('the Other digit does not move a question'),
     });
   vm.runInContext(
-    `${['otherAllowed', 'otherRow', 'questionView', 'toggleOther', 'pickStep'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { pickStep };`,
+    `${['actionBlocked', 'otherAllowed', 'otherRow', 'questionView', 'toggleOther', 'pickStep'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { pickStep };`,
     context,
   );
   context.ui.pickStep(card, 3);

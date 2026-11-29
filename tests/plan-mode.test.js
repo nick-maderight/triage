@@ -113,7 +113,7 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
       openSettings: () => actions.push(['settings']),
     });
   vm.runInContext(
-    `${tableSources}\n${functionSource('sheetMode')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('openCompose')}\n${keydownSource}`,
+    `${tableSources}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('openCompose')}\n${keydownSource}`,
     context,
   );
 
@@ -436,7 +436,7 @@ test('finding options open the session sheet and answer with its choices', async
       },
     });
   vm.runInContext(
-    `${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
+    `${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
     context,
   );
   context.pick(card, 0);
@@ -715,7 +715,7 @@ test('plan approval sends chosen role while Default and Refine keep their reques
       toggleOther() {},
       $: () => null,
     });
-  vm.runInContext(`${functionSource('pick')}\nglobalThis.pick = pick;`, context);
+  vm.runInContext(`${functionSource('actionBlocked')}\n${functionSource('pick')}\nglobalThis.pick = pick;`, context);
   context.pick(approve, 0);
   context.pick(defaultApprove, 0);
   context.pick(refine, 1);

@@ -15,7 +15,17 @@
 (require 'triage-card)
 
 (defvar triage-queue-cards nil
-  "Queue cards sorted by `triage-card-less-p', minus cards in flight.")
+  "Queue cards in deck order, minus cards in flight.")
+
+(defvar triage-queue-shown-id nil
+  "Id of the card the inbox shows, or nil.")
+
+(defvar triage-queue--advance nil
+  "Guard set by the deck's own action, or nil.
+Until float time UNTIL, the card with ID only accepts RUN.")
+
+(defvar triage-queue--remote-until 0.0
+  "Float time before which the deck rejects actions after remote handling.")
 
 (defvar triage-queue-counts nil
   "Counts of the queue cards by kind, from `triage-card-counts'.")
@@ -148,6 +158,52 @@
        (assq 'cards body)
        (listp (alist-get 'cards body))))
 
+(defun triage-queue--run (verb body)
+  "Return the repeatable action for VERB and BODY, or nil."
+  (cond ((member verb '("skip" "later")) verb)
+        ((and (equal verb "answer")
+              (eq (alist-get 'option body) :null)
+              (eq (alist-get 'text body) :null))
+         "ack")))
+
+(defun triage-queue--guarded-p (card verb body)
+  "Return non-nil when VERB with BODY must not run on CARD."
+  (let ((now (float-time))
+        (advance triage-queue--advance)
+        (run (triage-queue--run verb body)))
+    (or (< now triage-queue--remote-until)
+        (and advance
+             (< now (nth 0 advance))
+             (equal (nth 1 advance) (alist-get 'id card))
+             (not (and run (equal run (nth 2 advance))))))))
+
+(defun triage-queue--deck (incoming)
+  "Return INCOMING cards in deck order, minus cards in flight."
+  (let ((by-id (make-hash-table :test #'equal))
+        (hand (or (cl-position triage-queue-shown-id triage-queue-cards
+                               :key (lambda (card) (alist-get 'id card)) :test #'equal)
+                  0))
+        deck)
+    (dolist (card incoming)
+      (puthash (alist-get 'id card) card by-id))
+    (dolist (card triage-queue-cards)
+      (let* ((id (alist-get 'id card))
+             (fresh (gethash id by-id)))
+        (when (and fresh (not (gethash id triage-queue--inflight)))
+          (push fresh deck)
+          (remhash id by-id))))
+    (setq deck (nreverse deck))
+    (dolist (card (triage-card-sort incoming))
+      (let ((id (alist-get 'id card)))
+        (when (and (gethash id by-id) (not (gethash id triage-queue--inflight)))
+          (let ((at (min (length deck) (max 4 (+ hand 4)))))
+            (while (and (< at (length deck))
+                        (not (triage-card-less-p card (nth at deck))))
+              (setq at (1+ at)))
+            (setq deck (append (cl-subseq deck 0 at) (list card) (nthcdr at deck)))
+            (remhash id by-id)))))
+    deck))
+
 (defun triage-queue--apply (body)
   "Replace the queue with the good queue response BODY and prune drafts."
   (let ((incoming (alist-get 'cards body))
@@ -160,10 +216,7 @@
              triage-queue--drafts)
     (dolist (id stale)
       (remhash id triage-queue--drafts))
-    (setq triage-queue-cards
-          (cl-remove-if (lambda (card)
-                          (gethash (alist-get 'id card) triage-queue--inflight))
-                        (triage-card-sort incoming)))
+    (setq triage-queue-cards (triage-queue--deck incoming))
     (setq triage-queue-counts (triage-card-counts triage-queue-cards)
           triage-queue-version (alist-get 'version body)
           triage-queue-connection 'connected
@@ -216,15 +269,18 @@ A refresh requested while one is in flight runs again once it finishes."
 
 (defun triage-queue-act (card verb body)
   "Run VERB with BODY on CARD, removing it until the daemon responds.
-Return nil if CARD is absent from the queue, else t."
+Return nil if CARD is absent or guarded, else t."
   (let* ((id (alist-get 'id card))
          (queued (triage-queue-find id)))
-    (when queued
+    (when (and queued (not (triage-queue--guarded-p queued verb body)))
       (puthash id t triage-queue--inflight)
       (setq triage-queue-cards (delq queued triage-queue-cards)
             triage-queue-counts (triage-card-counts triage-queue-cards))
       (message "%s" (triage-card-result-message queued verb body))
       (run-hooks 'triage-queue-update-hook)
+      (setq triage-queue--advance
+            (list (+ (float-time) 0.5) triage-queue-shown-id
+                  (triage-queue--run verb body)))
       (triage-api-request
        'post (triage-api-card-path id verb)
        :body body

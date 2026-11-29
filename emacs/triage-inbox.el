@@ -47,11 +47,6 @@
 (defvar-local triage-inbox--top nil
   "First card of the queue at the last update, or nil when it was empty.")
 
-(defvar-local triage-inbox--guard-until 0.0
-  "Float time before which digits and Enter are ignored.
-The guard starts after a card is handled elsewhere, so a keypress
-meant for the old card cannot answer the new one.")
-
 (defvar-local triage-inbox--history
   (list :today nil :last-at nil :error nil :loaded nil :loading nil)
   "Summary of today's handled cards.
@@ -93,8 +88,8 @@ Every card key comes from `triage-card-actions', so the keys match the table.")
 ;;; State helpers
 
 (defun triage-inbox--guarded-p ()
-  "Return non-nil during the deck's key guard."
-  (< (float-time) triage-inbox--guard-until))
+  "Return non-nil during the deck's remote-handling guard."
+  (< (float-time) triage-queue--remote-until))
 
 (defun triage-inbox--step (card)
   "Return the current question step of CARD."
@@ -133,17 +128,14 @@ Signal `user-error' when no card is shown or ID is not offered."
   "Return the trimmed note of DRAFT, or :null when it is blank."
   (triage-inbox--or-null (string-trim (triage-draft-note draft))))
 
-(defun triage-inbox--draft-blank-p (card)
-  "Return non-nil when CARD has no note and no Other text."
-  (let ((draft (triage-queue-draft card)))
-    (and (string-empty-p (string-trim (triage-draft-note draft)))
-         (string-empty-p (string-trim (triage-draft-other draft))))))
 
 (defun triage-inbox--act (card verb body)
   "Send VERB with BODY for CARD through the optimistic queue action.
 Signal a `user-error' when CARD is no longer in the queue."
-  (or (triage-queue-act card verb body)
-      (user-error "This card is no longer in the queue")))
+  (let ((sent (triage-queue-act card verb body)))
+    (unless (or sent (triage-queue-find (alist-get 'id card)))
+      (user-error "This card is no longer in the queue"))
+    sent))
 
 (defun triage-inbox--read-only-notice (card)
   "Return the notice that explains how to answer CARD outside the deck."
@@ -186,11 +178,6 @@ Signal a `user-error' when CARD is no longer in the queue."
       nil)
      (old-id
       (setq remote-title (triage-card-title-of old-card))))
-    ;; A card that outranks the old lead takes the view, unless the shown card has text.
-    (when (and old-top cards
-               (triage-card-less-p (car cards) old-top)
-               (or (null old-card) (triage-inbox--draft-blank-p old-card)))
-      (setq idx 0))
     (setq idx (max 0 (min idx (1- (length cards)))))
     (setq triage-inbox--idx idx
           triage-inbox--top (car cards))
@@ -201,7 +188,7 @@ Signal a `user-error' when CARD is no longer in the queue."
                   (plist-get triage-inbox--history :loading))
         (triage-inbox--load-history)))
     (when remote-title
-      (setq triage-inbox--guard-until (+ (float-time) 0.5))
+      (setq triage-queue--remote-until (+ (float-time) 0.5))
       (message "Handled elsewhere · %s" remote-title))
     (let ((new-id (alist-get 'id (nth idx cards))))
       (if (and new-id (equal new-id old-id))
@@ -325,6 +312,7 @@ redraw starts at the top."
                          windows)))
     (setq triage-inbox--idx idx
           triage-inbox--shown-id id
+          triage-queue-shown-id id
           triage-inbox--shown-card card
           triage-inbox--width (triage-render--width))
     (let ((inhibit-read-only t))

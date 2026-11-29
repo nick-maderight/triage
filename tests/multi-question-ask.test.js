@@ -89,6 +89,7 @@ test('multi-question asks are answered step by step and sent from the review', a
     requests = [],
     toasts = [],
     functions = [
+      'actionBlocked',
       'otherAllowed',
       'applyQueue',
       'countsFrom',

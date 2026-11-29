@@ -38,7 +38,7 @@ function findNodes(value, predicate, found = []) {
 test('custom answers are hidden from findings and available on ask and plan cards', () => {
   const state = { pending: null, drafts: new Map() },
     requests = [],
-    functions = ['otherAllowed', 'optionsView', 'questionView', 'otherRow', 'toggleOther', 'sendOther', 'answerStep', 'goStep', 'mdInline', 'mdNodes']
+    functions = ['actionBlocked', 'otherAllowed', 'optionsView', 'questionView', 'otherRow', 'toggleOther', 'sendOther', 'answerStep', 'goStep', 'mdInline', 'mdNodes']
       .map(functionSource)
       .join('\n'),
     // optionsView shows a plan card's execution fields through the same rule the dock uses.
@@ -195,6 +195,7 @@ test('plan cards from the queue render and answer through the answer route', asy
     requests = [],
     toasts = [],
     functions = [
+      'actionBlocked',
       'applyQueue',
       'countsFrom',
       'setConnection',

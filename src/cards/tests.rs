@@ -3969,7 +3969,9 @@ fn torn_wait_row_holds_card() {
 #[test]
 fn invalid_status_word_still_queues_a_card() {
     if let Some(root) = child_root("invalid_status_word_still_queues_a_card") {
+        let tty = "/dev/pts/999999";
         fs::write(root.join("tmux-waiting"), b"").unwrap();
+        fs::write(root.join("tmux-tty"), tty).unwrap();
         let transcript = root.join("transcript.jsonl");
         let reply = serde_json::json!({
             "type": "message",
@@ -3981,7 +3983,7 @@ fn invalid_status_word_still_queues_a_card() {
             }
         })
         .to_string();
-        write_transcript(&root, "/dev/pts/12", &transcript, &[reply]);
+        write_transcript(&root, tty, &transcript, &[reply]);
         let db = Db::open(&root.join("triage.db")).unwrap();
         let mut tracker = Tracker::default();
         let written = tracker.tick(&db).written;

@@ -126,6 +126,7 @@ function sheet(cards, daemon = 'omp') {
     });
   const sheetMode = (mode) => mode || PICKERS['compose-model'].data?.default_mode || 'goal';
   vm.runInContext(
+    `${functionSource('actionBlocked')}\n` +
     `${slice('  const answerable =', '  const current =')}\n${functionSource('draft')}\n${functionSource('oneLine')}\n` +
       `${slice('  const noteValue =', '  function pick')}\n` +
       `${['selectSegment', 'sheetMode', 'sheetCard', 'sheetTasks', 'setSheetMode', 'setSheetTask', 'openSheet', 'clearSheetCard'].map((name) => functionSource(name)).join('\n')}\n` +

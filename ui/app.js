@@ -17,6 +17,7 @@ const S = {
   shakeId: null,
   shakeTimer: 0,
   remoteSwapUntil: 0,
+  advance: { until: 0, id: null, run: null },
   countsExpanded: false,
   openBlocks: new Set(),
   refreshPromise: null,
@@ -242,6 +243,15 @@ const S = {
     copy: { key: 'w', offered: (c) => c.kind === 'info' && Boolean(String(c.body ?? '').trim()), run: (c) => copyReport(c) },
     executor: { key: 'e', offered: planFields, run: () => keyPicker('plan-executor') },
   };
+  function actionBlocked(c, action) {
+    if (action === 'other') return false;
+    const now = Date.now(),
+      advance = S.advance;
+    return (
+      now < S.remoteSwapUntil ||
+      Boolean(advance && now < advance.until && c.id === advance.id && action !== advance.run)
+    );
+  }
   const offers = (c, id) => !ACTIONS[id].offered || Boolean(ACTIONS[id].offered(c)),
     // The action a key runs on a card. A card that does not offer the action has none.
     actionOf = (c, key) => Object.keys(ACTIONS).find((id) => ACTIONS[id].key === key && offers(c, id)),
@@ -440,31 +450,24 @@ const S = {
       shownId = S.shownId,
       shown = S.cards.find((c) => c.id === shownId),
       incomingIds = new Set(q.cards.map((c) => c.id)),
-      remoteRemoved = Boolean(shown && !incomingIds.has(shownId) && !S.pending),
-      shownDraft = S.drafts.get(shownId);
+      remoteRemoved = Boolean(shown && !incomingIds.has(shownId) && !S.pending);
     S.version = q.version ?? S.version;
-    const oldTop = S.cards[0] || null;
-    // A card whose action is in flight stays hidden until the daemon answers.
-    S.cards = q.cards.filter((c) => !S.inflight.has(c.id)).sort(byPriority);
-    // A card that outranks the deck leader takes the view to the top unless the shown card is active.
-    const lead = S.cards[0] || null,
-      takeTop = Boolean(
-        oldTop &&
-          lead &&
-          byPriority(lead, oldTop) < 0 &&
-          !S.pending &&
-          !(shownDraft && (shownDraft.open || shownDraft.note.trim() || shownDraft.other.trim())),
-      );
+    const byId = new Map(q.cards.map((c) => [c.id, c])),
+      deck = S.cards.map((c) => byId.get(c.id)).filter((c) => c && !S.inflight.has(c.id)),
+      held = new Set(deck.map((c) => c.id));
+    // Hold arrivals below the hand so a stale key cannot answer them.
+    for (const c of q.cards.filter((x) => !held.has(x.id) && !S.inflight.has(x.id)).sort(byPriority)) {
+      let at = Math.min(deck.length, Math.max(4, S.idx + 4));
+      while (at < deck.length && byPriority(deck[at], c) <= 0) at++;
+      deck.splice(at, 0, c);
+    }
+    S.cards = deck;
     S.counts = countsFrom(S.cards);
     for (const id of S.drafts.keys()) {
       if (!incomingIds.has(id)) S.drafts.delete(id);
     }
     const keep = S.cards.findIndex((c) => c.id === S.shownId);
     S.idx = keep >= 0 ? keep : Math.min(S.idx, Math.max(0, S.cards.length - 1));
-    if (takeTop && S.idx > 0) {
-      S.idx = 0;
-      S.direction = -1;
-    }
     S.initialized = true;
     if (!S.cards.length && (!empty || version !== S.version)) {
       S.history.loaded = false;
@@ -478,7 +481,7 @@ const S = {
       if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
         setTimeout(() => render(view, message), 150);
       else render(view, message);
-    } else if (!takeTop && shownId && keep >= 0) {
+    } else if (shownId && keep >= 0) {
       // Card data never changes under an id, so the shown card keeps its DOM, focus and scroll.
       updateHeader();
       updateQueueLine();
@@ -716,7 +719,12 @@ const S = {
         class: `${cls}${chosen ? ' chosen' : ''}`,
         disabled: busy || attrs.disabled,
         'aria-busy': chosen ? 'true' : null,
-        onclick: fn,
+        onclick:
+          fn &&
+          (() => {
+            if (key !== 'prev' && key !== 'next' && actionBlocked(c, key)) return;
+            fn();
+          }),
       },
       ...kids,
     );
@@ -1627,7 +1635,8 @@ const S = {
     return `${c.kind === 'finding' ? 'Launched' : 'Sent'} ${body.text || c.options?.[body.option]?.label || 'Custom answer'} · ${c.title}`;
   }
   async function act(c, verb, body, control) {
-    if (Date.now() < S.remoteSwapUntil || S.pending || !S.cards.some((x) => x.id === c.id)) return;
+    const guard = control === 'other' ? 'other-submit' : control;
+    if (actionBlocked(c, guard) || S.pending || !S.cards.some((x) => x.id === c.id)) return;
     S.pending = { id: c.id, control };
     S.inflight.add(c.id);
     // The card leaves now; settle reports the daemon's result, which can take seconds of tmux typing.
@@ -1643,7 +1652,7 @@ const S = {
     const i = S.cards.findIndex((x) => x.id === c.id);
     if (i >= 0) S.cards.splice(i, 1);
     S.counts = { ...S.counts, [c.kind]: Math.max(0, (Number(S.counts[c.kind]) || 1) - 1) };
-    // After an answer, show the highest-ranked waiting card.
+    // After an answer below the top, show the deck's top card.
     S.idx = i > 0 ? 0 : Math.min(S.idx, Math.max(0, S.cards.length - 1));
     S.direction = i > 0 ? -1 : 1;
     if (!S.cards.length) {
@@ -1651,6 +1660,11 @@ const S = {
       S.history.error = null;
     }
     render(after, text);
+    S.advance = {
+      until: Date.now() + 500,
+      id: S.shownId,
+      run: ['ack', 'skip', 'later'].includes(control) ? control : null,
+    };
     if (S.dirty) void refresh();
     void settle(c, request);
     return true;
@@ -1673,7 +1687,7 @@ const S = {
   }
   const noteValue = (c) => draft(c).note.trim() || null;
   function pick(c, i) {
-    if (Date.now() < S.remoteSwapUntil) return;
+    if (actionBlocked(c, 'option')) return;
     if (c.questions?.length && answerable(c)) return pickStep(c, i);
     const options = c.options || [];
     // The Other row follows the last option; its digit opens it for an ask or plan card.
@@ -1699,8 +1713,6 @@ const S = {
     act(c, 'answer', body, `option-${i}`);
   }
   function toggleOther(c) {
-    // The row is only rendered when Other is offered, so a click always opens it. An action in
-    // flight or a card swap must not swallow the click and leave the button looking dead.
     if (!otherAllowed(c)) return;
     const d = draft(c);
     d.open = !d.open;
@@ -1718,7 +1730,7 @@ const S = {
   // An empty Other is a slip, not a submit: keep the field open and say what it wants.
   function sendOther(c) {
     const text = draft(c).other.trim();
-    if (!otherAllowed(c)) return;
+    if (actionBlocked(c, 'other-submit') || !otherAllowed(c)) return;
     if (!text) {
       if (!draft(c).open) toggleOther(c);
       else $('#other-text')?.focus({ preventScroll: true });
@@ -1733,15 +1745,15 @@ const S = {
   // Enter runs the card's primary. That is the action its dock leads with, else the recommended
   // option.
   function primary(c) {
-    if (Date.now() < S.remoteSwapUntil) return;
     const lead = leadOf(c);
+    if (actionBlocked(c, lead || 'primary')) return;
     if (lead) ACTIONS[lead].run(c);
     else if (c.questions?.length && answerable(c)) primaryStep(c);
     else pick(c, recIndex(c));
   }
   async function jump(c) {
     const pane = paneOf(c);
-    if (S.pending) return;
+    if (actionBlocked(c, 'jump') || S.pending) return;
     const v = begin(c, 'jump');
     try {
       await api(`/v1/panes/${enc(pane)}/jump`, {});
@@ -2875,7 +2887,7 @@ const S = {
   // tmux window of its own instead of the pane that just reported. The next step then never flips
   // a finished omp session into another mode.
   function openSheet(c, mode, task, { newWindow = false, option = null, answers = null } = {}) {
-    if (c && (S.pending || !c.id || Date.now() < S.remoteSwapUntil)) return;
+    if (c && (S.pending || !c.id || actionBlocked(c, 'sheet'))) return;
     const field = $('#compose-engine');
     S.sheetCardId = c ? c.id : null;
     if (c) {
@@ -3213,10 +3225,6 @@ const S = {
         e.preventDefault();
         fn();
       };
-    if (Date.now() < S.remoteSwapUntil && (/^[1-9]$/.test(key) || key === 'Enter')) {
-      e.preventDefault();
-      return;
-    }
     if (key === 'Escape' && S.countsExpanded)
       return run(() => {
         closeCounts();
@@ -3229,6 +3237,11 @@ const S = {
     if (key === 'g') return run(retryNow);
     const c = current();
     if (!c) return;
+    const action = /^[1-9]$/.test(key) ? 'option' : key === 'Enter' ? leadOf(c) || 'primary' : actionOf(c, key);
+    if (action && actionBlocked(c, action)) {
+      e.preventDefault();
+      return;
+    }
     if (/^[1-9]$/.test(key)) return run(() => pick(c, Number(key) - 1));
     if (t.closest?.('.report-wrap .body') && ['ArrowUp', 'ArrowDown'].includes(key)) return;
     if (key === 'Enter') {
