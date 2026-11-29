@@ -105,20 +105,6 @@ try {
 </div>
 </div>
 <div class="compose-options" data-od-id="compose-options">
-<div class="compose-grid" id="compose-target" data-od-id="compose-target">
-<div class="pair"><label id="compose-cwd-label" for="compose-cwd">Working directory <kbd class="hint" aria-hidden="true">d</kbd></label>
-<button type="button" class="field picker-field" id="compose-cwd" value="" aria-keyshortcuts="d" aria-labelledby="compose-cwd-label compose-cwd" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-cwd"></button></div>
-<div class="pair" id="compose-session-pair"><label id="compose-session-label" for="compose-session">tmux session <kbd class="hint" aria-hidden="true">s</kbd></label>
-<button type="button" class="field picker-field" id="compose-session" value="" aria-keyshortcuts="s" aria-labelledby="compose-session-label compose-session" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-session"></button></div>
-</div>
-<div class="compose-grid" id="compose-launch" data-od-id="compose-launch">
-<div class="pair"><label id="compose-engine-label" for="compose-engine">Engine <kbd class="hint" aria-hidden="true">e</kbd></label>
-<button type="button" class="field picker-field" id="compose-engine" value="" aria-keyshortcuts="e" aria-labelledby="compose-engine-label compose-engine" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-engine"></button></div>
-<div class="pair"><label id="compose-model-label" for="compose-model">Model <kbd class="hint" aria-hidden="true">M</kbd></label>
-<button type="button" class="field picker-field" id="compose-model" value="" aria-keyshortcuts="M" aria-labelledby="compose-model-label compose-model" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-model"></button></div>
-<div class="pair"><label id="compose-thinking-label" for="compose-thinking">Thinking <kbd class="hint" aria-hidden="true">t</kbd></label>
-<button type="button" class="field picker-field" id="compose-thinking" value="" aria-keyshortcuts="t" aria-labelledby="compose-thinking-label compose-thinking" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-thinking"></button></div>
-</div>
 <span id="compose-mode-label" data-od-id="compose-mode-label">Mode <kbd class="hint" aria-hidden="true">m</kbd></span>
 <div class="segmented" id="compose-mode" role="radiogroup" aria-keyshortcuts="m" aria-labelledby="compose-mode-label" data-od-id="compose-mode">
 <button type="button" role="radio" class="seg" id="compose-mode-goal" data-value="goal" aria-checked="true" aria-keyshortcuts="g" data-od-id="compose-mode-goal">Goal<kbd class="hint" aria-hidden="true">g</kbd></button>
@@ -135,11 +121,24 @@ try {
 <button type="button" role="radio" class="seg" id="compose-task-simplify" data-value="simplify" aria-checked="false" tabindex="-1" aria-keyshortcuts="s" data-od-id="compose-task-simplify">Simplify<kbd class="hint" aria-hidden="true">s</kbd></button>
 </div>
 <p class="mode-help" id="compose-task-help" data-od-id="compose-task-help"></p>
-<div class="compose-grid" id="compose-models" hidden data-od-id="compose-models">
-<div class="pair"><label id="compose-executor-label" for="compose-executor">Execution model <kbd class="hint" aria-hidden="true">x</kbd></label>
-<button type="button" class="field picker-field" id="compose-executor" value="" aria-keyshortcuts="x" aria-labelledby="compose-executor-label compose-executor" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-executor"></button></div>
-<div class="pair" id="compose-executor-effort-pair"><label id="compose-executor-effort-label" for="compose-executor-effort">Execution effort <kbd class="hint" aria-hidden="true">X</kbd></label>
+<div class="compose-grid" id="compose-primary" data-od-id="compose-primary">
+<div class="pair" id="compose-cwd-pair"><label id="compose-cwd-label" for="compose-cwd">Working directory <kbd class="hint" aria-hidden="true">d</kbd></label>
+<button type="button" class="field picker-field" id="compose-cwd" value="" aria-keyshortcuts="d" aria-labelledby="compose-cwd-label compose-cwd" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-cwd"></button></div>
+<div class="pair"><label id="compose-thinking-label" for="compose-thinking">Thinking <kbd class="hint" aria-hidden="true">t</kbd></label>
+<button type="button" class="field picker-field" id="compose-thinking" value="" aria-keyshortcuts="t" aria-labelledby="compose-thinking-label compose-thinking" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-thinking"></button></div>
+<div class="pair" id="compose-executor-effort-pair" hidden><label id="compose-executor-effort-label" for="compose-executor-effort">Execution effort <kbd class="hint" aria-hidden="true">X</kbd></label>
 <button type="button" class="field picker-field" id="compose-executor-effort" value="" aria-keyshortcuts="X" aria-labelledby="compose-executor-effort-label compose-executor-effort" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-executor-effort"></button></div>
+</div>
+<button type="button" class="btn ghost more" id="compose-advanced-toggle" aria-expanded="false" aria-controls="compose-advanced" aria-keyshortcuts="A" data-od-id="compose-advanced-toggle">Advanced <kbd class="hint" aria-hidden="true">A</kbd></button>
+<div class="compose-grid" id="compose-advanced" hidden data-od-id="compose-advanced">
+<div class="pair" id="compose-session-pair"><label id="compose-session-label" for="compose-session">tmux session <kbd class="hint" aria-hidden="true">s</kbd></label>
+<button type="button" class="field picker-field" id="compose-session" value="" aria-keyshortcuts="s" aria-labelledby="compose-session-label compose-session" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-session"></button></div>
+<div class="pair"><label id="compose-engine-label" for="compose-engine">Engine <kbd class="hint" aria-hidden="true">e</kbd></label>
+<button type="button" class="field picker-field" id="compose-engine" value="" aria-keyshortcuts="e" aria-labelledby="compose-engine-label compose-engine" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-engine"></button></div>
+<div class="pair"><label id="compose-model-label" for="compose-model">Model <kbd class="hint" aria-hidden="true">M</kbd></label>
+<button type="button" class="field picker-field" id="compose-model" value="" aria-keyshortcuts="M" aria-labelledby="compose-model-label compose-model" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-model"></button></div>
+<div class="pair" id="compose-executor-pair" hidden><label id="compose-executor-label" for="compose-executor">Execution model <kbd class="hint" aria-hidden="true">x</kbd></label>
+<button type="button" class="field picker-field" id="compose-executor" value="" aria-keyshortcuts="x" aria-labelledby="compose-executor-label compose-executor" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-executor"></button></div>
 </div>
 <button type="submit" class="btn primary" id="compose-start" data-od-id="compose-start">Start</button>
 </div>
@@ -191,7 +190,8 @@ try {
 <dt><kbd>A</kbd></dt><dd>The session sheet with Act preselected</dd>
 <dt><kbd>P</kbd></dt><dd>The session sheet with Plan into preselected</dd>
 <dt><kbd>m</kbd> <kbd>T</kbd></dt><dd>Inside the session sheet, move to Mode or Task, then press the key its button shows</dd>
-<dt><kbd>d</kbd> <kbd>s</kbd> <kbd>e</kbd> <kbd>M</kbd> <kbd>t</kbd> <kbd>x</kbd> <kbd>X</kbd></dt><dd>Inside the session sheet, choose the directory, tmux session, engine, model, thinking, execution model or execution effort</dd>
+<dt><kbd>d</kbd> <kbd>s</kbd> <kbd>e</kbd> <kbd>M</kbd> <kbd>t</kbd> <kbd>x</kbd> <kbd>X</kbd></dt><dd>Inside the session sheet, choose the directory, tmux session, engine, model, thinking, execution model or execution effort, when the sheet shows that field</dd>
+<dt><kbd>A</kbd></dt><dd>Inside the session sheet, show or hide Advanced, which holds the tmux session, engine, model and execution model</dd>
 <dt><kbd>a</kbd> <kbd>D</kbd></dt><dd>Inside the session sheet, attach or drop an image</dd>
 <dt><kbd>Ctrl</kbd>+<kbd>V</kbd></dt><dd>Inside the session sheet, paste an image</dd>
 <dt><kbd>Tab</kbd></dt><dd>Inside the session sheet, move from the options into the text</dd>

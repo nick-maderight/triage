@@ -292,9 +292,39 @@ It names the daemon's execution model, or omp's smol role when it has none."
   "Return the value shown in the Exec model row."
   (or triage-launch--executor (triage-launch--executor-default)))
 
+(defconst triage-launch--advanced-keys '("s" "e" "M" "x")
+  "Keys of the option rows that show only while Advanced is shown.")
+
+(defvar triage-launch--advanced nil
+  "Non-nil while launch sheets show their Advanced rows.
+The tmux session, Engine, Model and Exec model rows show, and their keys
+act, only then.  It stays as it was from one sheet to the next.")
+
+(defun triage-launch-toggle-advanced ()
+  "Show or hide the Advanced rows of launch sheets."
+  (interactive)
+  (setq triage-launch--advanced (not triage-launch--advanced))
+  (triage-launch--draw))
+
+(defun triage-launch--executor-effort-default ()
+  "Return the Default row label for the execution effort.
+It names the level a Plan into launch runs at.  A selector that names a
+level keeps it, a role takes the level omp's config gives it, and any
+other model runs at high.  The daemon applies the same rule."
+  (let* ((catalog (triage-launch--cached-catalog triage-launch--engine))
+         (executor (or triage-launch--executor
+                       (alist-get 'default_executor catalog)
+                       "@smol"))
+         (named (and (string-search ":" executor)
+                     (car (last (split-string executor ":"))))))
+    (triage-launch--default-label
+     (if (member named (alist-get 'thinking catalog))
+         named
+       (or (alist-get 'level (triage-launch--find-model catalog executor)) "high")))))
+
 (defun triage-launch--executor-effort-text ()
   "Return the value shown in the Exec effort row."
-  (or triage-launch--executor-thinking "Default (Selector level)"))
+  (or triage-launch--executor-thinking (triage-launch--executor-effort-default)))
 
 (defun triage-launch--directory-text ()
   "Return the value shown in the Directory row."
@@ -325,6 +355,7 @@ One key changes an option, the way a Magit menu does."
   "a" #'triage-launch-attach-image
   "y" #'triage-launch-paste-image
   "D" #'triage-launch-drop-image
+  "A" #'triage-launch-toggle-advanced
   "q" #'triage-launch-cancel
   "TAB" #'triage-launch-edit)
 
@@ -335,18 +366,24 @@ One key changes an option, the way a Magit menu does."
              hints "   "))
 
 (defun triage-launch--offers-p (key)
-  "Return non-nil when KEY names an option on this sheet."
-  (pcase key
-    ((or "x" "X") (equal (triage-launch--effective-mode) "plan-into"))
-    ("d" (memq triage-launch--kind '(compose context)))
-    ("s" (and (memq triage-launch--kind '(compose context))
-              (not (equal (triage-launch--effective-engine) "ompsdk"))))
-    (_ t)))
+  "Return non-nil when KEY names an option on this sheet.
+The Advanced keys name an option only while Advanced is shown."
+  (and (or triage-launch--advanced
+           (not (member key triage-launch--advanced-keys)))
+       (pcase key
+         ((or "x" "X") (equal (triage-launch--effective-mode) "plan-into"))
+         ("d" (memq triage-launch--kind '(compose context)))
+         ("s" (and (memq triage-launch--kind '(compose context))
+                   (not (equal (triage-launch--effective-engine) "ompsdk"))))
+         (_ t))))
 
 (defun triage-launch--require (key)
   "Signal `user-error' unless KEY names an option on this sheet."
-  (unless (triage-launch--offers-p key)
-    (user-error "This sheet has no %s option" key)))
+  (cond ((and (member key triage-launch--advanced-keys)
+              (not triage-launch--advanced))
+         (user-error "Press A to show the Advanced options first"))
+        ((not (triage-launch--offers-p key))
+         (user-error "This sheet has no %s option" key))))
 
 (defun triage-launch--row (key label value)
   "Return a preamble row of KEY, LABEL in a muted column and VALUE.
@@ -378,16 +415,18 @@ own start.  Return nil when the sheet does not offer the option."
                                  (format "%s · %s" (triage-launch--task-label)
                                          (nth 2 (assoc triage-launch--task triage-card-tasks))))
              (triage-launch--row "d" "Directory" (triage-launch--directory-text))
-             (triage-launch--row "s" "tmux session" (triage-launch--session-text))
-             (triage-launch--row "e" "Engine" (triage-launch--engine-text))
-             (triage-launch--row "M" "Model" (triage-launch--model-text))
              (triage-launch--row "t" "Thinking" (triage-launch--thinking-text))
-             (triage-launch--row "x" "Exec model" (triage-launch--executor-text))
              (triage-launch--row "X" "Exec effort" (triage-launch--executor-effort-text))
              (triage-launch--row "a" "Image"
                                  (concat (triage-launch--image-text) "   "
                                          (triage-launch--keys '(("y" . "paste")
                                                                 ("D" . "drop")))))
+             (triage-launch--row "A" "Advanced"
+                                 (if triage-launch--advanced "shown" "hidden"))
+             (triage-launch--row "s" "tmux session" (triage-launch--session-text))
+             (triage-launch--row "e" "Engine" (triage-launch--engine-text))
+             (triage-launch--row "M" "Model" (triage-launch--model-text))
+             (triage-launch--row "x" "Exec model" (triage-launch--executor-text))
              (concat (propertize "In the text  " 'face 'triage-muted)
                      (triage-launch--keys '(("C-c C-c" . "launch") ("C-c C-k" . "cancel") ("S-TAB" . "back"))))
              (propertize (if compose "──── Prompt ────" "──── Instruction ────")
@@ -864,6 +903,7 @@ A sheet with answers cannot investigate, because each question decides that."
 (defun triage-launch-set-engine ()
   "Choose the engine of the launch sheet, or Default."
   (interactive)
+  (triage-launch--require "e")
   (let ((engine (triage-launch--read-fixed
                  "Engine"
                  '(("Default" nil) ("omp" "omp") ("ompsdk" "ompsdk")))))
@@ -881,6 +921,7 @@ A sheet with answers cannot investigate, because each question decides that."
 (defun triage-launch-set-model ()
   "Choose the model of the launch sheet."
   (interactive)
+  (triage-launch--require "M")
   (let ((engine triage-launch--engine))
     (triage-launch--with-catalog
      engine
@@ -935,7 +976,7 @@ A sheet with answers cannot investigate, because each question decides that."
      (lambda (catalog)
        (when (equal engine triage-launch--engine)
          (let ((choice (triage-launch--read-level
-                        "Execution effort: " "Default (Selector level)"
+                        "Execution effort: " (triage-launch--executor-effort-default)
                         (triage-card-effort-levels catalog triage-launch--executor))))
            (setq triage-launch--executor-thinking choice)
            (triage-launch--draw)))))))

@@ -101,7 +101,8 @@
   "An ompsdk launch, picked or the daemon's default, has no tmux session row."
   (with-temp-buffer
     (let ((triage-launch--daemon-engine "omp")
-          (triage-launch--engine nil))
+          (triage-launch--engine nil)
+          (triage-launch--advanced t))
       (triage-launch-test--sheet 'compose "goal" "fix")
       (should (string-match-p "^s  tmux session" (buffer-string)))
       (should (triage-launch--offers-p "s"))
@@ -116,11 +117,60 @@
       (should (string-match-p "^s  tmux session" (buffer-string)))
       (should (triage-launch--offers-p "s")))))
 
+(ert-deftest triage-launch-test-advanced-rows-show-only-when-expanded ()
+  "The Advanced rows and their keys wait for A, which shows or hides them."
+  (with-temp-buffer
+    (let ((triage-launch--daemon-engine "omp")
+          (triage-launch--engine nil)
+          (triage-launch--advanced nil))
+      (triage-launch-test--sheet 'compose "plan-into" "fix")
+      (dolist (row '("^m  Mode" "^T  Task" "^d  Directory" "^t  Thinking"
+                     "^X  Exec effort" "^A  Advanced"))
+        (should (string-match-p row (buffer-string))))
+      (dolist (row '("^s  tmux session" "^e  Engine" "^M  Model" "^x  Exec model"))
+        (should-not (string-match-p row (buffer-string))))
+      (should (string-match-p "^A  Advanced *hidden" (buffer-string)))
+      (goto-char (point-min))
+      (should (eq (key-binding "A") #'triage-launch-toggle-advanced))
+      (dolist (key '("s" "e" "M" "x"))
+        (should-not (triage-launch--offers-p key)))
+      (should-error (triage-launch-set-engine) :type 'user-error)
+      (should-error (triage-launch-set-model) :type 'user-error)
+      (should-error (triage-launch-set-session) :type 'user-error)
+      (triage-launch-toggle-advanced)
+      (should (string-match-p "^A  Advanced *shown" (buffer-string)))
+      (dolist (row '("^s  tmux session" "^e  Engine" "^M  Model" "^x  Exec model"))
+        (should (string-match-p row (buffer-string))))
+      (triage-launch-toggle-advanced)
+      (should-not (string-match-p "^e  Engine" (buffer-string))))))
+
+(ert-deftest triage-launch-test-exec-effort-default-names-the-level-a-launch-runs-at ()
+  "An unset execution effort names the level its model runs at, else high."
+  (with-temp-buffer
+    (triage-launch-mode)
+    (setq triage-launch--kind 'compose
+          triage-launch--mode "plan-into"
+          triage-launch--engine "omp"
+          triage-launch--advanced t
+          triage-launch--catalogs
+          '(("omp" . ((engine . "omp")
+                      (thinking . ("low" "medium" "high" "max"))
+                      (models . (((selector . "@smol") (name . "smol role") (level . "medium"))
+                                 ((selector . "@task") (name . "task role"))))))))
+    (should (equal (triage-launch--executor-effort-default) "Default (medium)"))
+    (setq triage-launch--executor "@task")
+    (should (equal (triage-launch--executor-effort-default) "Default (high)"))
+    (setq triage-launch--executor "provider/model:max")
+    (should (equal (triage-launch--executor-effort-default) "Default (max)"))
+    (setq triage-launch--executor nil
+          triage-launch--executor-thinking "low")
+    (should (equal (triage-launch--executor-effort-text) "low"))))
+
 (ert-deftest triage-launch-test-engine-takes-one-key ()
   "The fixed Engine choices accept one mnemonic key instead of a completion prompt."
   (with-temp-buffer
     (triage-launch-mode)
-    (let (used-multiple-choice)
+    (let ((triage-launch--advanced t) used-multiple-choice)
       (cl-letf (((symbol-function 'triage-launch--draw) #'ignore)
                 ((symbol-function 'read-multiple-choice)
                  (lambda (_prompt choices)
@@ -157,7 +207,7 @@
           triage-launch--mode "goal"
           triage-launch--engine "omp"
           triage-launch--catalogs nil)
-    (let (sync-called async-then prompt-called)
+    (let ((triage-launch--advanced t) sync-called async-then prompt-called)
       (cl-letf (((symbol-function 'triage-api-request-sync)
                  (lambda (&rest _args)
                    (setq sync-called t)

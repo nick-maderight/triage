@@ -94,6 +94,11 @@
         () => !document.querySelector('#picker').open && f.getAttribute('aria-expanded') === 'false',
         message,
       ),
+    // Advanced holds the tmux session, Engine, Model and Execution model. It starts collapsed.
+    showAdvanced = (open = true) => {
+      const toggle = document.querySelector('#compose-advanced-toggle');
+      if ((toggle.getAttribute('aria-expanded') === 'true') !== open) toggle.click();
+    },
     checkPeek = async () => {
       const { dialog, pane, mode, input } = await assertPeekLoaded(),
         initialMode = mode.textContent.trim(),
@@ -513,13 +518,20 @@
           () => dialog.open && text('#compose-model').includes('Alpha One'),
           'compose open with models loaded',
         );
+        await Promise.allSettled(dialog.getAnimations({ subtree: true }).map((a) => a.finished));
+        showAdvanced();
         const model = document.querySelector('#compose-model');
         model.click();
         await waitFor(() => picker.open && rows().length === 23, 'model picker open with 23 rows');
         assert(text('#picker-title') === 'Model', 'picker title reads Model');
         assert(rows()[0].hasAttribute('data-current'), 'first row is the current value');
         assert(rows()[0].getAttribute('aria-selected') === 'true', 'first row starts active');
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        // The sheet and the list animate in, so measure once both have settled.
+        await Promise.allSettled(
+          [...dialog.getAnimations({ subtree: true }), ...picker.getAnimations({ subtree: true })].map(
+            (a) => a.finished,
+          ),
+        );
         const pickerRect = picker.getBoundingClientRect(),
           listRect = list.getBoundingClientRect(),
           modelRect = model.getBoundingClientRect();
@@ -609,6 +621,7 @@
         window.fetch = nativeFetch;
         if (picker.open) picker.close();
         if (dialog.open) dialog.close();
+        showAdvanced(false);
       }
     },
     // A catalog read can outlive the engine choice that asked for it. An ompsdk bridge that is timing
@@ -694,6 +707,7 @@
           () => dialog.open && text('#compose-model').includes('OMP Alpha'),
           'compose open with the omp catalog',
         );
+        showAdvanced();
         await chooseEngine('ompsdk');
         await until(() => held.requested, 'the ompsdk catalog read starts');
         await chooseEngine('omp');
@@ -738,6 +752,7 @@
         window.fetch = nativeFetch;
         if (picker.open) picker.close();
         if (dialog.open) dialog.close();
+        showAdvanced(false);
       }
     },
     checkPlanApproval = async () => {
@@ -835,9 +850,10 @@
           () => compose.open && text('#compose-model').includes('Alpha One'),
           'compose open with models loaded',
         );
-        assert(compose.querySelector('#compose-models').hidden, 'Goal hides the execution model field');
+        assert(compose.querySelector('#compose-executor-effort-pair').hidden, 'Goal hides the execution effort field');
+        showAdvanced();
         document.querySelector('#compose-mode-plan-into').click();
-        assert(!compose.querySelector('#compose-models').hidden, 'Plan into shows the execution model field');
+        assert(!compose.querySelector('#compose-executor-effort-pair').hidden, 'Plan into shows the execution effort field');
         assert(/approv/.test(text('#compose-mode-help')), 'the compose help mentions approval');
         assert(segmentRow(compose.querySelector('#compose-mode')), 'the three plain-session segments share one row');
         const executor = document.querySelector('#compose-executor');
@@ -881,8 +897,9 @@
         await closed(executor, 'execution reset close');
         assert(executor.value === '', 'Default resets the executor');
         await waitFor(() => text('#compose-model').includes('Alpha One'), 'omp models reload');
+        assert(text('#compose-executor-effort').includes('high'), 'an unset execution effort names high');
         document.querySelector('#compose-mode-goal').click();
-        assert(compose.querySelector('#compose-models').hidden, 'Goal hides the execution model again');
+        assert(compose.querySelector('#compose-executor-effort-pair').hidden, 'Goal hides the execution effort again');
         document.querySelector('#compose-prompt').value = 'fixture prompt goal';
         compose.querySelector('#compose-form').requestSubmit();
         await waitFor(() => posted, 'goal session body posted');
@@ -891,10 +908,11 @@
 
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', bubbles: true }));
         await waitFor(() => compose.open, 'the session sheet opens on P');
+        showAdvanced();
         const mode = (name) => document.querySelector(`#compose-mode-${name}`);
         assert(mode('plan-into').getAttribute('aria-checked') === 'true', 'P preselects Plan into');
         assert(!document.querySelector('#compose-mode-goal').hidden, 'a card shows Goal');
-        assert(!compose.querySelector('#compose-models').hidden, 'Plan into shows the execution fields on omp');
+        assert(!compose.querySelector('#compose-executor-effort-pair').hidden, 'Plan into shows the execution effort field on omp');
         assert(visible(document.querySelector('#compose-executor-effort')), 'Plan into shows the execution effort field on omp');
         assert(segmentRow(compose.querySelector('#compose-mode')), 'the three mode segments share one row');
         assert(segmentRow(compose.querySelector('#compose-task')), 'the five task segments share one row');
@@ -914,7 +932,7 @@
           'the Start button stays inside the dialog',
         );
         document.querySelector('#compose-mode-goal').click();
-        assert(compose.querySelector('#compose-models').hidden, 'Goal hides the execution model field');
+        assert(compose.querySelector('#compose-executor-effort-pair').hidden, 'Goal hides the execution effort field');
         assert(text('#compose-model').includes('Alpha One'), 'Goal keeps the Model field visible');
         assert(text('#compose-thinking').includes('max'), 'Goal keeps the Thinking field visible');
         return { scenario: 'plan-into', passed: true };
@@ -922,6 +940,7 @@
         window.fetch = nativeFetch;
         if (picker.open) picker.close();
         if (compose.open) compose.close();
+        showAdvanced(false);
       }
     },
     checkSessionDraft = async () => {
@@ -949,7 +968,8 @@
         await waitFor(() => mode(expected).getAttribute('aria-checked') === 'true', 'd opens on the engine default mode');
         assert(task('investigate').getAttribute('aria-checked') === 'true', 'd selects Investigate');
         assert(task('act').getAttribute('aria-checked') === 'false', 'Act starts unchecked');
-        assert(document.querySelector('#compose-target').hidden, 'a card hides the directory and tmux session');
+        assert(document.querySelector('#compose-cwd-pair').hidden, 'a card hides the directory');
+        assert(document.querySelector('#compose-session-pair').hidden, 'a card hides the tmux session');
         assert(document.activeElement === form, 'a card sheet opens on its options');
         task('fix').click();
         assert(task('fix').getAttribute('aria-checked') === 'true', 'Fix is selected after click');
@@ -966,6 +986,10 @@
         assert(document.activeElement === form, 'a picked task hands focus back to the options');
         pressIn('M');
         const picker = document.querySelector('#picker');
+        assert(!picker.open, 'M waits for Advanced');
+        pressIn('A');
+        assert(!document.querySelector('#compose-advanced').hidden, 'A shows Advanced');
+        pressIn('M');
         assert(picker.open, 'M opens the Model picker');
         picker.close();
         await waitFor(() => document.activeElement === form, 'the picker hands focus back to the options');
@@ -997,6 +1021,7 @@
       } finally {
         if (dialog.open) dialog.close();
         if (cardNote()) type(cardNote(), '');
+        showAdvanced(false);
       }
     },
     checkPortrait = async () => {
@@ -1279,13 +1304,16 @@
     const dialog = document.querySelector('#compose'),
       form = document.querySelector('#compose-form'),
       prompt = document.querySelector('#compose-prompt'),
-      launch = document.querySelector('#compose-launch'),
+      primary = document.querySelector('#compose-primary'),
       filled = matchMedia('(min-width: 640px) and (min-height: 481px)').matches,
       split = filled && matchMedia('(min-width: 960px) and (orientation: landscape)').matches,
       touch = matchMedia('(pointer: coarse)').matches,
       phone = matchMedia('(max-width: 639px)').matches,
-      lines = {};
-    const measure = async (name) => {
+      lines = {},
+      heights = {};
+    // A sheet with Advanced open scrolls for options on a short screen, so its measure skips
+    // the fits-without-scrolling asserts.
+    const measure = async (name, { scrolls = false } = {}) => {
       await waitFor(() => dialog.open, `the ${name} sheet`);
       await Promise.allSettled(dialog.getAnimations({ subtree: true }).map((a) => a.finished));
       const style = getComputedStyle(prompt),
@@ -1294,7 +1322,7 @@
           parseFloat(style.lineHeight),
         box = dialog.getBoundingClientRect(),
         text = prompt.getBoundingClientRect(),
-        options = launch.getBoundingClientRect();
+        options = primary.getBoundingClientRect();
       assert(shown >= 3.9, `${name}: the text field keeps its four rows (${shown.toFixed(1)})`);
       assert(box.top >= 0 && box.bottom <= innerHeight + 1, `${name}: the sheet ends inside the window`);
       if (filled) {
@@ -1303,8 +1331,17 @@
           `${name}: the sheet fills the window height (${Math.round(box.height)} of ${innerHeight})`,
         );
         if (innerHeight >= 700) {
-          assert(form.scrollHeight <= form.clientHeight + 1, `${name}: every option shows without scrolling`);
-          assert(shown >= 12, `${name}: the text field takes the spare height (${shown.toFixed(1)} lines)`);
+          assert(
+            scrolls || form.scrollHeight <= form.clientHeight + 1,
+            `${name}: every option shows without scrolling`,
+          );
+          // A card's sheet carries its context strip on its own row, which costs the text about
+          // two lines at this height.
+          const spare = name === 'dispatch' ? 8 : 12;
+          assert(
+            scrolls || shown >= spare,
+            `${name}: the text field takes the spare height (${shown.toFixed(1)} lines)`,
+          );
         }
         assert(
           split ? options.left >= text.right : options.top >= text.bottom,
@@ -1323,22 +1360,31 @@
       }
       if (phone) {
         const start = document.querySelector('#compose-start').getBoundingClientRect();
-        assert(start.top >= box.top && start.bottom <= box.bottom + 1, `${name}: Start shows without scrolling`);
-        if (innerHeight >= 700)
+        if (!scrolls)
+          assert(start.top >= box.top && start.bottom <= box.bottom + 1, `${name}: Start shows without scrolling`);
+        if (innerHeight >= 700 && !scrolls)
           assert(form.scrollHeight <= form.clientHeight + 1, `${name}: every option shows without scrolling`);
         for (const group of dialog.querySelectorAll('.segmented'))
           assert(group.scrollWidth <= group.clientWidth + 1, `${name}: ${group.id} fits the sheet width`);
       }
       lines[name] = Math.round(shown * 10) / 10;
+      heights[name] = [form.scrollHeight, form.clientHeight];
     };
     try {
       document.querySelector('#btn-compose').click();
       await measure('new session');
+      assert(
+        document.querySelector('#compose-advanced').hidden,
+        'Advanced starts collapsed',
+      );
       const mode = [...document.querySelectorAll('#compose-mode .seg')].find(
         (b) => b.getAttribute('aria-checked') === 'true',
       );
       document.querySelector('#compose-mode-plan-into').click();
       await measure('plan into');
+      showAdvanced();
+      await measure('plan into, advanced', { scrolls: true });
+      showAdvanced(false);
       mode.click();
       dialog.close();
       const dispatch = document.querySelector('main > .card #dispatch-btn');
@@ -1346,9 +1392,10 @@
         dispatch.click();
         await measure('dispatch');
       }
-      return { scenario: 'sheet-text', passed: true, filled, split, lines };
+      return { scenario: 'sheet-text', passed: true, filled, split, lines, heights };
     } finally {
       if (dialog.open) dialog.close();
+      showAdvanced(false);
     }
   };
 

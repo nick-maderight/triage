@@ -55,9 +55,10 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
       '#compose-context': { hidden: true },
       '#compose-context-title': { textContent: '' },
       '#compose-context-source': { textContent: '' },
-      '#compose-target': { hidden: false },
+      '#compose-cwd-pair': { hidden: false },
       '#compose-session-pair': { hidden: false },
-      '#compose-models': { hidden: true },
+      '#compose-executor-pair': { hidden: true },
+      '#compose-executor-effort-pair': { hidden: true },
       '#compose-engine': { value: '' },
       '#compose-executor-effort': { value: 'max' },
       '#compose-start': { disabled: false },
@@ -113,7 +114,7 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
       openSettings: () => actions.push(['settings']),
     });
   vm.runInContext(
-    `${tableSources}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('openCompose')}\n${keydownSource}`,
+    `${tableSources}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('openCompose')}\n${keydownSource}`,
     context,
   );
 
@@ -144,7 +145,7 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
   press('A');
   assert.equal(selected(), 'plan-into');
   assert.equal(task(), 'act');
-  assert.equal(elements['#compose-models'].hidden, false);
+  assert.equal(elements['#compose-executor-effort-pair'].hidden, false);
   dialog.open = false;
   press('p');
   assert.equal(selected(), 'plan');
@@ -157,20 +158,20 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
   assert.equal(selected(), 'plan-into');
   assert.equal(task(), 'act', 'Plan into opens on Act');
   assert.equal(state.drafts.get(card.id).dispatchMode, 'plan-into');
-  assert.equal(elements['#compose-models'].hidden, false);
+  assert.equal(elements['#compose-executor-effort-pair'].hidden, false);
   assert.match(elements['#compose-mode-help'].textContent, /without review/);
   dialog.open = false;
   press('A');
   assert.equal(selected(), 'plan-into', 'Act returns to the default mode');
   assert.equal(task(), 'act');
-  assert.equal(elements['#compose-models'].hidden, false);
+  assert.equal(elements['#compose-executor-effort-pair'].hidden, false);
   dialog.open = false;
   // c opens a plain session on the remembered mode and task.
   press('c');
   assert.equal(dialog.open, true);
   assert.equal(state.sheetCardId, null);
   assert.equal(elements['#compose-prompt-label'].textContent, 'What should the session do?');
-  assert.equal(elements['#compose-target'].hidden, false);
+  assert.equal(elements['#compose-cwd-pair'].hidden, false);
   assert.equal(selected(), 'goal');
   assert.equal(task(), 'fix');
   dialog.open = false;
@@ -313,7 +314,7 @@ test('the session sheet posts model and thinking for every card mode', async () 
       },
     });
   vm.runInContext(
-    `${functionSource('sheetMode')}\n${functionSource('sheetCard')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.submitSheet = submitSheet;`,
+    `${functionSource('sheetMode')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.submitSheet = submitSheet;`,
     context,
   );
 
@@ -365,14 +366,15 @@ test('finding options open the session sheet and answer with its choices', async
       '#compose-mode-help': { textContent: '' },
       '#compose-task': { children: taskButtons },
       '#compose-task-help': { textContent: '' },
-      '#compose-models': { hidden: true },
+      '#compose-executor-pair': { hidden: true },
+      '#compose-executor-effort-pair': { hidden: true },
       '#compose-prompt': { value: '', focus() {} },
       '#compose-prompt-label': { textContent: '' },
       '#compose-form': { focus() {} },
       '#compose-context': { hidden: true },
       '#compose-context-title': { textContent: '' },
       '#compose-context-source': { textContent: '' },
-      '#compose-target': { hidden: false },
+      '#compose-cwd-pair': { hidden: false },
       '#compose-session-pair': { hidden: false },
       '#compose-model': { value: 'provider/chosen' },
       '#compose-engine': { value: '' },
@@ -436,7 +438,7 @@ test('finding options open the session sheet and answer with its choices', async
       },
     });
   vm.runInContext(
-    `${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
+    `${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
     context,
   );
   context.pick(card, 0);
@@ -493,7 +495,7 @@ test('a plain session posts its mode and the execution model only for Plan into'
       sheetImageBody: async () => null,
     });
   vm.runInContext(
-    `${functionSource('api', true)}\n${functionSource('sheetMode')}\n${functionSource('sheetCard')}\n${functionSource('startSession', true)}\n${functionSource('submitSheet', true)}\nglobalThis.submitSheet = submitSheet;`,
+    `${functionSource('api', true)}\n${functionSource('sheetMode')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\n${functionSource('startSession', true)}\n${functionSource('submitSheet', true)}\nglobalThis.submitSheet = submitSheet;`,
     context,
   );
 
@@ -528,9 +530,9 @@ test('plan picker loads cycle roles without replacing the general model catalog'
       'compose-model': { options: [], fallback: 'Daemon default' },
       'compose-thinking': { options: [], fallback: 'Daemon default' },
       'compose-executor': { options: [], fallback: 'omp smol role' },
-      'compose-executor-effort': { options: [], fallback: 'Planner effort' },
+      'compose-executor-effort': { options: [], fallback: 'high' },
       'plan-executor': { options: [], fallback: 'omp smol role' },
-      'plan-executor-effort': { options: [], fallback: 'Planner effort' },
+      'plan-executor-effort': { options: [], fallback: 'high' },
     },
     data = {
       engine: 'omp',
@@ -543,6 +545,7 @@ test('plan picker loads cycle roles without replacing the general model catalog'
     context = vm.createContext({
       PICKERS: pickers,
       modelLoad: 0,
+      S: { cards: [], sheetCardId: null },
       $: () => ({ value: '' }),
       pickerOption: (value, label, hint) => ({ value, label, hint }),
       api: async () => data,
@@ -551,7 +554,7 @@ test('plan picker loads cycle roles without replacing the general model catalog'
       current: () => null,
     });
   vm.runInContext(
-    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('effortLevels')}\nglobalThis.loadModels = loadModels;`,
+    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('effortLevels')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
     context,
   );
   await context.loadModels();
@@ -586,6 +589,7 @@ test('the session sheet lists the models of the engine its Engine field picks', 
     context = vm.createContext({
       PICKERS: pickers,
       modelLoad: 0,
+      S: { cards: [], sheetCardId: null },
       $: (selector) => ({ value: selector === '#compose-engine' ? 'ompsdk' : '' }),
       pickerOption: (value, label, hint) => ({ value, label, hint }),
       api: async (path) => {
@@ -597,7 +601,7 @@ test('the session sheet lists the models of the engine its Engine field picks', 
       current: () => null,
     });
   vm.runInContext(
-    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('effortLevels')}\nglobalThis.loadModels = loadModels;`,
+    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('effortLevels')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
     context,
   );
   await context.loadModels();
@@ -609,12 +613,27 @@ test('the session sheet lists the models of the engine its Engine field picks', 
   // The ompsdk sheet's executor effort lists the levels of its catalog.
   const values = (id) => Array.from(pickers[id].options, (option) => option.value);
   assert.deepEqual(values('compose-executor-effort'), ['high']);
-  assert.equal(pickers['compose-executor-effort'].fallback, 'Selector level');
+  assert.equal(pickers['compose-executor-effort'].fallback, 'high', 'an unset effort on a plain model runs at high');
   // The plan card lists the levels of the model it runs on, and names the leftover omp level.
   assert.deepEqual(values('plan-executor-effort'), ['high']);
-  assert.equal(pickers['plan-executor-effort'].fallback, 'Role level');
+  assert.equal(pickers['plan-executor-effort'].fallback, 'high', 'an unset effort on a role without a level runs at high');
 });
 
+
+test('an unset execution effort names the role level, a named level, or high', () => {
+  const context = vm.createContext({});
+  vm.runInContext(`${functionSource('executorEffortDefault')}\nglobalThis.executorEffortDefault = executorEffortDefault;`, context);
+  const data = {
+    thinking: ['low', 'medium', 'high', 'max'],
+    models: [{ selector: '@smol', name: 'smol role', level: 'medium' }, { selector: '@task', name: 'task role' }],
+  };
+  const effort = (selector, catalog = data) => context.executorEffortDefault(catalog, selector);
+  assert.equal(effort(''), 'medium', 'an unset executor runs at the smol role level');
+  assert.equal(effort('@task'), 'high', 'a role without a level runs at high');
+  assert.equal(effort('provider/x'), 'high', 'a plain model runs at high');
+  assert.equal(effort('provider/x:max'), 'max', 'a selector that names a level keeps it');
+  assert.equal(effort('', { ...data, default_executor: '@task' }), 'high', "the daemon's executor names the default");
+});
 
 test('a catalog that answers late never fills the model field of another engine', async () => {
   const pickers = Object.fromEntries(
@@ -647,6 +666,7 @@ test('a catalog that answers late never fills the model field of another engine'
     context = vm.createContext({
       PICKERS: pickers,
       modelLoad: 0,
+      S: { cards: [], sheetCardId: null },
       $: (selector) => (fields[selector] ??= { value: '' }),
       pickerOption: (value, label, hint) => ({ value, label, hint }),
       // The ompsdk catalog answers only when the test says so, the way a timing-out bridge holds
@@ -664,7 +684,7 @@ test('a catalog that answers late never fills the model field of another engine'
     }),
     values = (id) => Array.from(pickers[id].options, (option) => option.value);
   vm.runInContext(
-    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('effortLevels')}\nglobalThis.loadModels = loadModels;`,
+    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('effortLevels')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
     context,
   );
 

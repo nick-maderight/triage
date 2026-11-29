@@ -2311,9 +2311,9 @@ const S = {
     'compose-model': { title: 'Model', placeholder: 'Search or type a selector', free: true, fallback: 'Daemon default', options: [] },
     'compose-thinking': { title: 'Thinking', placeholder: 'Search levels', free: false, fallback: 'Daemon default', options: [] },
     'compose-executor': { title: 'Execution model', placeholder: 'Search or type a selector', free: true, fallback: 'omp smol role', options: [] },
-    'compose-executor-effort': { title: 'Execution effort', placeholder: 'Search levels', free: false, fallback: 'Planner effort', options: [] },
+    'compose-executor-effort': { title: 'Execution effort', placeholder: 'Search levels', free: false, fallback: 'high', options: [] },
     'plan-executor': { title: 'Execution model', placeholder: 'Search roles', free: false, fallback: 'omp smol role', options: [] },
-    'plan-executor-effort': { title: 'Execution effort', placeholder: 'Search levels', free: false, fallback: 'Planner effort', options: [] },
+    'plan-executor-effort': { title: 'Execution effort', placeholder: 'Search levels', free: false, fallback: 'high', options: [] },
   };
   const MODEL_PICKERS = [
     'compose-model',
@@ -2398,6 +2398,8 @@ const S = {
     S.dialogFocus.set(dialog, field);
     dialog.showModal();
     placePicker();
+    // The sheet can settle a few pixels after the list opens, so the list follows its field once.
+    requestAnimationFrame(placePicker);
     renderPicker();
     // A short list on a touch screen needs no keyboard; a long one opens ready to type.
     if (!matchMedia('(pointer: coarse)').matches || cfg.options.length > 12 || S.picker.query)
@@ -2506,8 +2508,14 @@ const S = {
     dialog.style.left = `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`;
     dialog.style.width = `${width}px`;
     dialog.style.maxHeight = `${Math.min(400, up ? above : below)}px`;
-    if (up) dialog.style.bottom = `${innerHeight - r.top + 4}px`;
-    else dialog.style.top = `${r.bottom + 4}px`;
+    // An open list sits 4px off its field whichever side it takes. Above, the list is placed by
+    // its own measured height, which needs one layout pass with the list already open.
+    dialog.style.top = `${r.bottom + 4}px`;
+    if (up) {
+      // The opening transition scales the dialog, so its untransformed height places it.
+      const height = dialog.offsetHeight;
+      dialog.style.top = `${r.top - 4 - height}px`;
+    }
   }
   // Blank fields fall back to the server defaults the Default row names.
   async function loadComposeSessions() {
@@ -2560,7 +2568,7 @@ const S = {
       executor.fallback = data.default_executor
         ? executor.options.find((option) => option.value === data.default_executor)?.label || data.default_executor
         : 'omp smol role';
-      $('#compose-session-pair').hidden = engine === 'ompsdk';
+      showSheetTarget(sheetCard(), engine);
       refreshEfforts('compose');
       for (const id of ['engine', 'model', 'thinking', 'executor', 'executor-effort'])
         refreshPicker(`compose-${id}`);
@@ -2581,7 +2589,8 @@ const S = {
   }
   // A model decides which thinking levels it accepts. A model with no reasoning control offers
   // only Default, which sends no effort, and an engine that names none offers its whole list.
-  // An execution effort belongs to the model it changes; omp applies it alone to its smol role.
+  // An execution effort belongs to the model it changes. An unset effort names the level the
+  // launch runs at, which the daemon applies the same way.
   function refreshEfforts(sheet) {
     const data =
       sheet === 'plan' ? PICKERS['plan-executor'].data : PICKERS[`${sheet}-model`]?.data;
@@ -2597,18 +2606,18 @@ const S = {
         setPickerValue(id, '');
       refreshPicker(id);
     };
-    const fitExecutorEffort = (id, executor, ompLabel) => {
+    const fitExecutorEffort = (id, executor) => {
       const cfg = PICKERS[id];
       if (!cfg) return;
-      cfg.fallback = ompLabel;
+      cfg.fallback = executorEffortDefault(data, executor);
       fit(id, levels(executor || ''));
     };
     if (sheet === 'plan') {
-      fitExecutorEffort('plan-executor-effort', value('plan-executor'), 'Role level');
+      fitExecutorEffort('plan-executor-effort', value('plan-executor'));
       return;
     }
     fit(`${sheet}-thinking`, levels(value(`${sheet}-model`)));
-    fitExecutorEffort(`${sheet}-executor-effort`, value(`${sheet}-executor`), 'Selector level');
+    fitExecutorEffort(`${sheet}-executor-effort`, value(`${sheet}-executor`));
   }
   // The thinking levels a model accepts. An engine that reports none for a model means
   // it has no reasoning control, so only Default is left; an engine that reports no
@@ -2619,6 +2628,14 @@ const S = {
         models.find((entry) => entry.selector === selector) ||
         models.find((entry) => entry.selector === data?.default);
     return model && Array.isArray(model.efforts) ? model.efforts : data?.thinking || [];
+  }
+  // The level an unset execution effort runs at, as the daemon applies it. A selector that names
+  // a level keeps it, a role takes the level omp's config gives it, and anything else runs at high.
+  function executorEffortDefault(data, selector) {
+    const executor = selector || data?.default_executor || '@smol',
+      named = executor.includes(':') ? executor.slice(executor.lastIndexOf(':') + 1) : null;
+    if (named && data?.thinking?.includes(named)) return named;
+    return data?.models?.find((model) => model.selector === executor)?.level || 'high';
   }
   // An image attached in the session sheet. It is read as base64 and sent with the prompt or the
   // dispatch; the daemon stores one copy for both engines.
@@ -2857,6 +2874,11 @@ const S = {
   function sheetCard() {
     return S.sheetCardId ? S.cards.find((x) => x.id === S.sheetCardId) || null : null;
   }
+  // A card supplies its own directory and tmux session, and ompsdk runs no tmux session.
+  function showSheetTarget(c, engine) {
+    $('#compose-cwd-pair').hidden = Boolean(c);
+    $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk';
+  }
   // The tasks the sheet offers. A finding's answers already decide, question by question, what to
   // investigate, so its sheet drops Investigate.
   function sheetTasks(c = sheetCard()) {
@@ -2872,7 +2894,9 @@ const S = {
     const shown = sheetMode(mode);
     selectSegment($('#compose-mode'), shown);
     $('#compose-mode-help').textContent = MODES[shown];
-    $('#compose-models').hidden = shown !== 'plan-into';
+    // Plan into is the only mode with an execution model and an execution effort.
+    $('#compose-executor-pair').hidden = $('#compose-executor-effort-pair').hidden =
+      shown !== 'plan-into';
   }
   // Task says what the session is asked to do. A task the context does not offer falls back to Act.
   function setSheetTask(task, c = sheetCard()) {
@@ -2924,8 +2948,7 @@ const S = {
     $('#compose-prompt').placeholder = c
       ? 'Optional direction for the session'
       : 'Ask a question, give a task, or start a chat';
-    $('#compose-target').hidden = Boolean(c);
-    $('#compose-session-pair').hidden = (field.value || PICKERS['compose-engine'].fallback) === 'ompsdk';
+    showSheetTarget(c, field.value || PICKERS['compose-engine'].fallback);
     setSheetMode(mode, c);
     setSheetTask(task, c);
     $('#compose-hint').textContent = '';
@@ -2947,10 +2970,9 @@ const S = {
     $('#compose-prompt-label').textContent = 'What should the session do?';
     $('#compose-prompt').placeholder = 'Ask a question, give a task, or start a chat';
     $('#compose-prompt').value = S.composeNote;
-    $('#compose-target').hidden = false;
     if (field.value !== S.sheetEngine) setPickerValue('compose-engine', S.sheetEngine);
     if (!same) clearModels('compose');
-    $('#compose-session-pair').hidden = (field.value || daemon) === 'ompsdk';
+    showSheetTarget(null, field.value || daemon);
     setSheetMode(S.composeMode, null);
     setSheetTask(S.composeTask, null);
     $('#compose-hint').textContent = '';
@@ -3367,6 +3389,15 @@ const S = {
     closeDialog($('#compose'));
   });
   $('#compose-context-clear').addEventListener('click', clearSheetCard);
+  // The list slides in from a little lower, so the field places it again once that ends.
+  $('#picker').addEventListener('transitionend', placePicker);
+  // Advanced holds the options a launch rarely changes. It stays open or closed from one sheet to
+  // the next, and the keys of its fields act only while it shows.
+  $('#compose-advanced-toggle').addEventListener('click', (e) => {
+    const open = e.currentTarget.getAttribute('aria-expanded') !== 'true';
+    e.currentTarget.setAttribute('aria-expanded', String(open));
+    $('#compose-advanced').hidden = !open;
+  });
   $('#compose-form').addEventListener('submit', submitSheet);
   $('#compose-prompt').addEventListener('input', (e) => {
     const c = sheetCard();
@@ -3411,8 +3442,9 @@ const S = {
   }
   // Outside a text field the sheet takes the option keys of the Emacs launch sheet. m and T move
   // into Mode and Task, the picker keys open their picker, a attaches an image and D drops it.
-  // q closes the sheet and Tab moves from the options into the text. Ctrl+Enter starts the
-  // session. Enter alone never does, as RET never launches in Emacs.
+  // A shows or hides Advanced, whose keys act only while it shows. q closes the sheet and Tab
+  // moves from the options into the text. Ctrl+Enter starts the session. Enter alone never does,
+  // as RET never launches in Emacs.
   const SHEET_KEYS = {
     m: 'compose-mode',
     T: 'compose-task',
@@ -3425,6 +3457,7 @@ const S = {
     X: 'compose-executor-effort',
     a: 'compose-image-add',
     D: 'compose-image-remove',
+    A: 'compose-advanced-toggle',
   };
   $('#compose').addEventListener('keydown', (e) => {
     if (e.isComposing || e.defaultPrevented) return;

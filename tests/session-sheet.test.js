@@ -48,6 +48,7 @@ function sheet(cards, daemon = 'omp') {
       '#compose-context-title': { textContent: '' },
       '#compose-context-source': { textContent: '' },
       '#compose-target': { hidden: false },
+      '#compose-cwd-pair': { hidden: false },
       '#compose-session-pair': { hidden: false },
       '#compose-engine': { value: '' },
       '#compose-model': { value: '' },
@@ -61,6 +62,8 @@ function sheet(cards, daemon = 'omp') {
       '#compose-task': { children: tasks },
       '#compose-task-help': { textContent: '' },
       '#compose-models': { hidden: true },
+      '#compose-executor-pair': { hidden: true },
+      '#compose-executor-effort-pair': { hidden: true },
       '#compose': {
         open: false,
         close() {
@@ -129,7 +132,7 @@ function sheet(cards, daemon = 'omp') {
     `${functionSource('actionBlocked')}\n` +
     `${slice('  const answerable =', '  const current =')}\n${functionSource('draft')}\n${functionSource('oneLine')}\n` +
       `${slice('  const noteValue =', '  function pick')}\n` +
-      `${['selectSegment', 'sheetMode', 'sheetCard', 'sheetTasks', 'setSheetMode', 'setSheetTask', 'openSheet', 'clearSheetCard'].map((name) => functionSource(name)).join('\n')}\n` +
+      `${['selectSegment', 'sheetMode', 'sheetCard', 'showSheetTarget', 'sheetTasks', 'setSheetMode', 'setSheetTask', 'openSheet', 'clearSheetCard'].map((name) => functionSource(name)).join('\n')}\n` +
       `${['api', 'startSession', 'dispatchCard', 'submitSheet'].map((name) => functionSource(name, true)).join('\n')}\n` +
       `${slice("  $('#compose-prompt').addEventListener('input'", '  wireSheetImage();')}\n` +
       'Object.assign(globalThis, { draft, openSheet, clearSheetCard, setSheetMode, setSheetTask, sheetTasks, sheetMode, submitSheet });',
@@ -176,7 +179,8 @@ test('a card opens the sheet with its context and dispatches in a new window', a
   assert.equal(ui.elements['#compose-context-title'].textContent, 'Report');
   assert.equal(ui.elements['#compose-context-source'].textContent, 'unknown');
   assert.equal(ui.elements['#compose-prompt-label'].textContent, 'Instruction');
-  assert.equal(ui.elements['#compose-target'].hidden, true, 'a card supplies its own directory and session');
+  assert.equal(ui.elements['#compose-cwd-pair'].hidden, true, 'a card supplies its own directory');
+  assert.equal(ui.elements['#compose-session-pair'].hidden, true, 'a card supplies its own session');
   assert.equal(ui.elements['#compose-prompt'].value, '', 'a task never fills the Instruction');
   assert.equal(ui.mode(), 'goal');
   assert.equal(ui.task(), 'act');
@@ -244,9 +248,11 @@ test('the sheet offers every mode, and every task but Investigate for a finding 
   assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
   assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act', 'verify', 'simplify']);
   ui.context.setSheetMode('plan-into');
-  assert.equal(ui.elements['#compose-models'].hidden, false, 'plan into shows the execution fields');
+  assert.equal(ui.elements['#compose-executor-pair'].hidden, false, 'plan into shows the execution model');
+  assert.equal(ui.elements['#compose-executor-effort-pair'].hidden, false, 'plan into shows the execution effort');
   ui.context.setSheetMode('goal');
-  assert.equal(ui.elements['#compose-models'].hidden, true);
+  assert.equal(ui.elements['#compose-executor-pair'].hidden, true);
+  assert.equal(ui.elements['#compose-executor-effort-pair'].hidden, true);
 
   ui.context.openSheet(report, 'goal', 'investigate');
   assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act', 'verify', 'simplify']);
@@ -323,13 +329,15 @@ test('Clear turns the card sheet back into a plain new session', async () => {
   assert.equal(ui.state.sheetCardId, null);
   assert.equal(ui.elements['#compose-context'].hidden, true, 'the context strip goes');
   assert.equal(ui.elements['#compose-prompt-label'].textContent, 'What should the session do?');
-  assert.equal(ui.elements['#compose-target'].hidden, false, 'a plain session picks its own directory and session');
+  assert.equal(ui.elements['#compose-cwd-pair'].hidden, false, 'a plain session picks its own directory');
+  assert.equal(ui.elements['#compose-session-pair'].hidden, false, 'a plain session picks its own session');
   assert.equal(ui.elements['#compose-prompt'].value, '');
   assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
   assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act', 'verify', 'simplify']);
   assert.equal(ui.mode(), 'plan-into', 'Clear falls back to the unpicked default mode');
   assert.equal(ui.task(), 'fix', 'Clear restores the last plain-session task');
-  assert.equal(ui.elements['#compose-models'].hidden, false, 'Clear leaves Plan into showing the execution fields');
+  assert.equal(ui.elements['#compose-executor-pair'].hidden, false, 'Clear leaves Plan into showing the execution model');
+  assert.equal(ui.elements['#compose-executor-effort-pair'].hidden, false, 'Clear leaves Plan into showing the execution effort');
 
   ui.elements['#compose-prompt'].value = 'Start something new';
   const sent = await ui.launch();
@@ -355,7 +363,7 @@ test('Default on an ompsdk daemon hides the tmux session picker', () => {
   assert.equal(pair.hidden, true, 'a plain session on Default');
   ui.elements['#compose'].close();
   ui.context.openSheet(report, 'goal', 'investigate');
-  assert.equal(pair.hidden, true, 'a pane card stays on Default');
+  assert.equal(pair.hidden, true, 'a pane card supplies its own tmux session');
   ui.context.clearSheetCard();
   assert.equal(pair.hidden, true, 'Clear goes back to Default');
   ui.elements['#compose'].close();
