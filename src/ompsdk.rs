@@ -570,7 +570,7 @@ pub fn resolve_model(selector: &str, thinking: Option<&str>, options: &Value) ->
 }
 
 /// Split a trailing `:<level>` off a selector when the suffix is a thinking level.
-fn split_level(selector: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_level(selector: &str) -> (&str, Option<&str>) {
     match selector.rsplit_once(':') {
         Some((base, level)) if THINKING_LEVELS.contains(&level) => (base, Some(level)),
         _ => (selector, None),

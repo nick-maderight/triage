@@ -919,13 +919,41 @@ fn load_execution_models(models: &[Model]) -> (Vec<Model>, bool) {
     (execution_models(models, &cycle), true)
 }
 
-/// Parses `omp models --json` output. The catalog carries every bundled model, valid or not —
-/// provider `amazon-bedrock` lists the bare `openai.gpt-6-luna`, which Bedrock rejects with
-/// HTTP 400 because the model runs only through an inference profile (`global.`/`us.` prefix) —
-/// so a configured enabledModels whitelist keeps the picker to models that actually run. An empty
-/// whitelist (omp's default, everything allowed) leaves the catalog untouched.
+/// Matches omp's case-insensitive `enabledModels` globs. A single `*` stops at `/`.
+/// A double `**` can span `/`.
+const ENABLED_GLOB: glob::MatchOptions = glob::MatchOptions {
+    case_sensitive: false,
+    require_literal_separator: true,
+    require_literal_leading_dot: false,
+};
+
+/// Filters catalog rows using exact selectors or `enabledModels` glob patterns.
+// shortcut: brace expansion is not parsed. Add it if `enabledModels` starts using brace patterns.
+fn enabled_filter(enabled: &[String]) -> impl Fn(&str, &str) -> bool + '_ {
+    let (patterns, exact): (Vec<&str>, Vec<&str>) = enabled
+        .iter()
+        .map(|entry| crate::ompsdk::split_level(entry).0)
+        .partition(|entry| entry.contains(['*', '?', '[']));
+    let patterns: Vec<glob::Pattern> = patterns
+        .into_iter()
+        .filter_map(|pattern| glob::Pattern::new(pattern).ok())
+        .collect();
+    move |selector, id| {
+        enabled.is_empty()
+            || exact.iter().any(|entry| entry.eq_ignore_ascii_case(selector))
+            || patterns
+                .iter()
+                .any(|pattern| pattern.matches_with(selector, ENABLED_GLOB) || pattern.matches_with(id, ENABLED_GLOB))
+    }
+}
+
+/// Parses omp's model catalog. The catalog contains every bundled model, including rows that
+/// cannot run. The `amazon-bedrock` entry lists bare `openai.gpt-6-luna`, which returns HTTP 400
+/// because Bedrock requires an inference profile such as `global.` or `us.`. `enabled_filter`
+/// applies the configured `enabledModels` whitelist. An empty whitelist leaves all catalog rows.
 fn parse_catalog(stdout: &str, enabled: &[String]) -> Option<Vec<Model>> {
     let parsed: serde_json::Value = serde_json::from_str(stdout).ok()?;
+    let admits = enabled_filter(enabled);
     Some(
         parsed["models"]
             .as_array()
@@ -933,7 +961,7 @@ fn parse_catalog(stdout: &str, enabled: &[String]) -> Option<Vec<Model>> {
             .flatten()
             .filter_map(|m| {
                 let selector = m["selector"].as_str()?;
-                if !enabled.is_empty() && !enabled.iter().any(|allowed| allowed == selector) {
+                if !admits(selector, m["id"].as_str().unwrap_or(selector)) {
                     return None;
                 }
                 let name = m["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(selector);
