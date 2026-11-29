@@ -1233,6 +1233,39 @@
       body: scroll.clientHeight,
     };
   };
+  const checkAnswerRail = async () => {
+    assert(innerWidth >= 1100, 'answer-rail scenario needs a window at least 1100px wide');
+    await waitFor(
+      () => document.querySelector('main > .card > .card-scroll.split > .action-block .option'),
+      'a split card with an option',
+    );
+    const scroll = document.querySelector('main > .card > .card-scroll.split'),
+      box = scroll.getBoundingClientRect(),
+      evidence = scroll.querySelector(':scope > .evidence').getBoundingClientRect(),
+      rail = scroll.querySelector(':scope > .action-block').getBoundingClientRect(),
+      option = scroll.querySelector(':scope > .action-block .option').getBoundingClientRect(),
+      prose = scroll.querySelector(':scope > .action-block .block-content > .md');
+    assert(rail.left >= evidence.right, 'the answer rail sits beside the evidence');
+    assert(Math.abs(rail.width - 360) <= 1, `the answer rail is 360px wide (${Math.round(rail.width)})`);
+    assert(
+      evidence.width > rail.width * 1.5,
+      `the evidence keeps the wider column (${Math.round(evidence.width)} beside ${Math.round(rail.width)})`,
+    );
+    if (prose && matchMedia('(pointer: fine)').matches) {
+      assert(option.top < prose.getBoundingClientRect().top, 'the options come before the recommended action');
+      assert(
+        option.bottom - box.top + scroll.scrollTop <= scroll.clientHeight,
+        'the first option shows without scrolling the card',
+      );
+    }
+    return {
+      scenario: 'answer-rail',
+      passed: true,
+      evidence: Math.round(evidence.width),
+      rail: Math.round(rail.width),
+    };
+  };
+
 
   // The session sheet's text field keeps its four rows on every screen, even when the sheet
   // scrolls. A window at least 640px wide and 481px tall fills the window with the sheet and
@@ -1589,6 +1622,7 @@
     if (scenario === 'mobile-card') return checkMobileCard();
     if (scenario === 'long-title') return checkLongTitle();
     if (scenario === 'card-status') return checkCardStatus();
+    if (scenario === 'answer-rail') return checkAnswerRail();
     if (scenario === 'tablet') return checkTablet();
     if (scenario === 'sheet-text') return checkSheetText();
     if (scenario === 'sheet-keyboard') return checkSheetKeyboard();
