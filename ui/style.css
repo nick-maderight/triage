@@ -6,8 +6,8 @@
  * Geist sets the text and Geist Mono the keys, IDs and counts. The peek pane keeps the terminal face
  * so box drawing stays aligned. The top bar and the card share one centered column (`--col`), so the
  * mark sits on the card's left edge and the last header control ends on its right edge. From 1100px
- * the card body splits into two equal columns, with the evidence (.evidence) on the left and the
- * answer (.action-block) on the right.
+ * the card body puts evidence (.evidence) in a wide left column and the answer (.action-block)
+ * in a 360px rail on the right.
  */
 @font-face {
   font-family: 'Geist';
@@ -1684,10 +1684,10 @@ dialog.picker::backdrop {
   white-space: nowrap;
 }
 
-/* Wide screens put the evidence on the left and the answer on the right. */
+/* Wide screens give the answer a 360px rail on the right. The evidence keeps the rest of the width in its left column. */
 @media (min-width: 1100px) {
   .card-scroll.split {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 360px;
     align-items: start;
     column-gap: 40px;
   }
@@ -1706,6 +1706,20 @@ dialog.picker::backdrop {
   .card-scroll.split > .action-block {
     position: sticky;
     top: 0;
+  }
+}
+/* On desktop, the rail lists controls first and the recommended action after them, as phones do. Long actions then never push options out of view. */
+@media (min-width: 1100px) and (pointer: fine) {
+  .card-scroll.split > .action-block .block-content {
+    display: flex;
+    flex-direction: column;
+  }
+  .card-scroll.split > .action-block .options {
+    margin-top: 0;
+  }
+  .card-scroll.split > .action-block .block-content > .md {
+    order: 1;
+    margin-top: 16px;
   }
 }
 
