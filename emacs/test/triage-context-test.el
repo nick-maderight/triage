@@ -143,26 +143,5 @@ so the walk returned to the same ancestor forever."
       (when (file-exists-p file)
         (delete-file file)))))
 
-(ert-deftest triage-context-test-starting-launch-stops-context-capture ()
-  "An in-flight launch stops delegation before context capture."
-  (let ((buffer (get-buffer-create triage-launch--context-buffer)))
-    (unwind-protect
-        (progn
-          (with-current-buffer buffer
-            (triage-launch-mode)
-            (setq triage-launch--starting t))
-          (with-temp-buffer
-            (org-mode)
-            (let (called)
-              (cl-letf (((symbol-function 'triage-context--org-session)
-                         (lambda ()
-                           (setq called t)
-                           '("Prompt" . "/tmp/")))
-                        ((symbol-function 'triage-launch-context) #'ignore))
-                (should-error (triage-delegate) :type 'user-error)
-                (should-not called)))))
-      (when (buffer-live-p buffer)
-        (kill-buffer buffer)))))
-
 (provide 'triage-context-test)
 ;;; triage-context-test.el ends here

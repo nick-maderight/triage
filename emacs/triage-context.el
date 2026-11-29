@@ -185,8 +185,6 @@ SELECTION limits the task to the exact selected text."
   "Open a Dispatch sheet that sends the current Emacs context.
 ENGINE names the launch engine."
   (interactive)
-  (when (triage-launch--starting-p triage-launch--context-buffer)
-    (user-error "Wait for the current session to finish starting"))
   (let ((context
          (cond ((derived-mode-p 'org-agenda-mode)
                 (triage-context--agenda-session))

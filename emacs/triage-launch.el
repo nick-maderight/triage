@@ -76,14 +76,6 @@
 (defvar-local triage-launch--thinking nil
   "Thinking level the sheet launches with, or nil for Default.")
 
-(defvar-local triage-launch--starting nil
-  "Non-nil while this sheet has a session launch request in flight.")
-
-(defun triage-launch--starting-p (name)
-  "Return non-nil when the sheet buffer called NAME has a launch in flight."
-  (let ((buffer (get-buffer name)))
-    (and buffer (buffer-local-value 'triage-launch--starting buffer))))
-
 (defvar-local triage-launch--executor nil
   "Execution model selector for plan-into, or nil for Default.")
 
@@ -615,51 +607,54 @@ THEN receives a successful response and ELSE receives status and message."
 
 (defun triage-launch--submit-session ()
   "Start the session that a New session or context Dispatch sheet describes.
-Port of submitCompose in ui/app.js."
-  (when triage-launch--starting
-    (user-error "Session is already starting"))
+The daemon does the launch, so the sheet closes at once and the echo area
+reports the result.  The sheet waits hidden under another name until the
+daemon answers, which frees its name for the next sheet.  A failed launch
+shows it again with its text and options.  Port of startSession in
+ui/app.js."
   (let* ((context (eq triage-launch--kind 'context))
          (prompt (if context triage-launch--context (string-trim (triage-launch--body))))
          (mode (triage-launch--effective-mode))
          (task (or (triage-launch--valid triage-launch--task triage-card-tasks) "fix"))
-         (buffer (current-buffer)))
+         (buffer (current-buffer))
+         (name (buffer-name))
+         (window (get-buffer-window buffer)))
     (when (string-empty-p prompt)
       (user-error "Type what the session should do"))
-    (setq triage-launch--task task
-          triage-launch--starting t)
+    (setq triage-launch--task task)
     (unless context
       (setq triage-launch--last-compose-mode
             (triage-launch--valid triage-launch--mode triage-card-modes)
             triage-launch--last-compose-task task))
+    (triage-start-session
+     prompt
+     :cwd triage-launch--cwd
+     :session triage-launch--session
+     :engine triage-launch--engine
+     :model triage-launch--model
+     :thinking triage-launch--thinking
+     :mode mode
+     :task task
+     :note (and context (string-trim (triage-launch--body)))
+     :executor triage-launch--executor
+     :executor-thinking triage-launch--executor-thinking
+     :image triage-launch--image
+     :then (lambda (response)
+             (when (buffer-live-p buffer)
+               (kill-buffer buffer))
+             (message "%s"
+                      (cond ((alist-get 'starting response) "Starting the session.")
+                            (t (format "Started · %s" (alist-get 'pane response))))))
+     :else (lambda (_status message)
+             (when (buffer-live-p buffer)
+               (with-current-buffer buffer
+                 (rename-buffer name t))
+               (display-buffer buffer))
+             (message "%s" (propertize message 'face 'error))))
     (message "Starting…")
-    (condition-case err
-        (triage-start-session
-         prompt
-         :cwd triage-launch--cwd
-         :session triage-launch--session
-         :engine triage-launch--engine
-         :model triage-launch--model
-         :thinking triage-launch--thinking
-         :mode mode
-         :task task
-         :note (and context (string-trim (triage-launch--body)))
-         :executor triage-launch--executor
-         :executor-thinking triage-launch--executor-thinking
-         :image triage-launch--image
-         :then (lambda (response)
-                 (when (buffer-live-p buffer)
-                   (kill-buffer buffer))
-                 (message "%s"
-                          (cond ((alist-get 'starting response) "Starting the session.")
-                                (t (format "Started · %s" (alist-get 'pane response))))))
-         :else (lambda (_status message)
-                 (when (buffer-live-p buffer)
-                   (with-current-buffer buffer
-                     (setq triage-launch--starting nil)))
-                 (message "%s" (propertize message 'face 'error))))
-      (error
-       (setq triage-launch--starting nil)
-       (signal (car err) (cdr err))))))
+    (rename-buffer (concat " " name) t)
+    (when (window-live-p window)
+      (quit-window nil window))))
 
 (defun triage-launch-submit ()
   "Launch the card, the context or the New session that the sheet describes."
@@ -673,8 +668,6 @@ Port of submitCompose in ui/app.js."
 A Dispatch sheet keeps its text in its card's draft.  The other sheets
 keep their text in their buffers for the next time they open."
   (interactive)
-  (when triage-launch--starting
-    (user-error "Wait for the session to finish starting"))
   (let ((kill (eq triage-launch--kind 'dispatch))
         (window (get-buffer-window)))
     (when kill
@@ -743,8 +736,6 @@ CONTEXT is an Org heading, a mail thread or other text captured in
 Emacs.  The body is the direction from the user.  ENGINE names the
 launch engine.  The sheet asks before it replaces a direction typed for
 another context.  Point starts on the option rows."
-  (when (triage-launch--starting-p triage-launch--context-buffer)
-    (user-error "Wait for the current session to finish starting"))
   (let ((buffer (get-buffer-create triage-launch--context-buffer)))
     (with-current-buffer buffer
       (unless (derived-mode-p 'triage-launch-mode)
@@ -781,13 +772,19 @@ another context.  Point starts on the option rows."
 
 (defun triage-launch--load-tmux-sessions ()
   "Load the tmux sessions and directories for a session launch.
-A failed request leaves the lists empty."
-  (let ((data (condition-case nil
-                  (triage-api-request-sync 'get "/v1/tmux-sessions")
-                (triage-api-error nil))))
-    (setq triage-launch--tmux-sessions (alist-get 'sessions data)
-          triage-launch--tmux-default (alist-get 'default data)
-          triage-launch--directories (alist-get 'directories data))))
+The request runs in the background and redraws the sheet when it
+answers.  A failed request leaves the lists as they were."
+  (let ((buffer (current-buffer)))
+    (triage-api-request
+     'get "/v1/tmux-sessions"
+     :then (lambda (data)
+             (when (buffer-live-p buffer)
+               (with-current-buffer buffer
+                 (setq triage-launch--tmux-sessions (alist-get 'sessions data)
+                       triage-launch--tmux-default (alist-get 'default data)
+                       triage-launch--directories (alist-get 'directories data))
+                 (triage-launch--draw))))
+     :else #'ignore)))
 
 ;;;###autoload
 (defun triage-new-session ()
@@ -795,8 +792,6 @@ A failed request leaves the lists empty."
 A prompt left there by a cancel is still in the sheet.  Point starts in
 the prompt."
   (interactive)
-  (when (triage-launch--starting-p triage-launch--compose-buffer)
-    (user-error "Wait for the current session to finish starting"))
   (let ((buffer (get-buffer-create triage-launch--compose-buffer)))
     (with-current-buffer buffer
       (unless (derived-mode-p 'triage-launch-mode)

@@ -284,7 +284,7 @@
                               (triage-test--messages))))))
 
 (ert-deftest triage-daemon-test-compose-repairs-invalid-mode ()
-  "A repaired mode reaches tmux, and the failed launch leaves the sheet ready."
+  "A repaired mode reaches tmux, and the failed launch brings the sheet back."
   (triage-test-with-daemon
     (with-temp-buffer
       (triage-launch-mode)
@@ -308,11 +308,13 @@
                                    (funcall else status-code detail)))))))))
           (triage-launch--submit-session))
         (triage-test--wait
-         (lambda () (and status (not (bound-and-true-p triage-launch--starting))))
+         (lambda () status)
          5)
         (should (= status 400))
         (should (string-match-p "tmux" message))
-        (should (buffer-live-p buffer))))))
+        (should (buffer-live-p buffer))
+        (should (equal (with-current-buffer buffer (triage-launch--body))
+                       "Check the session payload"))))))
 
 (ert-deftest triage-daemon-test-context-dispatch-reaches-the-launch ()
   "The daemon takes a context Dispatch with its note and mode and tries to launch it."
