@@ -94,7 +94,7 @@
         () => !document.querySelector('#picker').open && f.getAttribute('aria-expanded') === 'false',
         message,
       ),
-    // Advanced holds the tmux session, Engine, Model and Execution model. It starts collapsed.
+    // Advanced holds the Working directory, Thinking and Execution effort. It starts collapsed.
     showAdvanced = (open = true) => {
       const toggle = document.querySelector('#compose-advanced-toggle');
       if ((toggle.getAttribute('aria-expanded') === 'true') !== open) toggle.click();
@@ -519,7 +519,6 @@
           'compose open with models loaded',
         );
         await Promise.allSettled(dialog.getAnimations({ subtree: true }).map((a) => a.finished));
-        showAdvanced();
         const model = document.querySelector('#compose-model');
         model.click();
         await waitFor(() => picker.open && rows().length === 23, 'model picker open with 23 rows');
@@ -566,6 +565,7 @@
         assert(model.value === 'fixture/beta-2', 'model field holds the chosen selector');
         assert(text('#compose-model').includes('Beta Two'), 'model field shows the display name');
         assert(document.activeElement === model, 'focus returns to the field');
+        showAdvanced();
         const thinking = document.querySelector('#compose-thinking');
         thinking.click();
         await waitFor(() => picker.open, 'thinking picker open');
@@ -707,7 +707,6 @@
           () => dialog.open && text('#compose-model').includes('OMP Alpha'),
           'compose open with the omp catalog',
         );
-        showAdvanced();
         await chooseEngine('ompsdk');
         await until(() => held.requested, 'the ompsdk catalog read starts');
         await chooseEngine('omp');
@@ -752,7 +751,6 @@
         window.fetch = nativeFetch;
         if (picker.open) picker.close();
         if (dialog.open) dialog.close();
-        showAdvanced(false);
       }
     },
     checkPlanApproval = async () => {
@@ -854,7 +852,7 @@
         showAdvanced();
         document.querySelector('#compose-mode-plan-into').click();
         assert(!compose.querySelector('#compose-executor-effort-pair').hidden, 'Plan into shows the execution effort field');
-        assert(/approv/.test(text('#compose-mode-help')), 'the compose help mentions approval');
+        assert(/without review/.test(text('#compose-mode-help')), 'the compose help says the plan runs without review');
         assert(segmentRow(compose.querySelector('#compose-mode')), 'the three plain-session segments share one row');
         const executor = document.querySelector('#compose-executor');
         executor.click();
@@ -986,11 +984,15 @@
         assert(document.activeElement === form, 'a picked task hands focus back to the options');
         pressIn('M');
         const picker = document.querySelector('#picker');
-        assert(!picker.open, 'M waits for Advanced');
+        assert(picker.open, 'M opens the Model picker with Advanced closed');
+        picker.close();
+        await waitFor(() => document.activeElement === form, 'the picker hands focus back to the options');
+        pressIn('t');
+        assert(!picker.open, 't waits for Advanced');
         pressIn('A');
         assert(!document.querySelector('#compose-advanced').hidden, 'A shows Advanced');
-        pressIn('M');
-        assert(picker.open, 'M opens the Model picker');
+        pressIn('t');
+        assert(picker.open, 't opens the Thinking picker');
         picker.close();
         await waitFor(() => document.activeElement === form, 'the picker hands focus back to the options');
         const shot = new DataTransfer();
@@ -1293,12 +1295,14 @@
 
 
   // The session sheet's text field keeps its four rows on every screen, even when the sheet
-  // scrolls. A window at least 640px wide and 481px tall fills the window with the sheet and
-  // gives the field the height the options leave. Past 700px tall, the sheet shows every option
-  // without scrolling and at least 12 lines of text. At 960px wide and wider than it is tall,
-  // the options sit beside the text. On a phone, Start stays on screen, the Mode and Task buttons
-  // fit the width, and past 700px tall every option shows without scrolling. A card's Dispatch is
-  // checked too when the inbox shows a card.
+  // scrolls. With Advanced closed, a new session and a card's Dispatch show every option without
+  // scrolling on a phone window 660px tall, on a window 640px wide and 730px tall, and on a
+  // sideways window 960px wide and 600px tall. Run this check at those three sizes. A window at
+  // least 640px wide and 481px tall fills the window with the sheet and gives the field the height
+  // the options leave, which is at least 12 lines once the window has the room. At 960px wide and
+  // wider than it is tall, the options sit beside the text. On a phone, Start stays on screen and
+  // the Mode and Task buttons fit the width. A card's Dispatch is checked too when the inbox shows
+  // a card.
   const checkSheetText = async () => {
     await waitFor(() => document.querySelector('main > .card, main > .empty'), 'a card or the empty inbox');
     const dialog = document.querySelector('#compose'),
@@ -1309,6 +1313,11 @@
       split = filled && matchMedia('(min-width: 960px) and (orientation: landscape)').matches,
       touch = matchMedia('(pointer: coarse)').matches,
       phone = matchMedia('(max-width: 639px)').matches,
+      // The shortest window whose closed sheet must not scroll, for each layout.
+      fits = innerHeight >= (split ? 600 : filled ? 730 : 660),
+      // The text field has spare lines to show once the window is taller than that.
+      roomy = innerHeight >= (split ? 700 : 900),
+      shows = (id) => visible(document.querySelector(`#compose-${id}`)),
       lines = {},
       heights = {};
     // A sheet with Advanced open scrolls for options on a short screen, so its measure skips
@@ -1325,17 +1334,18 @@
         options = primary.getBoundingClientRect();
       assert(shown >= 3.9, `${name}: the text field keeps its four rows (${shown.toFixed(1)})`);
       assert(box.top >= 0 && box.bottom <= innerHeight + 1, `${name}: the sheet ends inside the window`);
+      if (fits)
+        assert(
+          scrolls || form.scrollHeight <= form.clientHeight + 1,
+          `${name}: every option shows without scrolling (${form.scrollHeight} in ${form.clientHeight})`,
+        );
       if (filled) {
         assert(
           box.height >= innerHeight - 80,
           `${name}: the sheet fills the window height (${Math.round(box.height)} of ${innerHeight})`,
         );
-        if (innerHeight >= 700) {
-          assert(
-            scrolls || form.scrollHeight <= form.clientHeight + 1,
-            `${name}: every option shows without scrolling`,
-          );
-          // A card's sheet carries its context strip on its own row, which costs the text about
+        if (roomy) {
+          // A card's sheet carries its context strip above the text, which costs the text about
           // two lines at this height.
           const spare = name === 'dispatch' ? 8 : 12;
           assert(
@@ -1362,8 +1372,6 @@
         const start = document.querySelector('#compose-start').getBoundingClientRect();
         if (!scrolls)
           assert(start.top >= box.top && start.bottom <= box.bottom + 1, `${name}: Start shows without scrolling`);
-        if (innerHeight >= 700 && !scrolls)
-          assert(form.scrollHeight <= form.clientHeight + 1, `${name}: every option shows without scrolling`);
         for (const group of dialog.querySelectorAll('.segmented'))
           assert(group.scrollWidth <= group.clientWidth + 1, `${name}: ${group.id} fits the sheet width`);
       }
@@ -1377,12 +1385,22 @@
         document.querySelector('#compose-advanced').hidden,
         'Advanced starts collapsed',
       );
+      assert(shows('engine') && shows('model'), 'the closed sheet shows Engine and Model');
+      assert(!shows('cwd') && !shows('thinking'), 'Working directory and Thinking wait in Advanced');
       const mode = [...document.querySelectorAll('#compose-mode .seg')].find(
         (b) => b.getAttribute('aria-checked') === 'true',
       );
       document.querySelector('#compose-mode-plan-into').click();
       await measure('plan into');
+      assert(
+        shows('executor') && !shows('executor-effort'),
+        'Plan into shows the Execution model and keeps Execution effort in Advanced',
+      );
       showAdvanced();
+      assert(
+        shows('cwd') && shows('thinking') && shows('executor-effort'),
+        'Advanced shows Working directory, Thinking and Execution effort',
+      );
       await measure('plan into, advanced', { scrolls: true });
       showAdvanced(false);
       mode.click();

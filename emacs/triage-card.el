@@ -85,8 +85,7 @@ A status without a tone is stored as (LABEL), so its tone is nil.")
 (defconst triage-card-modes
   '(("goal" "Goal" "The session works on it until it reports done.")
     ("plan" "Plan" "Read-only planning. The plan arrives here for review before anything runs.")
-    ("plan-into" "Plan into"
-     "The planner drafts a plan read-only, the harness approves it without review, and the execution model carries it out at the execution effort chosen below."))
+    ("plan-into" "Plan into" "Plans read-only, then runs the plan without review."))
   "Launch sheet modes as (WIRE LABEL HELP) rows, the ways a session starts.")
 
 (defconst triage-card-tasks

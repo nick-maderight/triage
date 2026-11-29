@@ -166,8 +166,7 @@ const S = {
   const MODES = {
     goal: 'The session works on it until it reports done.',
     plan: 'Read-only planning. The plan arrives here for review before anything runs.',
-    'plan-into':
-      'The planner drafts a plan read-only, the harness approves it without review, and the execution model carries it out at the execution effort chosen below.',
+    'plan-into': 'Plans read-only, then runs the plan without review.',
   };
   // What a session is asked to do. The daemon keeps each task's direction text. The sheet
   // shows its help line, and the result message names the launch by its verb.
@@ -2954,9 +2953,15 @@ const S = {
     $('#compose-hint').textContent = '';
     $('#compose-start').disabled = false;
     showDialog($('#compose'));
-    // A card's sheet opens on its options and a new session in its text, as in Emacs.
-    $(c ? '#compose-form' : '#compose-prompt').focus({ preventScroll: true });
+    focusSheet(c);
     void loadModels();
+  }
+  // A card's sheet opens on its options and a new session in its text, as in Emacs. A touch screen
+  // raises its keyboard for a focused text field and covers the options, so there a new session
+  // opens on its options too.
+  function focusSheet(c) {
+    const text = !c && !matchMedia('(pointer: coarse)').matches;
+    $(text ? '#compose-prompt' : '#compose-form').focus({ preventScroll: true });
   }
   // Clear drops the card and leaves a plain new session. The card's draft stays where it was.
   function clearSheetCard() {
@@ -2978,7 +2983,7 @@ const S = {
     $('#compose-hint').textContent = '';
     $('#compose-start').disabled = false;
     void loadComposeSessions();
-    $('#compose-prompt').focus({ preventScroll: true });
+    focusSheet(null);
   }
   async function sendPeek(e) {
     e.preventDefault();

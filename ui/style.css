@@ -1318,7 +1318,7 @@ dialog.sheet[open] {
   font-size: 13px;
   font-weight: 500;
 }
-.compose-options > :is(.compose-grid, #compose-mode-label, #compose-task-label, #compose-advanced-toggle) {
+.compose-options > :is(.compose-grid, #compose-mode-label, #compose-task-label) {
   margin-top: 12px;
 }
 /* The text and the options group the sheet for the sideways tablet layout. Elsewhere their children lay out as the form's own rows. */
@@ -1366,17 +1366,12 @@ dialog.sheet[open] {
   align-content: start;
   gap: 6px;
 }
-/* The execution effort stands alone on its row, so a half-empty row never trails the fields. */
-#compose-executor-effort-pair {
-  grid-column: 1 / -1;
-}
-/* Advanced sits under the fields at their left edge, as a card's Show more does. */
-#compose-advanced-toggle {
-  align-self: flex-start;
-}
-
-#compose-start {
-  justify-self: end;
+/* Advanced sits at the left of Start, so the closed sheet spends no row on it. */
+.compose-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin: 12px 0 20px;
 }
 dialog.modal:has(.compose) {
@@ -2062,7 +2057,7 @@ dialog.picker::backdrop {
     grid-column: 1 / -1;
     flex-wrap: wrap;
   }
-  .compose-options > :is(.compose-grid, #compose-mode-label, #compose-task-label, #compose-advanced-toggle) {
+  .compose-options > :is(.compose-grid, #compose-mode-label, #compose-task-label) {
     margin-top: 0;
   }
   .compose-grid {
@@ -2114,11 +2109,15 @@ dialog.picker::backdrop {
     min-height: 52px;
     padding: 8px 40px 8px 12px;
   }
-  #compose-start {
+  /* The bar's shadows cover the gap above it and the strip below, which hides what scrolls under. */
+  .compose-actions {
     position: sticky;
     bottom: 12px;
-    margin: 6px 0 12px;
-    box-shadow: 0 0 0 12px var(--surface);
+    margin: 0 0 12px;
+    background: var(--surface);
+    box-shadow:
+      0 -6px var(--surface),
+      0 12px var(--surface);
   }
   .send-hint {
     padding: 4px 16px 12px;
@@ -2214,7 +2213,7 @@ dialog.picker::backdrop {
     padding: 6px 8px 6px 12px;
   }
 }
-/* A window at least 640px wide and 481px tall fills the sheet to the window height. Its text field takes the height the options leave and never shrinks below its four rows. */
+/* A window at least 640px wide and 481px tall fills the sheet to the window height. Its text field takes the height the options leave and never shrinks below its four rows. The option fields sit three to a row, and the rows keep only the form's gap. */
 @media (min-width: 640px) and (min-height: 481px) {
   #compose {
     width: min(720px, calc(100vw - 40px));
@@ -2238,12 +2237,14 @@ dialog.picker::backdrop {
     flex: 1 0 auto;
     resize: none;
   }
-  .compose-options > :is(.compose-grid, #compose-mode-label, #compose-task-label, #compose-advanced-toggle) {
-    margin-top: 6px;
+  .compose-options > :is(.compose-grid, #compose-mode-label, #compose-task-label) {
+    margin-top: 0;
   }
-  #compose-start {
-    align-self: flex-end;
-    margin: 6px 0 12px;
+  .compose-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .compose-actions {
+    margin: 0 0 12px;
   }
   #compose-hint {
     padding: 0 20px 12px;
@@ -2252,7 +2253,7 @@ dialog.picker::backdrop {
     padding: 0;
   }
 }
-/* A window at least 960px wide and wider than it is tall puts the session sheet's text on the left and its options on the right. */
+/* A window at least 960px wide and wider than it is tall puts the session sheet's text on the left and its options on the right. A card's context strip heads the text column, so the options start at the top. */
 @media (min-width: 960px) and (min-height: 481px) and (orientation: landscape) {
   #compose {
     width: min(1200px, calc(100vw - 40px));
@@ -2265,7 +2266,7 @@ dialog.picker::backdrop {
     padding-bottom: 12px;
   }
   #compose-context {
-    grid-column: 1 / -1;
+    grid-column: 1;
     margin-bottom: 12px;
   }
   .compose-text,
@@ -2273,12 +2274,21 @@ dialog.picker::backdrop {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    grid-row: 2;
   }
-  .compose-options > #compose-mode-label {
-    margin-top: 0;
+  .compose-text {
+    grid-area: 2 / 1;
   }
-  #compose-start {
+  .compose-options {
+    grid-area: 1 / 2 / span 2;
+  }
+  /* The options column has height to spare and is narrower, so its rows keep their space above and its fields sit two to a row. */
+  .compose-options > :is(.compose-grid, #compose-task-label) {
+    margin-top: 6px;
+  }
+  .compose-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .compose-actions {
     margin: auto 0 0;
   }
 }

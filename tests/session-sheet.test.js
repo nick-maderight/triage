@@ -22,11 +22,12 @@ const slice = (from, to) => {
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 // Loads the real sheet code: its opener, context strip, mode buttons, note field and Start.
-// `daemon` is the engine the daemon launches by default.
-function sheet(cards, daemon = 'omp') {
+// `daemon` is the engine the daemon launches by default. `touch` is a touch screen.
+function sheet(cards, daemon = 'omp', touch = false) {
   const requests = [],
     cleared = [],
     listeners = {},
+    focused = [],
     button = (value) => ({
       dataset: { value },
       hidden: false,
@@ -39,9 +40,9 @@ function sheet(cards, daemon = 'omp') {
     tasks = ['investigate', 'fix', 'act', 'verify', 'simplify'].map(button),
     elements = {
       '#note': { value: '' },
-      '#compose-prompt': { value: '', focus() {}, addEventListener: (type, listener) => (listeners[type] = listener) },
+      '#compose-prompt': { value: '', focus: () => focused.push('text'), addEventListener: (type, listener) => (listeners[type] = listener) },
       '#compose-prompt-label': { textContent: '' },
-      '#compose-form': { focus() {} },
+      '#compose-form': { focus: () => focused.push('options') },
       '#compose-hint': { textContent: '' },
       '#compose-start': { disabled: false },
       '#compose-context': { hidden: true },
@@ -94,6 +95,7 @@ function sheet(cards, daemon = 'omp') {
       S: state,
       Date: { now: () => 1000 },
       window: { matchMedia: () => ({ matches: true }) },
+      matchMedia: () => ({ matches: touch }),
       $: (selector) => {
         if (selector === 'dialog[open]') return elements['#compose'].open ? elements['#compose'] : null;
         return elements[selector] || null;
@@ -132,7 +134,7 @@ function sheet(cards, daemon = 'omp') {
     `${functionSource('actionBlocked')}\n` +
     `${slice('  const answerable =', '  const current =')}\n${functionSource('draft')}\n${functionSource('oneLine')}\n` +
       `${slice('  const noteValue =', '  function pick')}\n` +
-      `${['selectSegment', 'sheetMode', 'sheetCard', 'showSheetTarget', 'sheetTasks', 'setSheetMode', 'setSheetTask', 'openSheet', 'clearSheetCard'].map((name) => functionSource(name)).join('\n')}\n` +
+      `${['selectSegment', 'sheetMode', 'sheetCard', 'showSheetTarget', 'sheetTasks', 'setSheetMode', 'setSheetTask', 'openSheet', 'focusSheet', 'clearSheetCard'].map((name) => functionSource(name)).join('\n')}\n` +
       `${['api', 'startSession', 'dispatchCard', 'submitSheet'].map((name) => functionSource(name, true)).join('\n')}\n` +
       `${slice("  $('#compose-prompt').addEventListener('input'", '  wireSheetImage();')}\n` +
       'Object.assign(globalThis, { draft, openSheet, clearSheetCard, setSheetMode, setSheetTask, sheetTasks, sheetMode, submitSheet });',
@@ -145,6 +147,7 @@ function sheet(cards, daemon = 'omp') {
     requests,
     cleared,
     image,
+    focused,
     engine: () => elements['#compose-engine'].value,
     mode: () => modes.find((button) => button.attrs['aria-checked'] === 'true')?.dataset.value,
     task: () => tasks.find((button) => button.attrs['aria-checked'] === 'true')?.dataset.value,
@@ -193,6 +196,21 @@ test('a card opens the sheet with its context and dispatches in a new window', a
   ui.state.cards.push(report);
   ui.context.openSheet(report, 'goal', 'investigate');
   assert.equal((await ui.launch()).body.new_window, false);
+});
+
+// A touch screen raises its keyboard for a focused text field, and the keyboard covers the
+// options. A new session there opens on its options, as a card's sheet does everywhere.
+test('a new session opens in its text, and on its options on a touch screen', () => {
+  const desk = sheet([report]);
+  desk.context.openSheet(null, 'goal', 'fix');
+  desk.context.openSheet(report, 'goal', 'act');
+  desk.context.clearSheetCard();
+  assert.deepEqual(desk.focused, ['text', 'options', 'text']);
+  const tablet = sheet([report], 'omp', true);
+  tablet.context.openSheet(null, 'goal', 'fix');
+  tablet.context.openSheet(report, 'goal', 'act');
+  tablet.context.clearSheetCard();
+  assert.deepEqual(tablet.focused, ['options', 'options', 'options'], 'the keyboard stays down');
 });
 
 // A New session sheet keeps its text when it closes, as the Emacs sheet does. A card's sheet in

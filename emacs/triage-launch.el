@@ -292,13 +292,13 @@ It names the daemon's execution model, or omp's smol role when it has none."
   "Return the value shown in the Exec model row."
   (or triage-launch--executor (triage-launch--executor-default)))
 
-(defconst triage-launch--advanced-keys '("s" "e" "M" "x")
+(defconst triage-launch--advanced-keys '("d" "t" "X")
   "Keys of the option rows that show only while Advanced is shown.")
 
 (defvar triage-launch--advanced nil
   "Non-nil while launch sheets show their Advanced rows.
-The tmux session, Engine, Model and Exec model rows show, and their keys
-act, only then.  It stays as it was from one sheet to the next.")
+The Directory, Thinking and Exec effort rows show, and their keys act,
+only then.  It stays as it was from one sheet to the next.")
 
 (defun triage-launch-toggle-advanced ()
   "Show or hide the Advanced rows of launch sheets."
@@ -414,19 +414,19 @@ own start.  Return nil when the sheet does not offer the option."
              (triage-launch--row "T" "Task"
                                  (format "%s · %s" (triage-launch--task-label)
                                          (nth 2 (assoc triage-launch--task triage-card-tasks))))
-             (triage-launch--row "d" "Directory" (triage-launch--directory-text))
-             (triage-launch--row "t" "Thinking" (triage-launch--thinking-text))
-             (triage-launch--row "X" "Exec effort" (triage-launch--executor-effort-text))
+             (triage-launch--row "s" "tmux session" (triage-launch--session-text))
+             (triage-launch--row "e" "Engine" (triage-launch--engine-text))
+             (triage-launch--row "M" "Model" (triage-launch--model-text))
+             (triage-launch--row "x" "Exec model" (triage-launch--executor-text))
              (triage-launch--row "a" "Image"
                                  (concat (triage-launch--image-text) "   "
                                          (triage-launch--keys '(("y" . "paste")
                                                                 ("D" . "drop")))))
              (triage-launch--row "A" "Advanced"
                                  (if triage-launch--advanced "shown" "hidden"))
-             (triage-launch--row "s" "tmux session" (triage-launch--session-text))
-             (triage-launch--row "e" "Engine" (triage-launch--engine-text))
-             (triage-launch--row "M" "Model" (triage-launch--model-text))
-             (triage-launch--row "x" "Exec model" (triage-launch--executor-text))
+             (triage-launch--row "d" "Directory" (triage-launch--directory-text))
+             (triage-launch--row "t" "Thinking" (triage-launch--thinking-text))
+             (triage-launch--row "X" "Exec effort" (triage-launch--executor-effort-text))
              (concat (propertize "In the text  " 'face 'triage-muted)
                      (triage-launch--keys '(("C-c C-c" . "launch") ("C-c C-k" . "cancel") ("S-TAB" . "back"))))
              (propertize (if compose "──── Prompt ────" "──── Instruction ────")
@@ -938,6 +938,7 @@ A sheet with answers cannot investigate, because each question decides that."
 (defun triage-launch-set-thinking ()
   "Choose the thinking level of the launch sheet."
   (interactive)
+  (triage-launch--require "t")
   (let ((engine triage-launch--engine))
     (triage-launch--with-catalog
      engine
