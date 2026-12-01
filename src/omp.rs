@@ -2807,6 +2807,16 @@ mod tests {
     }
 
     #[test]
+    fn without_remaining_none_drops_only_lines_that_name_no_item() {
+        assert_eq!(
+            without_remaining_none(
+                "R: Shipped.\nRemaining: none\n- **Remaining:** None.\nRemaining: Push main, held by the hook.\n## Remaining\n- Deploy, which waits on the push.\nRemaining work is tracked in the worklog."
+            ),
+            "R: Shipped.\nRemaining: Push main, held by the hook.\n## Remaining\n- Deploy, which waits on the push.\nRemaining work is tracked in the worklog."
+        );
+    }
+
+    #[test]
     fn a_remaining_line_after_the_recommended_action_stays_in_the_report() {
         assert_eq!(
             recommended_action("R: Shipped.\nRecommended action: none\nRemaining: Push main, held by the hook."),

@@ -2549,6 +2549,27 @@ fn a_report_with_a_remaining_item_keeps_its_card_open() {
     );
 }
 
+// Nick saw a card read "Step left open" above a body that said `Remaining: none` on
+// 2026-11-30. The open step sits under Action, so the body drops the line that denies it.
+#[test]
+fn an_open_step_card_drops_remaining_none_from_its_body() {
+    let summary = "I fixed the resolver.\n\nThe gate passed.";
+    let expected = format!("S: The run failed.\nT: Fix it.\nA: Fixed dns.go.\nR: The gate passed.\n\n{summary}");
+    for status in ["agent-done", "complete"] {
+        let turn = reply_turn(
+            format!(
+                "ENVOY_STATUS: {status}\nS: The run failed.\nT: Fix it.\nA: Fixed dns.go.\nR: The gate passed.\nRemaining: none\nRecommended action: Reload the pending file once Nick approves.\n\n{summary}"
+            ),
+            None,
+            false,
+            true,
+        );
+        assert_eq!(turn.status, events::CardStatus::StepOpen, "{status}");
+        assert_eq!(turn.action, "Reload the pending file once Nick approves.");
+        assert_eq!(turn.body.as_deref(), Some(expected.as_str()), "{status}");
+    }
+}
+
 // Nick asked on 2026-11-22 to read the full summary under the STAR report. A summary after a
 // blank line stays in the card body while the card keeps its outcome and title.
 #[test]
