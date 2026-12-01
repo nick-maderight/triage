@@ -2065,6 +2065,9 @@ fn reply_turn(
     }
     // An item on a `Remaining:` line is still open, whatever the `Recommended action:` line says.
     let remaining = !omp::remaining_items(&body).is_empty();
+    // The status above the title says whether a step is open, so a `Remaining: none` line
+    // in the body could only contradict it.
+    let body = omp::without_remaining_none(&body);
     let open_complete_step = matches!(reported, Some((omp::FinalStatus::Complete, _)))
         && (remaining || (!investigation && !action.is_empty()));
     // An agent-done report with no open action and no remaining item means every reachable

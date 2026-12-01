@@ -1924,6 +1924,16 @@ pub fn recommended_action(report: &str) -> Option<(String, String)> {
     Some((rest, step))
 }
 
+/// Whether the text of a `Remaining` label names an item, rather than nothing or `none`.
+fn names_item(text: &str) -> bool {
+    let word: String = text
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .chars()
+        .take_while(|c| c.is_alphanumeric())
+        .collect();
+    !word.is_empty() && !word.eq_ignore_ascii_case("none")
+}
+
 /// The open items a report lists, one per `Remaining:` line, in report order. `Remaining: none`
 /// and an empty label name no item. A bare `Remaining` label takes the paragraph under it, up
 /// to a blank line or the `Recommended action` label.
@@ -1952,15 +1962,19 @@ pub fn remaining_items(report: &str) -> Vec<&str> {
             }
         }
     }
-    items.retain(|item| {
-        let word: String = item
-            .trim_start_matches(|c: char| !c.is_alphanumeric())
-            .chars()
-            .take_while(|c| c.is_alphanumeric())
-            .collect();
-        !word.is_empty() && !word.eq_ignore_ascii_case("none")
-    });
+    items.retain(|item| names_item(item));
     items
+}
+
+/// The report without its `Remaining: none` lines. A report card states above its title
+/// whether a step is open, so such a line could only contradict it. A bare `Remaining`
+/// label stays, because the paragraph under it holds the items.
+pub fn without_remaining_none(report: &str) -> String {
+    report
+        .lines()
+        .filter(|line| labelled(line, REMAINING_LABEL).is_none_or(|text| text.is_empty() || names_item(text)))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// One-pass audit of a transcript whose omp process is gone: was the session
