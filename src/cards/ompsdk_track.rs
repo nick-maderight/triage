@@ -412,7 +412,7 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
     let tool_call_id = Some(elicitation.key());
     if is_plan_review(&elicitation.schema) {
         let name = if entry.title.is_empty() { "plan" } else { entry.title.as_str() };
-        let body = plan_body(&entry.sid).unwrap_or_else(|| elicitation.message.clone());
+        let body = plan_body(&entry.sid, &elicitation.message).unwrap_or_else(|| elicitation.message.clone());
         return Card {
             id: card_id(&entry.sid, elicitation),
             kind: Kind::Plan,
@@ -520,11 +520,36 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
     }
 }
 
-/// The newest plan the session proposed, read from the plan file its transcript names.
-fn plan_body(sid: &str) -> Option<String> {
-    let path = transcript_of(sid)?;
-    let plan = omp::proposes(&path).ok()?.pop()?;
-    fs::read_to_string(plan.plan_path).ok()
+/// The plan file a plan review asks about, in full. omp's ACP agent holds the propose call open
+/// until the review is answered, so the transcript names no plan file yet, and the review
+/// message carries only the title and the plan's first 12 lines. The plan is the markdown file
+/// in the session's `local/` directory that begins with those lines. The title's
+/// `<slug>-plan.md` is tried first, then the others newest first.
+fn plan_body(sid: &str, message: &str) -> Option<String> {
+    let (head, preview) = message.split_once("\n\n")?;
+    let preview = preview.strip_suffix("\n…").unwrap_or(preview);
+    // omp keeps the plan for title `<slug>` or `<slug>-plan` at `local://<slug>-plan.md`.
+    let slug_file = head
+        .strip_prefix("Approve plan \"")
+        .and_then(|rest| rest.strip_suffix("\" and start implementation?"))
+        .map(|title| format!("{}-plan.md", title.strip_suffix("-plan").unwrap_or(title)));
+    let local = transcript_of(sid)?.with_extension("").join("local");
+    let mut plans: Vec<_> = fs::read_dir(local)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "md"))
+        .filter_map(|entry| {
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            let named = entry.file_name().to_str() == slug_file.as_deref();
+            Some((!named, std::cmp::Reverse(modified), entry.path()))
+        })
+        .collect();
+    plans.sort();
+    plans.into_iter().find_map(|(_, _, path)| {
+        let text = fs::read_to_string(path).ok()?;
+        // omp cuts the preview the same way: the first 12 pieces between `\n`s.
+        (text.split('\n').take(12).collect::<Vec<_>>().join("\n") == preview).then_some(text)
+    })
 }
 
 /// The info card for a turn that ended. Its id names the turn by its transcript entry.
