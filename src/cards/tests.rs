@@ -8415,6 +8415,7 @@ fn fake_ompsdk_serve(stream: UnixStream, connection: usize, state: &FakeState) {
                         "Approve plan and start implementation?",
                         plan_schema(),
                     )),
+                    "planlong" => Some(("plan-1", LONG_PLAN_REVIEW, plan_schema())),
                     // The agent proposed twice, and omp left the first review open.
                     "plantwice" => {
                         send(json!({"jsonrpc": "2.0", "id": "plan-1", "method": "elicitation/create",
@@ -8520,6 +8521,11 @@ fn ask_schema() -> Value {
 fn plan_schema() -> Value {
     json!({"type": "object", "properties": {"value": {"type": "string", "enum": ["Approve and execute", "Refine plan"]}}, "required": ["value"]})
 }
+
+/// A plan longer than the 12 lines omp's ACP review message carries.
+const LONG_PLAN: &str = "# Speed up Apply\n\n## Goals\n\n1. One.\n2. Two.\n3. Three.\n\n## Steps\n\n1. Edit a.\n2. Edit b.\n3. Edit c.\n4. Edit d.\n";
+/// The review message `acp-agent.ts` writes for `LONG_PLAN`, cut after 12 lines and ending in `…`.
+const LONG_PLAN_REVIEW: &str = "Approve plan \"speed-up-apply\" and start implementation?\n\n# Speed up Apply\n\n## Goals\n\n1. One.\n2. Two.\n3. Three.\n\n## Steps\n\n1. Edit a.\n2. Edit b.\n…";
 
 /// A two-question form elicitation, titled and defaulted the way `acp-agent.ts` writes them.
 fn form_schema() -> Value {
@@ -9353,6 +9359,61 @@ fn ompsdk_status_reply_child() {
     ompsdk_poll_until(&mut memo, &db, &launch, |_| {
         fake.count("session/close") == 1
     });
+}
+
+#[test]
+fn ompsdk_plan_card_shows_the_whole_plan_under_review() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_whole_plan_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_whole_plan_child() {
+    let Some(root) = child_root("ompsdk_whole_plan_child") else {
+        return;
+    };
+    let home = root.join("home");
+    write_ompsdk_transcript(
+        &home,
+        &[
+            // A review answered earlier names its own plan file in its result.
+            json!({"type": "message", "id": "e1", "message": {"role": "toolResult", "toolCallId": "call-0", "toolName": "bash",
+                "details": {"toolCommands": [{"tool": "propose", "args": {"title": "old"}, "inner": {"planFilePath": "local://old-plan.md", "title": "old"}}]}}}),
+            // The review open now has no result until it is answered.
+            json!({"type": "message", "id": "e2", "message": {"role": "assistant", "stopReason": "toolUse",
+                "content": [{"type": "toolCall", "id": "call-1", "name": "bash", "arguments": {"command": "propose speed-up-apply"}}]}}),
+        ],
+    );
+    let local = home.join(".omp/agent/sessions/-work-project/2026-01-01T00-00-00Z_sid-1/local");
+    fs::create_dir_all(&local).unwrap();
+    fs::write(local.join("old-plan.md"), "# Old plan\n\nStale.\n").unwrap();
+    fs::write(local.join("speed-up-apply-plan.md"), LONG_PLAN).unwrap();
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&root, "SCENARIO-planlong.md", "Plan the change");
+    ompsdk_track::launch_new(
+        &db,
+        &launch,
+        "/work/project",
+        &brief,
+        Start::Plan,
+        None,
+        "Plan it",
+    )
+    .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("plan:ompsdk:sid-1:plan-1").unwrap().is_some()
+    });
+    let (card, _) = db.card("plan:ompsdk:sid-1:plan-1").unwrap().unwrap();
+    assert_eq!(card.body.as_deref(), Some(LONG_PLAN));
 }
 
 #[test]
