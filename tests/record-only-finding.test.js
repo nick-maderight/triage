@@ -39,6 +39,7 @@ function harness(state, hash = '') {
     optionTask: () => 'act',
     noteValue: () => null,
     otherAllowed: () => false,
+    actionBlocked: () => false,
     toggleOther() {},
     pickStep() {},
     h: node,
