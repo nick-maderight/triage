@@ -109,19 +109,25 @@ test('an empty Your text submit sends nothing and says what it wants', () => {
   assert.deepEqual(calls.said, ['Error: Type an answer first.']);
 });
 
-test('the card hash selects its card, and a card no longer queued says so', () => {
+test('the card hash selects its card, and a card no longer queued keeps its line in place', () => {
   const other = { id: 'urn:leadflow:two', kind: 'finding', record_only: true, options: [] };
   const state = { pending: null, cards: [recordCard, other], idx: 0, drafts: new Map() };
   const { context, calls } = harness(state, `#card=${encodeURIComponent(other.id)}`);
-  vm.runInContext(`${functionSource('selectHashCard')}\nglobalThis.ui = { selectHashCard };`, context);
+  vm.runInContext(
+    `${['selectHashCard', 'answeredLinkView'].map(functionSource).join('\n')}\nglobalThis.ui = { selectHashCard, answeredLinkView };`,
+    context,
+  );
   context.ui.selectHashCard();
   assert.equal(state.idx, 1);
-  assert.equal(calls.renders.length, 1);
+  assert.equal(state.linkAnswered, false);
   assert.equal(calls.renders[0].scroll, 0, 'the linked card opens at the top');
 
   context.location.hash = `#card=${encodeURIComponent('urn:leadflow:gone')}`;
   context.ui.selectHashCard();
+  assert.equal(state.linkAnswered, true, 'the line replaces the card until the reader moves on');
   assert.equal(state.idx, 1, 'an unknown card leaves the selection alone');
-  assert.deepEqual(calls.toasts, [['This request was already answered.', undefined]]);
+  assert.deepEqual(calls.toasts, [], 'the notice is a line, not a toast');
   assert.deepEqual(calls.said, ['This request was already answered.']);
+  const line = findNodes(context.ui.answeredLinkView(), (item) => item.tag === 'p')[0];
+  assert.deepEqual(line.children, ['This request was already answered.']);
 });

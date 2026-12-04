@@ -1565,14 +1565,18 @@ const S = {
     );
     return h('section', { class: 'empty', 'aria-labelledby': 'empty-title' }, kids);
   }
+  // Shown where a deep-linked card would be once that card is no longer queued.
+  function answeredLinkView() {
+    return el('section', 'empty answered-link', h('p', { class: 'empty-lead', role: 'status' }, 'This request was already answered.'));
+  }
   function render(view = snapshot(), result = null) {
     const c = current(),
       changed = (c?.id || null) !== S.shownId;
     if (changed && S.picker?.id === 'plan-executor') $('#picker').close();
     updateHeader();
     // The first paint shows the card in place. Only a card that replaces another view slides in.
-    if (c) $('#main').replaceChildren(cardView(c, changed && S.shownId !== undefined));
-    else $('#main').replaceChildren(emptyView());
+    if (c && !S.linkAnswered) $('#main').replaceChildren(cardView(c, changed && S.shownId !== undefined));
+    else $('#main').replaceChildren(S.linkAnswered ? answeredLinkView() : emptyView());
     S.shownId = c?.id || null;
     observeReports();
     updateClamps();
@@ -1590,6 +1594,7 @@ const S = {
   // actions
   function move(n) {
     if (S.pending || !S.cards.length) return;
+    S.linkAnswered = false;
     const i = Math.max(0, Math.min(S.cards.length - 1, S.idx + n));
     if (i === S.idx) return;
     S.direction = n;
@@ -3602,11 +3607,13 @@ const S = {
     if (!match) return;
     const i = S.cards.findIndex((c) => c.id === decodeURIComponent(match[1]));
     if (i < 0) {
-      const message = 'This request was already answered.';
-      toast(message);
-      announce(message);
+      // The line stays in the card's place until the reader moves on.
+      S.linkAnswered = true;
+      render();
+      announce('This request was already answered.');
       return;
     }
+    S.linkAnswered = false;
     S.idx = i;
     render({ ...snapshot(), scroll: 0 });
   }
