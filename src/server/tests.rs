@@ -223,6 +223,7 @@ fn test_plan_card(pane: &str) -> crate::events::Card {
         refs: Vec::new(),
         level: None,
         tool_call_id: None,
+        record_only: false,
         report_due: false,
         engine: None,
         status: None,
@@ -1555,6 +1556,146 @@ async fn duplicate_queued_finding_folds_without_queueing() {
     );
     assert_eq!(state.db.queue(crate::events::now_ms()).unwrap().len(), 2);
     server.abort();
+}
+
+#[tokio::test]
+async fn record_only_answer_stores_option_and_text_without_launch() {
+    let state = state(Db::open(Path::new(":memory:")).unwrap(), None);
+    let (address, server) = start_http_server(state.clone()).await;
+    let post = |id: &str, title: &str| {
+        let event = event_with_id(
+            crate::events::T_FINDING,
+            "urn:test:leadflow",
+            id,
+            serde_json::json!({"title": title, "record_only": true, "options": [{"label": "Send"}, {"label": "Hold"}]}),
+        );
+        async move {
+            http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&event).unwrap()).await
+        }
+    };
+    let answer = |id: &str, body: serde_json::Value| {
+        let path = format!("/v1/cards/{id}/answer");
+        let body = body.to_string();
+        async move { http_request(address, "POST", &path, &body).await }
+    };
+
+    // The launch is unset. An answer that tried to start a session would fail.
+    let first = post("lf-1.v1", "Davies: confirm scope").await;
+    let first_id = first.body["card"].as_str().unwrap().to_owned();
+    let answered = answer(&first_id, serde_json::json!({"option": 1, "text": "line one\nline two", "note": "check"})).await;
+    assert_eq!(answered.status, StatusCode::OK, "{}", answered.body);
+    let history = http_request(address, "GET", "/v1/history?limit=50", "").await;
+    let row = &history.body["cards"][0];
+    assert_eq!(row["card"]["id"], first_id.as_str());
+    assert_eq!(row["swipe"]["action"], "done");
+    assert_eq!(row["swipe"]["option"], 1);
+    assert_eq!(row["swipe"]["text"], "line one\nline two");
+    assert_eq!(row["swipe"]["note"], "check");
+    assert_eq!(row["swipe"]["reason"], "recorded");
+    assert_eq!(answer(&first_id, serde_json::json!({"option": 0})).await.status, StatusCode::CONFLICT);
+
+    let second_id = post("lf-2.v1", "Davies: confirm price").await.body["card"].as_str().unwrap().to_owned();
+    assert_eq!(answer(&second_id, serde_json::json!({"text": "Only text"})).await.status, StatusCode::OK);
+    let (_, swipe) = state.db.card(&second_id).unwrap().unwrap();
+    let swipe = swipe.unwrap();
+    assert_eq!(swipe.option, None);
+    assert_eq!(swipe.text.as_deref(), Some("Only text"));
+
+    let third_id = post("lf-3.v1", "Davies: confirm timing").await.body["card"].as_str().unwrap().to_owned();
+    for body in [serde_json::json!({}), serde_json::json!({"text": "  "})] {
+        let rejected = answer(&third_id, body).await;
+        assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(rejected.body["error"], "record-only answer needs an option or text");
+    }
+    let queue = state.db.queue(crate::events::now_ms()).unwrap();
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].id, third_id);
+    server.abort();
+}
+
+#[tokio::test]
+async fn ingest_returns_the_card_id_for_stored_and_repeated_events() {
+    let state = state(Db::open(Path::new(":memory:")).unwrap(), None);
+    let (address, server) = start_http_server(state).await;
+    let event = event_with_id(
+        crate::events::T_FINDING,
+        "urn:test:card-id",
+        "repeat",
+        serde_json::json!({"title": "Repeat", "record_only": true}),
+    );
+    let body = serde_json::to_string(&event).unwrap();
+    let first = http_request(address, "POST", "/v1/ingest", &body).await;
+    let repeat = http_request(address, "POST", "/v1/ingest", &body).await;
+    let expected = card_from_event(&event).unwrap().id;
+    assert_eq!(first.body["stored"], true);
+    assert_eq!(first.body["card"], expected.as_str());
+    assert_eq!(repeat.body["stored"], false);
+    assert_eq!(repeat.body["card"], expected.as_str());
+    server.abort();
+}
+
+#[tokio::test]
+async fn record_only_findings_never_fold_as_duplicates() {
+    let state = state(Db::open(Path::new(":memory:")).unwrap(), None);
+    let (address, server) = start_http_server(state.clone()).await;
+    let post = |id: &str, record_only: bool| {
+        let event = event_with_id(
+            crate::events::T_FINDING,
+            "urn:test:fold-skip",
+            id,
+            serde_json::json!({"title": "Same title", "record_only": record_only}),
+        );
+        async move {
+            http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&event).unwrap()).await
+        }
+    };
+    assert_eq!(post("lf-a.v1", true).await.body["stored"], true);
+    assert_eq!(post("lf-b.v1", true).await.body["stored"], true);
+    assert_eq!(state.db.queue(crate::events::now_ms()).unwrap().len(), 2);
+    // A plain finding with the same title does not fold into a queued record-only card either.
+    assert_eq!(post("plain", false).await.body["stored"], true);
+    assert_eq!(state.db.queue(crate::events::now_ms()).unwrap().len(), 3);
+    server.abort();
+}
+
+#[tokio::test]
+async fn history_filters_rows_by_source_uri() {
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    for (id, source) in [("a", "urn:test:history-a"), ("b", "urn:test:history-b")] {
+        let card = card_from_event(&event_with_id(crate::events::T_INFO, source, id, serde_json::json!({"title": id}))).unwrap();
+        db.insert_card(&card).unwrap();
+        db.swipe(&Swipe {
+            card: card.id.clone(),
+            action: "done".into(),
+            option: Some(0),
+            text: None,
+            note: None,
+            until_ms: None,
+            reason: None,
+            at_ms: 1,
+        })
+        .unwrap();
+    }
+    let (address, server) = start_http_server(state(db, None)).await;
+    let filtered = http_request(address, "GET", "/v1/history?limit=50&source=urn:test:history-a", "").await;
+    let rows = filtered.body["cards"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["card"]["title"], "a");
+    let all = http_request(address, "GET", "/v1/history?limit=50", "").await;
+    assert_eq!(all.body["cards"].as_array().unwrap().len(), 2);
+    server.abort();
+}
+
+#[test]
+fn record_only_finding_without_options_gets_no_default_option() {
+    let card = card_from_event(&event(
+        crate::events::T_FINDING,
+        "urn:test:record-only-text",
+        serde_json::json!({"title": "Text only", "record_only": true}),
+    ))
+    .unwrap();
+    assert!(card.record_only);
+    assert!(card.options.is_empty());
 }
 
 #[tokio::test]

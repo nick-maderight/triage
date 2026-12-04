@@ -147,6 +147,10 @@ pub struct Card {
     /// carries none. The inbox then reads its title prefix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<CardStatus>,
+    /// Finding only. A record-only finding launches nothing; its answer is only recorded, and
+    /// the producer reads it back from history.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub record_only: bool,
 }
 
 /// One question of a multi-question ask card.
@@ -167,6 +171,10 @@ pub struct CardQuestion {
 
 fn default_allow_other() -> bool {
     true
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// The user's verdict on a card. Stored as an event of type `swipe`.
