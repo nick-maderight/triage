@@ -838,6 +838,9 @@ pub fn answer(
     launch: &Launch,
     image: Option<&Upload>,
 ) -> Result<(), String> {
+    if card.record_only {
+        return answer_record_only(db, card, req);
+    }
     let target_mutex = target_lock(db, card);
     let _target_guard = target_mutex.as_ref().map(|mutex| mutex.lock().unwrap());
     match card.kind {
@@ -1637,6 +1640,7 @@ fn add_ask_card(
         refs: Vec::new(),
         level: None,
         tool_call_id: Some(call.tool_call_id.clone()),
+        record_only: false,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Waiting),
@@ -1816,6 +1820,7 @@ fn queue_startup_card(db: &Db, pane: &tmux::Pane, entry: &Startup, written: &mut
         refs: Vec::new(),
         level: Some("error".to_owned()),
         tool_call_id: None,
+        record_only: false,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Notice),
@@ -1883,6 +1888,7 @@ fn recover_no_model_launch(db: &Db, pane: &tmux::Pane, relaunched: &mut HashSet<
         refs: Vec::new(),
         level: Some("error".to_owned()),
         tool_call_id: None,
+        record_only: false,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Notice),
@@ -2006,6 +2012,7 @@ fn turn_card(id: String, source: Source, refs: Vec<String>, trail: Star, turn: T
         refs,
         level: Some(turn.level.to_owned()),
         tool_call_id: None,
+        record_only: false,
         report_due: turn.report_due,
         engine: None,
         status: Some(turn.status),
@@ -2305,6 +2312,7 @@ fn queue_ended_card(
         refs: vec![path.display().to_string()],
         level: Some("warn".to_owned()),
         tool_call_id: None,
+        record_only: false,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::NoFinalReport),
@@ -2378,6 +2386,7 @@ fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize
         refs: plan.iter().map(|path| path.display().to_string()).collect(),
         level: Some("warn".to_owned()),
         tool_call_id: None,
+        record_only: false,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Notice),
@@ -2436,6 +2445,7 @@ fn add_plan_card(
         refs: Vec::new(),
         level: None,
         tool_call_id: None,
+        record_only: false,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::PlanReady),
@@ -3278,6 +3288,119 @@ fn refine_plan(pane: &str, refinement: &str) -> Result<(), String> {
         return Err("plan review did not close".to_owned());
     }
     Err("plan review approved the plan instead of refining".to_owned())
+}
+
+/// The dsh model, effort and Plan into flag on a planner pane's `@triage_dsh_into` tag.
+fn dsh_choice(tag: &str) -> Option<(Option<String>, Option<String>, bool)> {
+    serde_json::from_str(tag).ok()
+}
+
+/// Approve a plan omp wrote for dsh. A new dsh session gets the plan as its brief, on the model
+/// and effort the approval names, else the ones the launch tagged the planner's pane with. The
+/// planner has nothing left to do, so its pane closes once the swipe is recorded.
+fn hand_plan_to_dsh(
+    db: &Db,
+    card: &Card,
+    req: &AnswerReq,
+    pane: &str,
+    executor: Option<&str>,
+    effort: Option<&str>,
+    launch: &Launch,
+) -> Result<(), String> {
+    let (model, thinking): (Option<String>, Option<String>) = match executor {
+        Some(model) => (Some(model.to_owned()), effort.map(str::to_owned)),
+        None => tmux::dsh_into(pane)
+            .map_err(|error| error.to_string())?
+            .and_then(|into| dsh_choice(&into))
+            .map(|(model, thinking, _)| (model, thinking))
+            .ok_or_else(|| "pane has no dsh plan tag".to_owned())?,
+    };
+    let path = card.refs.first().ok_or_else(|| "plan card names no plan file".to_owned())?;
+    let plan = fs::read_to_string(path).map_err(|error| format!("could not read plan: {error}"))?;
+    let launch = Launch { engine: Engine::Dsh, model, thinking, dsh_into: None, ..launch.clone() };
+    let cwd = workdir(&card.source.cwd)?;
+    let brief = write_brief(db, plan_brief(&plan, workspace_workdir(&launch, &cwd)))?;
+    let title = card.title.strip_prefix("Plan ready: ").unwrap_or(card.title.as_str());
+    let session = dsh_track::launch_new(&launch, &cwd, &brief, title, None)?;
+    if !record_swipe(
+        db,
+        &card.id,
+        "done",
+        Some(0),
+        executor.map(str::to_owned),
+        req.note.clone(),
+        Some(format!("launched {session}")),
+    ) {
+        return Err("could not record swipe".to_owned());
+    }
+    let _ = tmux::kill_pane(pane);
+    Ok(())
+}
+
+/// Approve each queued plan card whose planner pane carries the Plan into flag, the way the
+/// card's Approve does, because nobody reviews a Plan into plan. A failed approval clears the
+/// flag. The card then waits for the user while later polls leave it alone. Returns how many
+/// cards it approved.
+pub fn approve_plans_into_dsh(db: &Db, launch: &Launch) -> usize {
+    let Ok(cards) = db.queue(events::now_ms()) else {
+        return 0;
+    };
+    let approve = AnswerReq { option: Some(0), ..AnswerReq::default() };
+    let mut approved = 0;
+    for card in cards {
+        // A plan omp wrote for dsh, the same test `answer_plan` makes.
+        if card.kind != Kind::Plan
+            || card.engine.as_deref() != Some("dsh")
+            || dsh::session_id(&card).is_some()
+        {
+            continue;
+        }
+        let Some(pane) = card.source.pane.as_deref() else {
+            continue;
+        };
+        let Some((model, effort, true)) =
+            tmux::dsh_into(pane).ok().flatten().and_then(|tag| dsh_choice(&tag))
+        else {
+            continue;
+        };
+        match answer(db, &card, &approve, launch, None) {
+            Ok(()) => approved += 1,
+            Err(error) => {
+                eprintln!("triage: Plan into could not hand {} to dsh: {error}", card.id);
+                let _ = tmux::set_dsh_into(
+                    pane,
+                    &serde_json::json!([model, effort, false]).to_string(),
+                );
+            }
+        }
+    }
+    approved
+}
+
+/// A record-only finding launches nothing. Its answer is the swipe alone, an option, the text
+/// verbatim, or both.
+fn answer_record_only(db: &Db, card: &Card, req: &AnswerReq) -> Result<(), String> {
+    let text = req.text.clone().filter(|text| !text.trim().is_empty());
+    if req.option.is_none() && text.is_none() {
+        return Err("record-only answer needs an option or text".to_owned());
+    }
+    if req.option.is_some_and(|index| index >= card.options.len()) {
+        return Err("finding option is out of range".to_owned());
+    }
+    let answer_lock = db.answer_lock(&card.id);
+    let _answer_guard = answer_lock.lock().unwrap();
+    let swipe = db
+        .card(&card.id)
+        .map_err(|error| error.to_string())?
+        .and_then(|(_, swipe)| swipe);
+    if !queued_for_answer(swipe.as_ref()) {
+        return Err("card is not queued".to_owned());
+    }
+    if record_swipe(db, &card.id, "done", req.option, text, req.note.clone(), Some("recorded".to_owned())) {
+        Ok(())
+    } else {
+        Err("could not record swipe".to_owned())
+    }
 }
 
 fn answer_finding(

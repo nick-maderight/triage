@@ -1173,6 +1173,7 @@ const S = {
     const out = [
       planFields(c) && planExecutorView(c),
       h('ol', { class: 'options', 'aria-label': live ? 'Options' : 'Options, read only' }, ...rows),
+      live && c.record_only && recordForm(c),
     ];
     if (!live)
       out.push(
@@ -1685,6 +1686,47 @@ const S = {
     }
   }
   const noteValue = (c) => draft(c).note.trim() || null;
+  // A record-only finding launches nothing. Its text goes with the option picked, or alone.
+  function recordText(c) {
+    return draft(c).other.trim() ? draft(c).other : null;
+  }
+  function sendRecord(c) {
+    const text = recordText(c);
+    if (!text) {
+      const message = 'Type an answer first.';
+      toast(message, true);
+      announce(`Error: ${message}`);
+      return;
+    }
+    act(c, 'answer', { option: null, text, note: noteValue(c) }, 'record-text');
+  }
+  function recordForm(c) {
+    const d = draft(c),
+      busy = S.pending?.id === c.id;
+    return h(
+      'form',
+      {
+        class: 'other-form record-form',
+        onsubmit: (e) => {
+          e.preventDefault();
+          sendRecord(c);
+        },
+      },
+      h('label', { for: 'record-text' }, 'Your text'),
+      h('textarea', {
+        id: 'record-text',
+        class: 'field',
+        rows: 4,
+        placeholder: 'Your text',
+        value: d.other,
+        disabled: busy,
+        oninput: (e) => {
+          draft(c).other = e.target.value;
+        },
+      }),
+      button(c, 'record-text', 'btn secondary', { type: 'submit' }, null, 'Send'),
+    );
+  }
   function pick(c, i) {
     if (actionBlocked(c, 'option')) return;
     if (c.questions?.length && answerable(c)) return pickStep(c, i);
@@ -1693,6 +1735,7 @@ const S = {
     if (i === options.length && otherAllowed(c)) return toggleOther(c);
     const option = options[i];
     if (!option || !answerable(c) || c.kind === 'info') return;
+    if (c.kind === 'finding' && c.record_only) return act(c, 'answer', { option: i, text: recordText(c), note: noteValue(c) }, `option-${i}`);
     if (c.kind === 'finding') return openSheet(c, null, optionTask(option), { option: i });
     const needsOther = c.kind === 'plan' && option.label === 'Refine',
       text = needsOther ? draft(c).other.trim() : null;
@@ -3553,9 +3596,26 @@ const S = {
   $('#announcer')?.setAttribute('aria-atomic', 'true');
   setInterval(updateAges, 30000);
 
+  // #card=<encoded card id> opens that card, as the link leadflow posts to the CRM does.
+  function selectHashCard() {
+    const match = /^#card=(.+)$/.exec(location.hash);
+    if (!match) return;
+    const i = S.cards.findIndex((c) => c.id === decodeURIComponent(match[1]));
+    if (i < 0) {
+      const message = 'This request was already answered.';
+      toast(message);
+      announce(message);
+      return;
+    }
+    S.idx = i;
+    render({ ...snapshot(), scroll: 0 });
+  }
   function boot() {
     setConnection('connecting');
-    void refresh().then(connectStream);
+    void refresh().then(() => {
+      selectHashCard();
+      connectStream();
+    });
     void checkSpeech();
     void loadDictation();
   }
@@ -3570,6 +3630,7 @@ const S = {
     connectStream();
   }
   window.addEventListener('online', resumeStream);
+  window.addEventListener('hashchange', selectHashCard);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') resumeStream();
     // WebKit refuses speech recognition while the page is not visible, so a hidden inbox drops the run instead

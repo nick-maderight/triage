@@ -574,7 +574,7 @@ impl Db {
         lock
     }
 
-    fn history_on(conn: &Connection, limit: usize) -> Result<Vec<(Card, Swipe)>> {
+    fn history_on(conn: &Connection, limit: usize, source: Option<&str>) -> Result<Vec<(Card, Swipe)>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let records = {
             let mut stmt = conn.prepare(
@@ -587,6 +587,7 @@ impl Db {
                        SELECT MAX(newer.rowid) FROM events AS newer
                        WHERE newer.type = ?1 AND newer.card_id = s.card_id
                    )
+                   AND (?7 IS NULL OR json_extract(c.data, '$.source.uri') = ?7)
                  ORDER BY s.rowid DESC LIMIT ?6",
             )?;
             stmt.query_map(
@@ -597,6 +598,7 @@ impl Db {
                     crate::events::T_CARD_INFO,
                     crate::events::T_CARD_PLAN,
                     limit,
+                    source,
                 ],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )?
@@ -640,11 +642,12 @@ impl Db {
     pub(crate) fn history_with_count_between(
         &self,
         limit: usize,
+        source: Option<&str>,
         count_range: Option<(i64, i64)>,
     ) -> Result<HistoryPage> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        let cards = Self::history_on(&tx, limit)?;
+        let cards = Self::history_on(&tx, limit, source)?;
         let count = count_range
             .map(|(start, end)| Self::history_count_between_on(&tx, start, end))
             .transpose()?;

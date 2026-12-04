@@ -301,6 +301,8 @@ struct HistoryQuery {
     today_start_ms: Option<i64>,
     #[serde(default)]
     today_end_ms: Option<i64>,
+    #[serde(default)]
+    source: Option<String>,
 }
 
 const MAX_HISTORY_LIMIT: usize = 500;
@@ -359,6 +361,7 @@ async fn ingest(
     axum::Json(event): axum::Json<crate::events::CloudEvent>,
 ) -> axum::response::Response {
     let card = card_from_event(&event);
+    let card_id = card.as_ref().map(|card| card.id.clone());
     // Only malformed questions leave a finding without a card.
     if card.is_none() && event.r#type == crate::events::T_FINDING {
         return error_response(axum::http::StatusCode::BAD_REQUEST, "invalid finding questions");
@@ -367,9 +370,10 @@ async fn ingest(
     let stored = tokio::task::spawn_blocking(move || {
         let fold_lock = db.db.answer_lock(&format!("fold:{}", event.source));
         let _fold_guard = fold_lock.lock().unwrap();
-        let fold_target = card.as_ref().filter(|card| card.kind == crate::events::Kind::Finding)
+        // Record-only findings are never folded; the producer dedupes them through its event ids.
+        let fold_target = card.as_ref().filter(|card| card.kind == crate::events::Kind::Finding && !card.record_only)
             .and_then(|card| db.db.queue(crate::events::now_ms()).ok()?.into_iter().find(|queued| {
-                queued.kind == crate::events::Kind::Finding
+                queued.kind == crate::events::Kind::Finding && !queued.record_only
                     && queued.id != card.id
                     && queued.source.uri == card.source.uri
                     && queued.title == card.title
@@ -395,7 +399,11 @@ async fn ingest(
             if stored {
                 broadcast(&state).await;
             }
-            (axum::http::StatusCode::ACCEPTED, axum::Json(serde_json::json!({"ok": true, "stored": stored}))).into_response()
+            let mut response = serde_json::json!({"ok": true, "stored": stored});
+            if let Some(card) = card_id {
+                response["card"] = card.into();
+            }
+            (axum::http::StatusCode::ACCEPTED, axum::Json(response)).into_response()
         }
         Ok(Err(crate::db::InsertEventError::EmptyId)) => {
             error_response(axum::http::StatusCode::BAD_REQUEST, "event ID must not be empty")
@@ -1315,6 +1323,7 @@ async fn history(
     let result = tokio::task::spawn_blocking(move || {
         state.db.history_with_count_between(
             query.limit.min(MAX_HISTORY_LIMIT),
+            query.source.as_deref().filter(|source| !source.is_empty()),
             query.today_start_ms.zip(query.today_end_ms),
         )
     })
@@ -1523,6 +1532,8 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
 
     let source = source_for_event(ev);
     let data = &ev.data;
+    let record_only = ev.r#type == crate::events::T_FINDING
+        && data.get("record_only").and_then(serde_json::Value::as_bool).unwrap_or(false);
     // A finding's malformed questions reject the event. Other events and absent fields have none.
     let questions = match data.get("questions") {
         Some(value) if ev.r#type == crate::events::T_FINDING => {
@@ -1536,11 +1547,18 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
                 .get("options")
                 .and_then(|value| serde_json::from_value::<Vec<CardOption>>(value.clone()).ok())
                 .filter(|options| !options.is_empty())
-                .unwrap_or_else(|| vec![CardOption {
-                    label: "Do as recommended".into(),
-                    recommended: true,
-                    ..CardOption::default()
-                }]);
+                .unwrap_or_else(|| {
+                    // A record-only finding without options takes text only, so it gets no default option.
+                    if record_only {
+                        Vec::new()
+                    } else {
+                        vec![CardOption {
+                            label: "Do as recommended".into(),
+                            recommended: true,
+                            ..CardOption::default()
+                        }]
+                    }
+                });
             if !options.iter().any(|option| option.recommended)
                 && let Some(first) = options.first_mut()
             {
@@ -1605,6 +1623,7 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
         refs,
         level,
         tool_call_id: None,
+        record_only,
         report_due: false,
         engine: None,
         // A producer sends its own result, which reports no run of its own. A finding card

@@ -153,6 +153,7 @@ fn card(id: &str, priority: u8, created_ms: i64, pane: &str) -> Card {
         refs: Vec::new(),
         level: None,
         tool_call_id: None,
+        record_only: false,
         report_due: false,
         engine: None,
         status: None,
@@ -202,6 +203,7 @@ fn thread_card(
         refs: refs.iter().map(|r| r.to_string()).collect(),
         level: None,
         tool_call_id: None,
+        record_only: false,
         report_due: false,
         engine: None,
         status: None,
@@ -564,7 +566,7 @@ fn history_orders_latest_swipes_newest_first() {
     db.swipe(&swipe("first", "done", 10, None)).unwrap();
     db.swipe(&swipe("second", "skipped", 11, None)).unwrap();
     db.swipe(&swipe("first", "done", 12, None)).unwrap();
-    let (history, count) = db.history_with_count_between(10, None).unwrap();
+    let (history, count) = db.history_with_count_between(10, None, None).unwrap();
     assert_eq!(count, None);
     assert_eq!(
         history
@@ -584,7 +586,7 @@ fn plan_card_is_visible_in_queue_and_history_count() {
     assert_eq!(db.queue(100).unwrap()[0].id, "plan");
 
     db.swipe(&swipe(&plan.id, "done", 20, None)).unwrap();
-    let (history, count) = db.history_with_count_between(10, Some((20, 21))).unwrap();
+    let (history, count) = db.history_with_count_between(10, None, Some((20, 21))).unwrap();
     assert_eq!(history[0].0.id, "plan");
     assert_eq!(count, Some(1));
 }
