@@ -2,11 +2,10 @@
 
 ;;; Commentary:
 
-;; `triage-clock-mode' clocks the Org heading in `triage-clock-heading'
-;; while you review Triage cards.  A timer checks every five seconds, so a
-;; glance shorter than that may not count.  Moving between Triage screens
-;; keeps the clock running, as does a visit elsewhere shorter than a
-;; minute.
+;; `triage-clock-mode' clocks `triage-clock-heading' during Triage review
+;; when Org has no active clock. It leaves existing clocks untouched.
+;; The five-second timer can miss short glances. Review continues across
+;; Triage screens and short visits elsewhere.
 
 ;;; Code:
 
@@ -37,9 +36,6 @@ keyword, priority or tags."
 (defvar triage-clock--seen nil
   "Float time when a check last found review under way, or nil.
 Nil means review is not under way.")
-
-(defvar triage-clock--resume nil
-  "Marker on the heading whose clock review interrupted, or nil.")
 
 (defun triage-clock--review-buffer-p (buffer)
   "Return non-nil when review can start in BUFFER.
@@ -79,45 +75,30 @@ window a minibuffer prompt came from."
                 (equal (and buffer-file-name (file-truename buffer-file-name))
                        (file-truename file)))))))
 
-(defun triage-clock--clock-in (marker &optional start)
-  "Clock in the heading at MARKER, ignoring any narrowing.
-The clock starts at START, a Lisp time, or now when START is nil."
-  (with-current-buffer (marker-buffer marker)
-    (org-with-wide-buffer
-     (goto-char marker)
-     (org-clock-in nil start))))
-
 (defun triage-clock--start ()
-  "Clock in `triage-clock-heading' and remember the clock it interrupts."
-  (unless (triage-clock--ours-p)
-    (let* ((file (car triage-clock-heading))
-           (heading (cadr triage-clock-heading))
-           (marker (and (file-exists-p file)
-                        (org-find-exact-headline-in-buffer
-                         heading (or (find-buffer-visiting file)
-                                     (find-file-noselect file))))))
-      (unless marker
-        (user-error "Heading %S not found in %s" heading file))
-      (when (org-clocking-p)
-        (setq triage-clock--resume (copy-marker org-clock-hd-marker)))
-      (unwind-protect (triage-clock--clock-in marker)
-        (set-marker marker nil)))))
+  "Clock in `triage-clock-heading', ignoring any narrowing."
+  (let* ((file (car triage-clock-heading))
+         (heading (cadr triage-clock-heading))
+         (marker (and (file-exists-p file)
+                      (org-find-exact-headline-in-buffer
+                       heading (or (find-buffer-visiting file)
+                                   (find-file-noselect file))))))
+    (unless marker
+      (user-error "Heading %S not found in %s" heading file))
+    (unwind-protect
+        (with-current-buffer (marker-buffer marker)
+          (org-with-wide-buffer
+           (goto-char marker)
+           (org-clock-in)))
+      (set-marker marker nil))))
 
-(defun triage-clock--stop (end resume)
+(defun triage-clock--stop (end)
   "Clock out `triage-clock-heading' at END while its clock is running.
-END is a float time.  An END before the clock started becomes its start.
-With RESUME non-nil, the clock review interrupted starts again at END."
-  (let ((task triage-clock--resume))
-    (setq triage-clock--resume nil)
-    (when (triage-clock--ours-p)
-      (let ((end (if (< end (float-time org-clock-start-time))
-                     org-clock-start-time
-                   (seconds-to-time end))))
-        (org-clock-out nil t end)
-        (when (and resume task (marker-buffer task))
-          (triage-clock--clock-in task end))))
-    (when task
-      (set-marker task nil))))
+END is a float time.  An END before the clock started becomes its start."
+  (when (triage-clock--ours-p)
+    (org-clock-out nil t (if (< end (float-time org-clock-start-time))
+                             org-clock-start-time
+                           (seconds-to-time end)))))
 
 (defun triage-clock--quietly (function &rest args)
   "Call FUNCTION with ARGS without Org messages, prompt buffers or notes.
@@ -130,9 +111,10 @@ Clocks shorter than a minute leave no line."
 
 (defun triage-clock--sync ()
   "Start, keep or stop the review clock.
-Review starts on a review screen and any Triage screen keeps it going.
-After `triage-clock--grace' seconds elsewhere it stops where a check last
-saw it.  The clock it interrupted then starts again from there.  After
+Review starts on a review screen while no clock runs, and any Triage
+screen keeps it going.  A clock that runs when review would start keeps
+review waiting until that clock stops.  After `triage-clock--grace'
+seconds elsewhere review stops where a check last saw it.  After
 `triage-clock--idle' seconds without input on a Triage screen it stops at
 the last input."
   (let* ((now (float-time))
@@ -146,11 +128,12 @@ the last input."
         (cond ((not here)
                (when (and seen (>= (- now seen) triage-clock--grace))
                  (setq triage-clock--seen nil)
-                 (triage-clock--quietly #'triage-clock--stop seen t)))
+                 (triage-clock--quietly #'triage-clock--stop seen)))
               ((>= idle triage-clock--idle)
                (when seen
                  (setq triage-clock--seen nil)
-                 (triage-clock--quietly #'triage-clock--stop (- now idle) nil)))
+                 (triage-clock--quietly #'triage-clock--stop (- now idle))))
+              ((and (not seen) (org-clocking-p)))
               (t
                (setq triage-clock--seen now)
                (unless seen
@@ -161,13 +144,14 @@ the last input."
 (define-minor-mode triage-clock-mode
   "Clock `triage-clock-heading' while you review Triage cards.
 Review starts when the selected window of a focused frame shows the inbox,
-a card's context, peek or Dispatch sheet, or the history, and Emacs has
-seen input in the last five minutes.  Every Triage screen keeps it going,
+a card's context, peek or Dispatch sheet, or the history, Emacs has seen
+input in the last five minutes and no Org clock runs.  A running clock is
+never interrupted.  If you are still on a review screen when it stops,
+review starts at the next check.  Every Triage screen keeps review going,
 as does a visit elsewhere shorter than a minute.  After a minute away the
-clock stops where review was last seen.  A clock that review interrupted
-then starts again from there.  Five minutes without input on a Triage
-screen stop the clock at the last input and leave the interrupted clock
-stopped.  A check every five seconds starts and stops the clock."
+clock stops where review was last seen.  Five minutes without input on a
+Triage screen stop the clock at the last input.  A check every five
+seconds starts and stops the clock."
   :global t
   :group 'triage
   (when triage-clock--timer
@@ -176,7 +160,7 @@ stopped.  A check every five seconds starts and stops the clock."
   (let ((seen triage-clock--seen))
     (setq triage-clock--seen nil)
     (cond ((not triage-clock-mode)
-           (triage-clock--quietly #'triage-clock--stop (or seen (float-time)) nil))
+           (triage-clock--quietly #'triage-clock--stop (or seen (float-time))))
           ((not triage-clock-heading)
            (setq triage-clock-mode nil)
            (user-error "Set `triage-clock-heading' first"))
