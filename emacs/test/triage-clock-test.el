@@ -29,17 +29,14 @@
              (lambda (&rest _args) (time-add nil offset))))
     (funcall function)))
 
-(defun triage-clock-test--clock-line (org heading open)
-  "Return the first CLOCK line under HEADING in the ORG buffer.
-With OPEN non-nil, return the first clock that is still running."
+(defun triage-clock-test--duration (org heading)
+  "Return the duration of the first closed CLOCK line under HEADING in ORG."
   (with-current-buffer org
     (org-with-wide-buffer
      (goto-char (point-min))
      (re-search-forward (concat "^\\* " (regexp-quote heading) "$"))
-     (re-search-forward (if open
-                            "^[ \t]*CLOCK: \\(\\[[^]]*\\]\\)[ \t]*$"
-                          "^[ \t]*CLOCK: \\[[^]]*\\]--\\(\\[[^]]*\\]\\) => +\\([0-9]+:[0-9]+\\)$"))
-     (list (match-string-no-properties 1) (match-string-no-properties 2)))))
+     (re-search-forward "^[ \t]*CLOCK: \\[[^]]*\\]--\\[[^]]*\\] => +\\([0-9]+:[0-9]+\\)$")
+     (match-string-no-properties 1))))
 
 (defun triage-clock-test--run (body)
   "Call BODY with an Org buffer, an inbox buffer and another buffer.
@@ -52,7 +49,6 @@ counts as focused."
          (other (generate-new-buffer " *triage-clock-other*"))
          (triage-clock-heading (list file "triage review"))
          (triage-clock--seen nil)
-         (triage-clock--resume nil)
          (triage-clock-test--idle nil))
     (unwind-protect
         (progn
@@ -69,25 +65,19 @@ counts as focused."
       (delete-file file))))
 
 (ert-deftest triage-clock-test-a-minute-away-stops-review-where-it-was-seen ()
-  "After a minute away review stops where it was last seen.
-The task review interrupted starts again at that same time."
+  "After a minute away review stops where it was last seen."
   (triage-clock-test--run
    (lambda (org inbox other)
-     (triage-clock-test--at
-      -900 (lambda () (with-current-buffer org (goto-char (point-min)) (org-clock-in))))
      (set-window-buffer (selected-window) inbox)
      (triage-clock-test--at -600 #'triage-clock--sync)
-     (should (equal org-clock-current-task "triage review"))
+     (should (triage-clock--ours-p))
      (set-window-buffer (selected-window) other)
      (triage-clock--sync)
-     (should (equal org-clock-current-task "triage review"))
+     (should (triage-clock--ours-p))
      (setq triage-clock--seen (- (float-time) 300))
      (triage-clock--sync)
-     (should (equal org-clock-current-task "Task"))
-     (let ((review (triage-clock-test--clock-line org "triage review" nil)))
-       (should (equal (nth 1 review) "0:05"))
-       (should (equal (car (triage-clock-test--clock-line org "Task" t))
-                      (car review)))))))
+     (should-not (org-clocking-p))
+     (should (equal (triage-clock-test--duration org "triage review") "0:05")))))
 
 (ert-deftest triage-clock-test-triage-screens-and-short-visits-keep-one-clock ()
   "Other Triage screens, a short visit elsewhere and lost focus keep the clock."
@@ -133,13 +123,13 @@ The task review interrupted starts again at that same time."
      (triage-clock--sync)
      (should (triage-clock--ours-p)))))
 
-(ert-deftest triage-clock-test-idle-stop-closes-review-and-keeps-task-stopped ()
-  "An idle stop closes the review clock and leaves the interrupted task off."
+(ert-deftest triage-clock-test-idle-stop-closes-review ()
+  "Five minutes without input on a Triage screen close the review clock."
   (triage-clock-test--run
    (lambda (org inbox _other)
-     (with-current-buffer org (goto-char (point-min)) (org-clock-in))
      (set-window-buffer (selected-window) inbox)
      (triage-clock--sync)
+     (should (triage-clock--ours-p))
      (setq triage-clock-test--idle (seconds-to-time 600))
      (triage-clock--sync)
      (setq triage-clock-test--idle nil)
@@ -147,6 +137,21 @@ The task review interrupted starts again at that same time."
      (with-current-buffer org
        (goto-char (point-min))
        (should-not (re-search-forward "^[ \t]*CLOCK: \\[[^]]*\\][ \t]*$" nil t))))))
+
+(ert-deftest triage-clock-test-a-running-clock-keeps-review-from-starting ()
+  "Review waits for an existing clock and starts after it stops."
+  (triage-clock-test--run
+   (lambda (org inbox _other)
+     (with-current-buffer org (goto-char (point-min)) (org-clock-in))
+     (set-window-buffer (selected-window) inbox)
+     (triage-clock--sync)
+     (triage-clock--sync)
+     (should (equal org-clock-current-task "Task"))
+     (with-current-buffer org
+       (should (= (count-matches "CLOCK:" (point-min) (point-max)) 1)))
+     (org-clock-out nil t)
+     (triage-clock--sync)
+     (should (triage-clock--ours-p)))))
 
 (provide 'triage-clock-test)
 ;;; triage-clock-test.el ends here

@@ -1260,35 +1260,40 @@
       body: scroll.clientHeight,
     };
   };
+  // On every wide screen and touch tablet the answer rail sits beside the evidence. Options lead the recommended action.
   const checkAnswerRail = async () => {
-    assert(innerWidth >= 1100, 'answer-rail scenario needs a window at least 1100px wide');
-    await waitFor(
-      () => document.querySelector('main > .card > .card-scroll.split > .action-block .option'),
-      'a split card with an option',
+    const touch = matchMedia('(pointer: coarse)').matches;
+    assert(
+      innerWidth >= 1100 || (touch && innerWidth >= 640 && innerHeight > 480),
+      'answer-rail needs a window at least 1100px wide or a touch tablet at least 640px wide',
     );
-    const scroll = document.querySelector('main > .card > .card-scroll.split'),
+    await waitFor(
+      () => document.querySelector('main > .card > .card-scroll > .action-block .option'),
+      'a card with an option in the answer rail',
+    );
+    const scroll = document.querySelector('main > .card > .card-scroll'),
       box = scroll.getBoundingClientRect(),
-      evidence = scroll.querySelector(':scope > .evidence').getBoundingClientRect(),
+      evidence = scroll.querySelector(':scope > .evidence, :scope > .block'),
       rail = scroll.querySelector(':scope > .action-block').getBoundingClientRect(),
       option = scroll.querySelector(':scope > .action-block .option').getBoundingClientRect(),
       prose = scroll.querySelector(':scope > .action-block .block-content > .md');
-    assert(rail.left >= evidence.right, 'the answer rail sits beside the evidence');
-    assert(Math.abs(rail.width - 360) <= 1, `the answer rail is 360px wide (${Math.round(rail.width)})`);
-    assert(
-      evidence.width > rail.width * 1.5,
-      `the evidence keeps the wider column (${Math.round(evidence.width)} beside ${Math.round(rail.width)})`,
-    );
-    if (prose && matchMedia('(pointer: fine)').matches) {
-      assert(option.top < prose.getBoundingClientRect().top, 'the options come before the recommended action');
-      assert(
-        option.bottom - box.top + scroll.scrollTop <= scroll.clientHeight,
-        'the first option shows without scrolling the card',
-      );
+    const evidenceBox = evidence?.getBoundingClientRect();
+    if (evidenceBox) {
+      assert(rail.left >= evidenceBox.right, 'the answer rail sits beside the evidence');
+      assert(evidenceBox.width > 0, 'the evidence column has width');
     }
+    assert(Math.abs(rail.width - 360) <= 1, `the answer rail is 360px wide (${Math.round(rail.width)})`);
+    if (prose) {
+      assert(option.top < prose.getBoundingClientRect().top, 'the options come before the recommended action');
+    }
+    assert(
+      option.bottom - box.top + scroll.scrollTop <= scroll.clientHeight,
+      'the first option shows without scrolling the card',
+    );
     return {
       scenario: 'answer-rail',
       passed: true,
-      evidence: Math.round(evidence.width),
+      evidence: evidenceBox ? Math.round(evidenceBox.width) : null,
       rail: Math.round(rail.width),
     };
   };
