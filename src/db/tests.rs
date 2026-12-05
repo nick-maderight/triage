@@ -461,6 +461,128 @@ fn external_event_ids_cannot_collide_with_card_records() {
 }
 
 #[test]
+fn open_rebuilds_open_cards_and_preserves_card_lookup() {
+    let path = std::env::temp_dir().join(format!("triage-open-rebuild-{}.sqlite", uuid::Uuid::new_v4()));
+    let open = card("open", 1, 1, "%1");
+    let done = card("done", 1, 2, "%1");
+    let later = card("later", 1, 3, "%1");
+    let reopened = card("reopened", 1, 4, "%1");
+    let orphan = card("orphan", 1, 5, "%2");
+    {
+        let db = Db::open(&path).unwrap();
+        for card in [&open, &done, &later, &reopened] {
+            db.insert_card(card).unwrap();
+        }
+        for (card, action) in [(&done, "done"), (&later, "later"), (&reopened, "done")] {
+            db.swipe(&swipe(&card.id, action, 10, Some(50))).unwrap();
+        }
+        let data = to_json(&orphan).unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER open_cards_card;")
+            .unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO events(id, ts_ms, source, type, card_id, priority, data)
+                 VALUES ('card:orphan', 5, 'pane:%2', 'card.info', 'orphan', 1, ?1)",
+                params![data],
+            )
+            .unwrap();
+    }
+    let db = Db::open(&path).unwrap();
+    let ids = |cards: Vec<Card>| cards.into_iter().map(|card| card.id).collect::<Vec<_>>();
+    assert_eq!(ids(db.unresolved_cards().unwrap()), ["open", "later", "orphan"]);
+    assert_eq!(ids(db.queue(100).unwrap()), ["open", "later", "orphan"]);
+    db.swipe(&swipe("later", "done", 11, None)).unwrap();
+    db.swipe(&swipe("reopened", "later", 12, Some(50))).unwrap();
+    assert_eq!(ids(db.queue(100).unwrap()), ["open", "reopened", "orphan"]);
+    assert_eq!(db.card("reopened").unwrap().unwrap().1.unwrap().action, "later");
+    drop(db);
+    std::fs::remove_file(path).unwrap();
+}
+
+/// The VM steps and the full-scan steps SQLite spent on the statements `work` ran.
+fn sqlite_work(db: &Db, work: impl FnOnce()) -> (i64, i64) {
+    unsafe extern "C" fn tally(
+        _: std::ffi::c_uint,
+        context: *mut std::ffi::c_void,
+        statement: *mut std::ffi::c_void,
+        _: *mut std::ffi::c_void,
+    ) -> std::ffi::c_int {
+        unsafe {
+            let totals = &mut *context.cast::<(i64, i64)>();
+            let statement = statement.cast::<rusqlite::ffi::sqlite3_stmt>();
+            // Reading resets each counter, because a cached statement keeps its totals.
+            totals.0 += i64::from(rusqlite::ffi::sqlite3_stmt_status(
+                statement,
+                rusqlite::ffi::SQLITE_STMTSTATUS_VM_STEP,
+                1,
+            ));
+            totals.1 += i64::from(rusqlite::ffi::sqlite3_stmt_status(
+                statement,
+                rusqlite::ffi::SQLITE_STMTSTATUS_FULLSCAN_STEP,
+                1,
+            ));
+        }
+        0
+    }
+
+    let mut totals = (0i64, 0i64);
+    let trace = |mask, callback, context| {
+        let conn = db.conn.lock().unwrap();
+        let code = unsafe { rusqlite::ffi::sqlite3_trace_v2(conn.handle(), mask, callback, context) };
+        assert_eq!(code, rusqlite::ffi::SQLITE_OK);
+    };
+    trace(
+        rusqlite::ffi::SQLITE_TRACE_PROFILE,
+        Some(tally),
+        (&mut totals as *mut (i64, i64)).cast(),
+    );
+    work();
+    trace(0, None, std::ptr::null_mut());
+    totals
+}
+
+#[test]
+fn queue_work_does_not_grow_with_handled_history() {
+    let db = db();
+    db.insert_card(&card("open", 1, 1, "%1")).unwrap();
+    let ids = |cards: Vec<Card>| cards.into_iter().map(|card| card.id).collect::<Vec<_>>();
+    let (baseline, _) = sqlite_work(&db, || assert_eq!(ids(db.queue(100).unwrap()), ["open"]));
+
+    for index in 0..200 {
+        let handled = card(&format!("handled-{index}"), 1, 2, "%1");
+        db.insert_card(&handled).unwrap();
+        db.swipe(&swipe(&handled.id, "done", 3, None)).unwrap();
+    }
+    let (grown, _) = sqlite_work(&db, || assert_eq!(ids(db.queue(100).unwrap()), ["open"]));
+
+    assert!(baseline > 0);
+    assert!(grown <= baseline * 2, "{grown} steps with history, {baseline} without");
+}
+
+#[test]
+fn thread_lookups_do_not_scan_the_event_history() {
+    let db = db();
+    // A report with a transcript, a pane and a producer uri takes every lookup of `thread`.
+    db.insert_card(&thread_card("done:%1:a", Kind::Info, 10, "dagu://x", Some("%1"), &["T1"]))
+        .unwrap();
+    db.insert_card(&thread_card("event:1:dagu://x:001", Kind::Finding, 5, "dagu://x", None, &[]))
+        .unwrap();
+    db.swipe(&reason_swipe("event:1:dagu://x:001", "done", "launched %1", 6))
+        .unwrap();
+
+    let mut found = 0;
+    let (_, scanned) = sqlite_work(&db, || found = db.thread("done:%1:a").unwrap().unwrap().items.len());
+
+    assert_eq!(found, 2);
+    assert_eq!(scanned, 0);
+}
+
+#[test]
 fn queue_sorts_by_priority_then_age() {
     let db = db();
     db.insert_card(&card("later-age", 2, 20, "%1")).unwrap();

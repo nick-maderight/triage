@@ -5880,8 +5880,8 @@ fn tick_reads_unresolved_cards_once_for_all_panes() {
     ) -> std::ffi::c_int {
         let sql = unsafe { std::ffi::CStr::from_ptr(sql.cast()) }.to_bytes();
         if sql
-            .windows(b"latest_rowid".len())
-            .any(|window| window == b"latest_rowid")
+            .windows(b"FROM open_cards".len())
+            .any(|window| window == b"FROM open_cards")
         {
             unsafe { *context.cast::<usize>() += 1 };
         }

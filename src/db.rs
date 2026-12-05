@@ -248,12 +248,50 @@ impl Db {
             );
             CREATE INDEX IF NOT EXISTS events_card_id_idx ON events(card_id);
             CREATE INDEX IF NOT EXISTS events_type_ts_ms_idx ON events(type, ts_ms);
+            CREATE INDEX IF NOT EXISTS events_refs_idx
+                ON events(json_extract(data, '$.refs[0]'));
+            CREATE INDEX IF NOT EXISTS events_pane_idx
+                ON events(json_extract(data, '$.source.pane'), ts_ms);
+            CREATE INDEX IF NOT EXISTS events_source_uri_idx
+                ON events(json_extract(data, '$.source.uri'), ts_ms);
             CREATE TABLE IF NOT EXISTS dictation (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 dictionary TEXT NOT NULL
             );
             DROP TABLE IF EXISTS push_subscriptions;
             DROP TABLE IF EXISTS push_vapid;",
+        )?;
+        // `open_cards` names every card with no swipe or a `later` swipe last. The queue
+        // reads those few rows however long the handled history grows. The triggers keep it
+        // current on each insert, and the rebuild covers a database written before them.
+        conn.execute_batch(
+            "BEGIN IMMEDIATE;
+            CREATE TABLE IF NOT EXISTS open_cards (
+                card_id TEXT PRIMARY KEY
+            ) WITHOUT ROWID;
+            CREATE TRIGGER IF NOT EXISTS open_cards_card AFTER INSERT ON events
+            WHEN NEW.id LIKE 'card:%' AND NEW.card_id IS NOT NULL
+            BEGIN
+                INSERT OR IGNORE INTO open_cards(card_id) VALUES (NEW.card_id);
+            END;
+            CREATE TRIGGER IF NOT EXISTS open_cards_swipe AFTER INSERT ON events
+            WHEN NEW.type = 'swipe'
+            BEGIN
+                DELETE FROM open_cards WHERE card_id = NEW.card_id;
+                INSERT OR IGNORE INTO open_cards(card_id)
+                    SELECT NEW.card_id WHERE json_extract(NEW.data, '$.action') = 'later';
+            END;
+            DELETE FROM open_cards;
+            INSERT OR IGNORE INTO open_cards(card_id)
+                SELECT cards.card_id
+                FROM events AS cards
+                LEFT JOIN events AS swipes ON swipes.rowid = (
+                    SELECT MAX(rowid) FROM events
+                    WHERE type = 'swipe' AND card_id = cards.card_id
+                )
+                WHERE cards.id LIKE 'card:%' AND cards.card_id IS NOT NULL
+                  AND (swipes.data IS NULL OR json_extract(swipes.data, '$.action') = 'later');
+            COMMIT;",
         )?;
         // Drop only the obsolete column so existing dictionaries survive upgrades.
         let phrases_column: i64 = conn.query_row(
@@ -377,16 +415,13 @@ impl Db {
         {
             let mut stmt = conn.prepare_cached(
                 "SELECT cards.data, swipes.data
-                 FROM events AS cards
-                 LEFT JOIN (
-                     SELECT card_id, MAX(rowid) AS latest_rowid
-                     FROM events
-                     WHERE type = ?1
-                     GROUP BY card_id
-                 ) AS latest ON latest.card_id = cards.card_id
-                 LEFT JOIN events AS swipes ON swipes.rowid = latest.latest_rowid
-                 WHERE cards.id LIKE 'card:%' AND cards.card_id IS NOT NULL
-                   AND cards.type IN (?2, ?3, ?4, ?5)
+                 FROM open_cards AS open
+                 CROSS JOIN events AS cards ON cards.card_id = open.card_id AND cards.id LIKE 'card:%'
+                 LEFT JOIN events AS swipes ON swipes.rowid = (
+                     SELECT MAX(rowid) FROM events
+                     WHERE type = ?1 AND card_id = open.card_id
+                 )
+                 WHERE cards.type IN (?2, ?3, ?4, ?5)
                    AND (swipes.data IS NULL OR json_extract(swipes.data, '$.action') = 'later')
                  ORDER BY cards.rowid",
             )?;
@@ -479,6 +514,23 @@ impl Db {
         {
             cards.entry(card.id.clone()).or_insert(card);
         }
+        // Every swipe that names a pane, read once for every pass. The connection lock
+        // keeps new swipes out until this call returns.
+        let naming: Vec<(String, String, i64)> = conn
+            .prepare(
+                "SELECT card_id, json_extract(data, '$.reason'), json_extract(data, '$.at_ms')
+                 FROM events
+                 WHERE type = ?1 AND json_extract(data, '$.reason') IS NOT NULL",
+            )?
+            .query_map(params![crate::events::T_SWIPE], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter_map(|(card_id, reason, at_ms)| {
+                pane_of_reason(&reason).map(|pane| (card_id, pane.to_owned(), at_ms))
+            })
+            .collect();
         // Transcript family first, then the pane families, to a fixed point: a report's
         // launcher joins through its pane, and that launcher's own swipes can name more panes.
         for _ in 0..3 {
@@ -493,23 +545,8 @@ impl Db {
                     changed |= cards.insert(card.id.clone(), card).is_none();
                 }
             }
-            // Every swipe that names a pane, once per pass: those on included cards
-            // widen the pane windows, and in-window ones pull their launcher cards in.
-            let naming: Vec<(String, String, i64)> = conn
-                .prepare(
-                    "SELECT card_id, json_extract(data, '$.reason'), json_extract(data, '$.at_ms')
-                     FROM events
-                     WHERE type = ?1 AND json_extract(data, '$.reason') IS NOT NULL",
-                )?
-                .query_map(params![crate::events::T_SWIPE], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-                .into_iter()
-                .filter_map(|(card_id, reason, at_ms)| {
-                    pane_of_reason(&reason).map(|pane| (card_id, pane.to_owned(), at_ms))
-                })
-                .collect();
+            // Swipes on included cards widen the pane windows, and in-window ones pull
+            // their launcher cards in.
             let mut pane_mentions: HashMap<String, Vec<i64>> = HashMap::new();
             for card in cards.values() {
                 if let Some(pane) = card.source.pane.as_deref().filter(|pane| !pane.is_empty()) {
