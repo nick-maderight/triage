@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 const CHILD_TEST: &str = "TRIAGE_CARDS_CHILD_TEST";
 const CHILD_ROOT: &str = "TRIAGE_CARDS_CHILD_ROOT";
+const FAKE_TMUX_TTY: &str = "/dev/pts/9012";
+const FAKE_TMUX_SECOND_TTY: &str = "/dev/pts/9013";
 
 struct Scratch(PathBuf);
 
@@ -38,6 +40,15 @@ fn child_root(name: &str) -> Option<PathBuf> {
 fn run_child(name: &str, root: &Path, home: Option<&Path>, path: Option<&Path>) {
     let temporary = root.join("tmp");
     fs::create_dir_all(&temporary).unwrap();
+    #[cfg(unix)]
+    let _fake_tmux_pty = if root.join("bin/tmux").is_file() && !root.join("tmux-tty").exists() {
+        // Keep the fake pane's PTY alive while its child reads transcript age.
+        let (pty, tty) = new_pty();
+        fs::write(root.join("tmux-tty"), format!("{tty}\n")).unwrap();
+        Some(pty)
+    } else {
+        None
+    };
 
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
@@ -93,7 +104,7 @@ case "$1" in
 list-panes)
     if [ -f "$HOME/tmux-missing-pane" ]; then exit 0; fi
     pane='%12'
-    tty='/dev/pts/12'
+    tty='/dev/pts/9012'
     title='π ! asking'
     command='omp'
     if [ -f "$HOME/tmux-new-pane" ]; then
@@ -290,14 +301,34 @@ fn tool_result(call_id: &str, label: &str) -> String {
 }
 
 fn map_transcript(root: &Path, tty: &str, transcript: &Path) {
+    let tty = fake_tmux_tty(root, tty);
     let sessions = root.join(".omp/agent/terminal-sessions");
     fs::create_dir_all(&sessions).unwrap();
-    let name = Path::new(tty).file_name().unwrap();
+    let name = Path::new(&tty).file_name().unwrap();
     fs::write(
         sessions.join(format!("pts-{}", name.to_string_lossy())),
         format!("session\n{}\n", transcript.display()),
     )
     .unwrap();
+}
+
+fn fake_tmux_tty(root: &Path, tty: &str) -> String {
+    if !root.join("bin/tmux").is_file() {
+        return tty.to_owned();
+    }
+    let override_path = match tty {
+        "/dev/pts/12" | "/dev/pts/9012" => root.join("tmux-tty"),
+        "/dev/pts/9013" => root.join("tmux-tty-13"),
+        _ => return tty.to_owned(),
+    };
+    if let Ok(value) = fs::read_to_string(override_path) {
+        return value.trim().to_owned();
+    }
+    if tty == "/dev/pts/9013" {
+        FAKE_TMUX_SECOND_TTY.to_owned()
+    } else {
+        FAKE_TMUX_TTY.to_owned()
+    }
 }
 
 fn write_transcript(root: &Path, tty: &str, transcript: &Path, lines: &[String]) {
@@ -440,7 +471,7 @@ fn pane(root: &Path, id: &str, tty: &str, title: &str) -> tmux::Pane {
         id: id.to_owned(),
         title: title.to_owned(),
         command: "omp".to_owned(),
-        tty: tty.to_owned(),
+        tty: fake_tmux_tty(root, tty),
         target: "session:1.0".to_owned(),
         session: "session".to_owned(),
         triage_card_tag: None,
@@ -4321,7 +4352,7 @@ fn restored_ask_retries_after_transcript_read_failure() {
         let transcript = root.join("transcript.jsonl");
         let result = tool_result("restored-call", "Red");
         fs::create_dir(&transcript).unwrap();
-        map_transcript(&root, "/dev/pts/12", &transcript);
+        map_transcript(&root, FAKE_TMUX_TTY, &transcript);
         ensure_directory_length(&transcript, result.len() + 1);
         let db = Db::open(&root.join("triage.db")).unwrap();
         let ask = ask_card("%12", "restored-call");
@@ -4521,7 +4552,7 @@ fn status_only_report_warns_and_preserves_info_ack() {
             &Launch::default(),
             None,
         );
-        let pane = pane(&root, "%12", "/dev/pts/12", "π > session");
+        let pane = pane(&root, "%12", FAKE_TMUX_TTY, "π > session");
         let mut written = 0;
         let inserted = add_info_card(
             &db,
@@ -8204,7 +8235,7 @@ fn startup_launch_that_wrote_a_session_is_not_repeated() {
             r#"{"level":"error","message":"Fatal error","err":{"message":"database is locked","code":"SQLITE_BUSY"}}"#,
         );
         let transcript = root.join("transcript.jsonl");
-        map_transcript(&root, "/dev/pts/12", &transcript);
+        map_transcript(&root, FAKE_TMUX_TTY, &transcript);
         fs::write(&transcript, "").unwrap();
         let (mut tracker, db) = watched_launch(&root, command, 0, Instant::now());
 
