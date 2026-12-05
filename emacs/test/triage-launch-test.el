@@ -435,6 +435,16 @@
       (triage-start-session "Task")
       (should (eq (alist-get 'mode body) :null)))))
 
+(ert-deftest triage-launch-test-start-session-sends-home-directory-as-tilde ()
+  "A home directory goes to the daemon as a tilde path."
+  (let (body)
+    (cl-letf (((symbol-function 'triage-api-request)
+               (lambda (&rest args)
+                 (setq body (plist-get (cddr args) :body))))
+              ((symbol-function 'triage-launch--effective-mode) (lambda () "plan-into")))
+      (triage-start-session "Task" :cwd (expand-file-name "~/Documents/orgstuff/"))
+      (should (equal (alist-get 'cwd body) "~/Documents/orgstuff/")))))
+
 (ert-deftest triage-launch-test-start-session-rejects-structured-mode ()
   "The session API rejects a structured or retired mode and an unknown task."
   (let (called)

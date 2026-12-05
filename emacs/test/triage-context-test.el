@@ -143,5 +143,58 @@ so the walk returned to the same ancestor forever."
       (when (file-exists-p file)
         (delete-file file)))))
 
+(ert-deftest triage-context-test-dired-home-files-use-tilde-paths ()
+  "Dired sends home files and its directory as tilde paths."
+  (with-temp-buffer
+    (setq default-directory (expand-file-name "~/"))
+    (dired-mode)
+    (let (prompt cwd)
+      (cl-letf (((symbol-function 'dired-get-marked-files)
+                 (lambda (&rest _) '("alpha.txt")))
+                ((symbol-function 'triage-launch-context)
+                 (lambda (new-prompt new-cwd _engine)
+                   (setq prompt new-prompt cwd new-cwd))))
+        (triage-delegate-omp))
+      (should (string-match-p "- \"~/alpha.txt\"" prompt))
+      (should (equal cwd "~/")))))
+
+(ert-deftest triage-context-test-org-home-attachment-uses-tilde-path ()
+  "Org sends its attachment path as a tilde path."
+  (with-temp-buffer
+    (org-mode)
+    (insert "* TODO Task\nTask body\n")
+    (setq buffer-file-name (expand-file-name "triage-context-home.org" "~"))
+    (set-buffer-modified-p nil)
+    (goto-char (point-min))
+    (let ((home (expand-file-name "~/"))
+          prompt cwd)
+      (cl-letf (((symbol-function 'org-attach-dir) (lambda (&rest _) home))
+                ((symbol-function 'triage-launch-context)
+                 (lambda (new-prompt new-cwd _engine)
+                   (setq prompt new-prompt cwd new-cwd))))
+        (triage-delegate))
+      (should (string-match-p "Write task files in ~\\." prompt))
+      (should (equal cwd "~/")))))
+
+(ert-deftest triage-context-test-region-home-file-uses-tilde-path ()
+  "A region prompt and directory under home use tilde paths."
+  (let ((transient-mark-mode t))
+    (with-temp-buffer
+      (insert "one\ntwo\n")
+      (setq buffer-file-name (expand-file-name "triage-context-region.txt" "~"))
+      (set-buffer-modified-p nil)
+      (goto-char (point-min))
+      (set-mark (point))
+      (forward-line 1)
+      (setq mark-active t)
+      (let (prompt cwd)
+        (cl-letf (((symbol-function 'triage-context--save-source-buffer) (lambda () nil))
+                  ((symbol-function 'triage-launch-context)
+                   (lambda (new-prompt new-cwd _engine)
+                     (setq prompt new-prompt cwd new-cwd))))
+          (triage-delegate))
+        (should (string-prefix-p "Rewrite: ~/triage-context-region.txt:1-1" prompt))
+        (should (equal cwd "~/"))))))
+
 (provide 'triage-context-test)
 ;;; triage-context-test.el ends here
