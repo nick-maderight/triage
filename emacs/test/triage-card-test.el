@@ -75,6 +75,12 @@
                     (status . "incomplete")))
                  '("Incomplete" negative "Done: X"))))
 
+(ert-deftest triage-card-test-status-pending-verification ()
+  "A complete report with checks left to a later event reads as pending verification."
+  (should (equal (triage-card-test--status
+                  '((id . "i7") (kind . "info") (title . "Done: Shipped") (status . "complete-pending-verification")))
+                 '("Complete, pending verification" positive "Shipped"))))
+
 (ert-deftest triage-card-test-heading ()
   "The heading is the first non-blank line when it is a Markdown heading."
   (should (equal (triage-card-heading "  \n\n  ## Title here  \nbody") "Title here"))

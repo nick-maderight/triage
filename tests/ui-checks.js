@@ -1164,6 +1164,7 @@
     await waitFor(() => document.querySelector('.card h2.title'), 'a card');
     const tones = {
         Complete: 'positive',
+        'Complete, pending verification': 'positive',
         'Step left open': 'warning',
         Incomplete: 'negative',
         'No final report': 'warning',

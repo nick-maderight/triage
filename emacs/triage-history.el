@@ -88,7 +88,7 @@ does.  The body holds `cards' and `today_count'."
   (setq tabulated-list-format
         (vconcat (mapcar (lambda (column)
                            (list (car column) (cdr column) nil :pad-right 2))
-                         '(("Time" . 9) ("Kind" . 7) ("Status" . 15) ("Source" . 16)
+                         '(("Time" . 9) ("Kind" . 7) ("Status" . 30) ("Source" . 16)
                            ("Title" . 40) ("Result" . 0))))
         tabulated-list-use-header-line nil
         truncate-lines t)

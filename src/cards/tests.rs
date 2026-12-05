@@ -698,6 +698,7 @@ fn briefs_forbid_asking_for_a_send_and_shape_the_report_as_star() {
             "R: the outcome",
             "`Remaining:`",
             "`Recommended action:`",
+            "`Pending verification:`",
         ] {
             assert!(text.contains(step), "{step} missing from {text}");
         }
@@ -2580,6 +2581,60 @@ fn a_report_with_a_remaining_item_keeps_its_card_open() {
     assert_eq!(turn.action, "Remove the cron entry.");
     assert_eq!(
         reply_turn(report("incomplete", open), None, false, true).status,
+        events::CardStatus::Incomplete
+    );
+}
+
+// A report whose remaining checks wait on a later event is complete, and its card says so.
+#[test]
+fn a_report_with_a_pending_verification_check_reads_complete_pending_verification() {
+    let report = |status: &str, verification: &str, action: &str| {
+        format!(
+            "ENVOY_STATUS: {status}\nS: The deploy went out.\nT: Ship the fix.\nA: Pushed 4f1c2aa.\nR: The suite passes on 4f1c2aa.\nRemaining: none\nPending verification: {verification}\nRecommended action: {action}"
+        )
+    };
+    let check = "Mango Mail's IMAP check, after the provider recovers.";
+
+    let turn = reply_turn(report("complete", check, "none"), None, false, true);
+    assert_eq!(turn.status, events::CardStatus::CompletePendingVerification);
+    assert_eq!(turn.title, "Done: The suite passes on 4f1c2aa.");
+    assert_eq!(turn.level, "info");
+    assert!(turn.action.is_empty(), "action: {}", turn.action);
+    assert!(
+        turn.body.as_deref().is_some_and(|body| !body.contains("Pending verification: none")
+            && body.ends_with(&format!("Pending verification: {check}")))
+    );
+
+    let turn = reply_turn(report("agent-done", check, "none"), None, false, true);
+    assert_eq!(turn.status, events::CardStatus::CompletePendingVerification);
+    assert_eq!(turn.title, "Done: The suite passes on 4f1c2aa.");
+
+    let turn = reply_turn(report("agent-done", check, "Approve the deploy."), None, false, true);
+    assert_eq!(turn.status, events::CardStatus::StepOpen);
+    assert_eq!(turn.title, "Agent done: The suite passes on 4f1c2aa.");
+
+    let turn = reply_turn(report("complete", check, "Approve the deploy."), None, false, true);
+    assert_eq!(turn.status, events::CardStatus::StepOpen);
+
+    let open = "Push 4f1c2aa, which waits on Nick.";
+    let turn = reply_turn(
+        report("agent-done", check, "none").replace("Remaining: none", &format!("Remaining: {open}")),
+        None,
+        false,
+        true,
+    );
+    assert_eq!(turn.status, events::CardStatus::StepOpen);
+
+    assert_eq!(
+        reply_turn(report("complete", check, "none"), None, true, true).status,
+        events::CardStatus::CompletePendingVerification
+    );
+    assert_eq!(
+        reply_turn(report("complete", "none", "none"), None, false, true).status,
+        events::CardStatus::Complete
+    );
+    assert_eq!(
+        reply_turn(report("incomplete", check, "none"), None, false, true).status,
         events::CardStatus::Incomplete
     );
 }

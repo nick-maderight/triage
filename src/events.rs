@@ -71,7 +71,8 @@ pub struct Star {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CardStatus {
-    /// The run reported `ENVOY_STATUS: complete`.
+    /// The run reported `ENVOY_STATUS: complete`, and its remaining checks wait on a later event.
+    CompletePendingVerification,
     Complete,
     /// A non-investigation `complete` report with an open action, or `agent-done` with a step still open.
     StepOpen,

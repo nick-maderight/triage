@@ -102,6 +102,9 @@ test('a context item states the card status beside its kind', () => {
   const complete = status({ id: 'done:%5:a2', kind: 'info', created_ms: 1, source: {}, title: 'Done: Shipped', body: 'Shipped.', status: 'complete' });
   assert.equal(textOf(complete), 'Complete');
   assert.equal(complete.props['data-tone'], 'positive');
+  const pending = status({ id: 'done:%5:a3', kind: 'info', created_ms: 1, source: {}, title: 'Done: Shipped', body: 'Shipped.', status: 'complete-pending-verification' });
+  assert.equal(textOf(pending), 'Complete, pending verification');
+  assert.equal(pending.props['data-tone'], 'positive');
   const waiting = status({ id: 'ask:%5:q1', kind: 'ask', created_ms: 1, source: {}, title: 'Which branch?', status: 'waiting' });
   assert.equal(textOf(waiting), 'Waiting on you');
   assert.equal(

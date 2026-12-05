@@ -14,6 +14,7 @@
 
 (defconst triage-card-status-labels
   '(("complete" . ("Complete" . positive))
+    ("complete-pending-verification" . ("Complete, pending verification" . positive))
     ("step-open" . ("Step left open" . warning))
     ("incomplete" . ("Incomplete" . negative))
     ("no-final-report" . ("No final report" . warning))

@@ -2072,9 +2072,12 @@ fn reply_turn(
     }
     // An item on a `Remaining:` line is still open, whatever the `Recommended action:` line says.
     let remaining = !omp::remaining_items(&body).is_empty();
-    // The status above the title says whether a step is open, so a `Remaining: none` line
-    // in the body could only contradict it.
-    let body = omp::without_remaining_none(&body);
+    let pending_verification = !remaining
+        && !omp::verification_items(&body).is_empty()
+        && (investigation || action.is_empty());
+    // The status above the title says whether a step is open, so `Remaining: none` and
+    // `Pending verification: none` lines in the body could only contradict it.
+    let body = omp::without_none_items(&body);
     let open_complete_step = matches!(reported, Some((omp::FinalStatus::Complete, _)))
         && (remaining || (!investigation && !action.is_empty()));
     // An agent-done report with no open action and no remaining item means every reachable
@@ -2109,7 +2112,13 @@ fn reply_turn(
         None => events::CardStatus::Reply,
         Some((_, _)) if missing_report => events::CardStatus::NoFinalReport,
         Some((omp::FinalStatus::Complete, _)) if open_complete_step => events::CardStatus::StepOpen,
+        Some((omp::FinalStatus::Complete, _)) if pending_verification => {
+            events::CardStatus::CompletePendingVerification
+        }
         Some((omp::FinalStatus::Complete, _)) => events::CardStatus::Complete,
+        Some((omp::FinalStatus::AgentDone, _)) if pending_verification => {
+            events::CardStatus::CompletePendingVerification
+        }
         Some((omp::FinalStatus::AgentDone, _)) if closed_report => events::CardStatus::Complete,
         Some((omp::FinalStatus::AgentDone, _)) => events::CardStatus::StepOpen,
         Some((omp::FinalStatus::Incomplete, _)) => events::CardStatus::Incomplete,
@@ -3763,13 +3772,14 @@ A: what you did, naming every file, skill and system you changed
 R: the outcome and the evidence for it, finished work only
 ```
 
-After `R:`, write one `Remaining:` line for each action item still open.
+After `R:`, write one `Remaining:` line for each action item still open, then one `Pending verification:` line for each check that waits on a later event.
 
-- Each line is a plain sentence with no dash that states the action and then what holds it: the blocker, the person who must act, or the event it waits on.
-- An item is open when the requested outcome still needs it, such as a blocked push, a step only the user can take, or a check that waits on a later event.
-- Never put an open item on an `R:` line.
-- Advice for future work, optional improvements, standing rules and finished steps are not open items.
-- Write one `Remaining: none` line when no item is open, as every `complete` report does.
+- Each line is a plain sentence with no dash that states the action or check and then what holds it: the blocker, the person who must act, or the event it waits on.
+- An item is open on `Remaining:` when the requested outcome still needs it, such as a blocked push or a step only the user can take.
+- A check goes on `Pending verification:` when the work is finished and the check cannot run until a later event. It does not keep the step open.
+- Never put an open item or a pending check on an `R:` line.
+- Advice for future work, optional improvements, standing rules and finished steps are neither open items nor pending checks.
+- Write `Remaining: none` and `Pending verification: none` lines when nothing belongs under them, as every `complete` report does.
 
 Then write one line that starts `Recommended action:`.
 
@@ -3778,9 +3788,9 @@ Then write one line that starts `Recommended action:`.
 - An `agent-done` or `incomplete` report may name one remaining item that a session can carry out once Nick approves it, such as a change a standing rule reserves for his approval.
 - Write `Recommended action: none` when no qualifying action waits.
 - Never recommend unfinished requested work, another slice of the same task, an optional improvement, or a guessed approval blocker. Resume and finish anything your instructions allow.
-- The recommended action is never a remaining item that only the user can do or that waits on a later event, and never advice for future work, a standing rule or a finished step.
+- The recommended action is never a remaining item that only the user can do or that waits on a later event, never a pending verification check, and never advice for future work, a standing rule or a finished step.
 
-After that line, leave one blank line and end the reply with the summary you would write if this brief asked for no report format. Write it in full for a person to read, including how you checked the work. Keep the STAR, `Remaining` and `Recommended action` labels out of the summary, because triage reads those labels anywhere in the reply.
+After that line, leave one blank line and end the reply with the summary you would write if this brief asked for no report format. Write it in full for a person to read, including how you checked the work. Keep the STAR, `Remaining`, `Pending verification` and `Recommended action` labels out of the summary, because triage reads those labels anywhere in the reply.
 
 Never ask for, suggest or invite a send anywhere in the reply, and never tell the user how to open or send a draft, because the draft Nick asked for is the finished work. A direction from the user overrides the action above and any skill's default flow. Leave out how you checked, except in the summary.
 

@@ -735,7 +735,7 @@ impl Db {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM events WHERE type = ?1 AND ts_ms > ?2
              AND json_extract(data, '$.source.uri') = ?3
-             AND json_extract(data, '$.status') IN ('complete', 'step-open', 'incomplete')
+             AND json_extract(data, '$.status') IN ('complete', 'complete-pending-verification', 'step-open', 'incomplete')
              AND (json_extract(data, '$.title') GLOB 'Done: *'
                   OR json_extract(data, '$.title') GLOB 'Agent done: *'
                   OR json_extract(data, '$.title') GLOB 'Incomplete: *'))",

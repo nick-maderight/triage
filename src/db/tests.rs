@@ -1,5 +1,5 @@
 use super::*;
-use crate::events::{Kind, Source, Star};
+use crate::events::{CardStatus, Kind, Source, Star};
 
 fn db() -> Db {
     let path = std::env::temp_dir().join(format!("triage-db-{}.sqlite", uuid::Uuid::new_v4()));
@@ -129,6 +129,30 @@ fn outside_connection_closing_keeps_the_open_database_wal() {
         wal_kept,
         "an outside connection deleted the WAL of the open database"
     );
+}
+
+#[test]
+fn reported_since_counts_a_pending_verification_report_as_final() {
+    let db = db();
+    let report = |id: &str, title: &str, status: CardStatus| Card {
+        title: title.into(),
+        kind: Kind::Info,
+        status: Some(status),
+        source: Source {
+            uri: "ompsdk:s1".into(),
+            ..Source::default()
+        },
+        ..card(id, 1, 10, "%1")
+    };
+    db.insert_card(&report(
+        "pending",
+        "Done: Shipped.",
+        CardStatus::CompletePendingVerification,
+    ))
+    .unwrap();
+    assert!(db.reported_since("ompsdk:s1", 0).unwrap());
+    assert!(!db.reported_since("ompsdk:s1", 10).unwrap());
+    assert!(!db.reported_since("ompsdk:other", 0).unwrap());
 }
 
 fn card(id: &str, priority: u8, created_ms: i64, pane: &str) -> Card {

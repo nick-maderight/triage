@@ -1859,6 +1859,11 @@ pub fn final_report(text: &str) -> Option<(FinalStatus, &str)> {
 
 const ACTION_LABEL: &str = "recommended action";
 const REMAINING_LABEL: &str = "remaining";
+const VERIFICATION_LABEL: &str = "pending verification";
+/// Whether a line opens one of the item lists a report writes after `R:`.
+fn opens_item_list(line: &str) -> bool {
+    [REMAINING_LABEL, VERIFICATION_LABEL].iter().any(|label| labelled(line, label).is_some())
+}
 
 /// The text after `label` on a line that opens with it, as in `Remaining: push main`. List,
 /// quote, heading and emphasis marks before the label still count. A bare label gives an
@@ -1880,8 +1885,8 @@ fn labelled<'a>(line: &'a str, label: &str) -> Option<&'a str> {
 
 /// Splits the last labelled `Recommended action` paragraph from a report. List, quote,
 /// heading and emphasis marks before the label still count. A bare label takes the next
-/// paragraph. The paragraph ends at a blank line or at a `Remaining` label, so a remaining
-/// line written after the recommendation stays in the report. Returns the report without the
+/// paragraph. The paragraph ends at a blank line or at a `Remaining` or `Pending verification`
+/// label, so an item line written after the recommendation stays in the report. Returns the
 /// label and paragraph, then the step; an empty step means the label had no content or said
 /// `none`. Returns `None` when no valid label exists.
 pub fn recommended_action(report: &str) -> Option<(String, String)> {
@@ -1897,7 +1902,7 @@ pub fn recommended_action(report: &str) -> Option<(String, String)> {
         start + 1
     };
     let end = (first..lines.len())
-        .find(|&index| lines[index].trim().is_empty() || labelled(lines[index], REMAINING_LABEL).is_some())
+        .find(|&index| lines[index].trim().is_empty() || opens_item_list(lines[index]))
         .unwrap_or(lines.len());
     let step = std::iter::once(inline)
         .chain(lines[first..end].iter().copied())
@@ -1924,7 +1929,7 @@ pub fn recommended_action(report: &str) -> Option<(String, String)> {
     Some((rest, step))
 }
 
-/// Whether the text of a `Remaining` label names an item, rather than nothing or `none`.
+/// Whether the text of an item label names an item. An empty text and `none` name nothing.
 fn names_item(text: &str) -> bool {
     let word: String = text
         .trim_start_matches(|c: char| !c.is_alphanumeric())
@@ -1938,17 +1943,27 @@ fn names_item(text: &str) -> bool {
 /// and an empty label name no item. A bare `Remaining` label takes the paragraph under it, up
 /// to a blank line or the `Recommended action` label.
 pub fn remaining_items(report: &str) -> Vec<&str> {
+    items(report, REMAINING_LABEL)
+}
+
+/// The checks a report leaves to a later event, one per `Pending verification:` line. They are
+/// read the way `remaining_items` reads its label. Such a check keeps no step open.
+pub fn verification_items(report: &str) -> Vec<&str> {
+    items(report, VERIFICATION_LABEL)
+}
+
+fn items<'a>(report: &'a str, label: &str) -> Vec<&'a str> {
     let mut items = Vec::new();
     // `Some(false)` after a bare label, `Some(true)` once its paragraph has started.
     let mut listing = None;
     for line in report.lines() {
-        match labelled(line, REMAINING_LABEL) {
+        match labelled(line, label) {
             Some("") => listing = Some(false),
             Some(item) => {
                 listing = None;
                 items.push(item);
             }
-            None if labelled(line, ACTION_LABEL).is_some() => listing = None,
+            None if labelled(line, ACTION_LABEL).is_some() || opens_item_list(line) => listing = None,
             None if line.trim().is_empty() => {
                 if listing == Some(true) {
                     listing = None;
@@ -1966,13 +1981,17 @@ pub fn remaining_items(report: &str) -> Vec<&str> {
     items
 }
 
-/// The report without its `Remaining: none` lines. A report card states above its title
-/// whether a step is open, so such a line could only contradict it. A bare `Remaining`
-/// label stays, because the paragraph under it holds the items.
-pub fn without_remaining_none(report: &str) -> String {
+/// The report without its `Remaining: none` and `Pending verification: none` lines. The status
+/// above a report card's title says whether a step is open. Such a line could only contradict it.
+/// A bare label stays, because the paragraph under it holds the items.
+pub fn without_none_items(report: &str) -> String {
     report
         .lines()
-        .filter(|line| labelled(line, REMAINING_LABEL).is_none_or(|text| text.is_empty() || names_item(text)))
+        .filter(|line| {
+            [REMAINING_LABEL, VERIFICATION_LABEL].iter().all(|label| {
+                labelled(line, label).is_none_or(|text| text.is_empty() || names_item(text))
+            })
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -2807,13 +2826,31 @@ mod tests {
     }
 
     #[test]
-    fn without_remaining_none_drops_only_lines_that_name_no_item() {
+    fn without_none_items_drops_only_lines_that_name_no_item() {
         assert_eq!(
-            without_remaining_none(
-                "R: Shipped.\nRemaining: none\n- **Remaining:** None.\nRemaining: Push main, held by the hook.\n## Remaining\n- Deploy, which waits on the push.\nRemaining work is tracked in the worklog."
+            without_none_items(
+                "R: Shipped.\nRemaining: none\n- **Remaining:** None.\nRemaining: Push main, held by the hook.\n## Remaining\n- Deploy, which waits on the push.\nRemaining work is tracked in the worklog.\nPending verification: none\nPending verification: Smoke test, once the mirror syncs."
             ),
-            "R: Shipped.\nRemaining: Push main, held by the hook.\n## Remaining\n- Deploy, which waits on the push.\nRemaining work is tracked in the worklog."
+            "R: Shipped.\nRemaining: Push main, held by the hook.\n## Remaining\n- Deploy, which waits on the push.\nRemaining work is tracked in the worklog.\nPending verification: Smoke test, once the mirror syncs."
         );
+    }
+
+    #[test]
+    fn verification_items_lists_each_pending_check_and_keeps_none_out() {
+        assert_eq!(
+            verification_items("R: Shipped.\nRemaining: none\nPending verification: Smoke test, once the mirror syncs.\n- Pending verification: none\nRecommended action: none"),
+            vec!["Smoke test, once the mirror syncs."]
+        );
+        assert!(verification_items("R: Shipped.\nPending verification: none").is_empty());
+        assert_eq!(
+            verification_items("R: Shipped.\n\n## Pending verification\n\n- Live check after the deploy.\n\nRecommended action: none"),
+            vec!["- Live check after the deploy."]
+        );
+    }
+
+    #[test]
+    fn remaining_items_ignores_pending_verification_checks() {
+        assert!(remaining_items("R: Shipped.\nPending verification: Smoke test, once the mirror syncs.").is_empty());
     }
 
     #[test]

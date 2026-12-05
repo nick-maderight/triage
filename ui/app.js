@@ -107,6 +107,7 @@ const S = {
   // prefix. A title then reads the same whichever way the outcome arrived.
   const STATUS_LABELS = {
     complete: ['Complete', 'positive'],
+    'complete-pending-verification': ['Complete, pending verification', 'positive'],
     'step-open': ['Step left open', 'warning'],
     incomplete: ['Incomplete', 'negative'],
     'no-final-report': ['No final report', 'warning'],

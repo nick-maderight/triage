@@ -153,6 +153,11 @@ test('a session report states its outcome above a title without the status prefi
     status: ['No final report', 'warning'],
     title: 'Working on the deploy',
   });
+  assert.deepEqual(
+    head({ ...info('Done: Shipped the parser split'), status: 'complete-pending-verification' }),
+    { status: ['Complete, pending verification', 'positive'], title: 'Shipped the parser split' },
+    'a stored pending verification status reads as its own label',
+  );
   assert.deepEqual(head(info('Plan ready: Keep autorules out of triage')), {
     status: ['Plan ready', undefined],
     title: 'Keep autorules out of triage',

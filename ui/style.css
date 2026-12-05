@@ -1563,10 +1563,14 @@ dialog.picker::backdrop {
 /* Each row's meta line holds the kind, a source name that truncates and the time, with Reload on the right. */
 .h-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   color: var(--muted);
   font-size: 12px;
+}
+.h-meta .row-status {
+  flex: none;
   white-space: nowrap;
 }
 .h-meta .chip,
@@ -1581,8 +1585,11 @@ dialog.picker::backdrop {
   font-variant-numeric: tabular-nums;
 }
 .h-source {
+  flex: 1 1 0;
+  min-width: 4em;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .h-meta .h-reload {
   flex: none;
