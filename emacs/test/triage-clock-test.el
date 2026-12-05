@@ -138,5 +138,20 @@ counts as focused."
        (goto-char (point-min))
        (should-not (re-search-forward "^[ \t]*CLOCK: \\[[^]]*\\][ \t]*$" nil t))))))
 
+(ert-deftest triage-clock-test-a-running-clock-keeps-review-from-starting ()
+  "Review waits for an existing clock and starts after it stops."
+  (triage-clock-test--run
+   (lambda (org inbox _other)
+     (with-current-buffer org (goto-char (point-min)) (org-clock-in))
+     (set-window-buffer (selected-window) inbox)
+     (triage-clock--sync)
+     (triage-clock--sync)
+     (should (equal org-clock-current-task "Task"))
+     (with-current-buffer org
+       (should (= (count-matches "CLOCK:" (point-min) (point-max)) 1)))
+     (org-clock-out nil t)
+     (triage-clock--sync)
+     (should (triage-clock--ours-p)))))
+
 (provide 'triage-clock-test)
 ;;; triage-clock-test.el ends here

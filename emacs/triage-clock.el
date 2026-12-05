@@ -3,9 +3,7 @@
 ;;; Commentary:
 
 ;; `triage-clock-mode' clocks `triage-clock-heading' during Triage review
-;; when Org has no active clock. It leaves existing clocks untouched.
-;; The five-second timer can miss short glances. Review continues across
-;; Triage screens and short visits elsewhere.
+;; only when Org has no active clock.
 
 ;;; Code:
 
