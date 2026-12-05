@@ -618,8 +618,9 @@ Return nil when DEFAULT is chosen."
                                       image then else)
   "Start a session through the daemon and return its request process.
 PROMPT is the task.  CWD, SESSION, ENGINE, MODEL and THINKING set launch
-options.  A non-nil NOTE dispatches PROMPT as context with NOTE as the
-direction from the user.
+options.  A CWD under the home directory goes out as ~/..., which the daemon
+reads as its own home.  A non-nil NOTE dispatches PROMPT as context with NOTE
+as the direction from the user.
 MODE, TASK, EXECUTOR, EXECUTOR-THINKING and IMAGE match `/v1/sessions'.
 A nil MODE uses the daemon engine's default.
 THEN receives a successful response and ELSE receives status and message."
@@ -633,7 +634,7 @@ THEN receives a successful response and ELSE receives status and message."
    'post "/v1/sessions"
    :body (append
           `((prompt . ,prompt)
-            (cwd . ,(triage-launch--or-null cwd))
+            (cwd . ,(triage-launch--or-null (and cwd (abbreviate-file-name cwd))))
             (session . ,(triage-launch--or-null session))
             (engine . ,(triage-launch--or-null engine))
             (model . ,(triage-launch--or-null model))

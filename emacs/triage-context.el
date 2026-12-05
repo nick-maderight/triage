@@ -4,6 +4,7 @@
 ;; Open a Triage Dispatch sheet that sends the current Org heading, email
 ;; thread, Dired files, or file region as its context.  The sheet's body
 ;; takes the direction from the user.
+;; Home paths go out as ~/... because the daemon can run on another machine.
 
 ;;; Code:
 
@@ -90,7 +91,7 @@ MARKER selects the heading before capture."
                         (concat "### Ancestor context\n\n" ancestors "\n\n"))
                       (when attach-dir
                         (format "### Attachment directory\n\nWrite task files in %s.\n\n"
-                                (directory-file-name attach-dir)))
+                                (abbreviate-file-name (directory-file-name attach-dir))))
                       "### Task\n\n" subtree
                       (unless (string-suffix-p "\n" subtree) "\n"))
               (or attach-dir (file-name-directory buffer-file-name)))))))
@@ -150,7 +151,7 @@ SELECTION limits the task to the exact selected text."
 (defun triage-context--dired-session ()
   "Return the marked Dired files context and working directory."
   (require 'dired)
-  (let ((files (mapcar (lambda (file) (expand-file-name file default-directory))
+  (let ((files (mapcar (lambda (file) (abbreviate-file-name (expand-file-name file default-directory)))
                        (dired-get-marked-files))))
     (unless files
       (user-error "No Dired files selected"))
@@ -173,7 +174,7 @@ SELECTION limits the task to the exact selected text."
          (end (region-end))
          (last (if (and (> end beg) (eq (char-before end) ?\n)) (1- end) end))
          (selection (buffer-substring-no-properties beg end)))
-    (cons (concat (format "Rewrite: %s:%d-%d\n\n" file
+    (cons (concat (format "Rewrite: %s:%d-%d\n\n" (abbreviate-file-name file)
                           (line-number-at-pos beg t) (line-number-at-pos last t))
                   "Change only the selected lines in the source file.\n\n"
                   "PRIMARY SELECTION\n" selection
@@ -196,7 +197,7 @@ ENGINE names the launch engine."
                 (triage-context--dired-session))
                (t
                 (triage-context--region-session)))))
-    (triage-launch-context (car context) (cdr context) engine)))
+    (triage-launch-context (car context) (abbreviate-file-name (cdr context)) engine)))
 
 ;;;###autoload
 (defun triage-delegate-omp ()
