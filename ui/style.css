@@ -1687,45 +1687,44 @@ dialog.picker::backdrop {
   white-space: nowrap;
 }
 
-/* Wide screens give the answer a 360px rail on the right. The evidence keeps the rest of the width in its left column. */
-@media (min-width: 1100px) {
-  .card-scroll.split {
+/* A wide window, or a touch tablet in either orientation, gives the answer a 360px rail on the right. The evidence keeps the rest of the width in its left column. */
+@media (min-width: 1100px), (pointer: coarse) and (min-width: 640px) and (min-height: 481px) {
+  .card-scroll {
     grid-template-columns: minmax(0, 1fr) 360px;
     align-items: start;
     column-gap: 40px;
   }
-  .card-scroll.split .block {
+  .card-scroll .block {
     display: block;
   }
-  .card-scroll.split .block h3 {
+  .card-scroll .block h3 {
     margin-bottom: 8px;
   }
-  .card-scroll.split > .action-block {
+  .card-scroll > .action-block {
     border-top: 0;
   }
 }
-/* A window at least 760px tall keeps the answer in view while the evidence scrolls. */
-@media (min-width: 1100px) and (min-height: 760px) {
-  .card-scroll.split > .action-block {
+/* The answer stays in view while the evidence scrolls. The 760px height floor keeps a short desktop window from clipping a long answer. */
+@media (min-width: 1100px) and (min-height: 760px), (pointer: coarse) and (min-width: 640px) and (min-height: 481px) {
+  .card-scroll > .action-block {
     position: sticky;
     top: 0;
   }
 }
-/* On desktop, the rail lists controls first and the recommended action after them, as phones do. Long actions then never push options out of view. */
-@media (min-width: 1100px) and (pointer: fine) {
-  .card-scroll.split > .action-block .block-content {
+/* The rail lists controls first and the recommended action after them, as phones do. Long actions then never push options out of view. */
+@media (min-width: 1100px) and (pointer: fine), (pointer: coarse) and (min-width: 640px) and (min-height: 481px) {
+  .card-scroll > .action-block .block-content {
     display: flex;
     flex-direction: column;
   }
-  .card-scroll.split > .action-block .options {
+  .card-scroll > .action-block .options {
     margin-top: 0;
   }
-  .card-scroll.split > .action-block .block-content > .md {
+  .card-scroll > .action-block .block-content > .md {
     order: 1;
     margin-top: 16px;
   }
 }
-
 /* narrow screens */
 @media (max-width: 959px) {
   .bar {
