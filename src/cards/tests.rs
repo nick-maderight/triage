@@ -4314,10 +4314,11 @@ fn failed_ask_parse_retries_after_same_length_transcript_recovery() {
     {
         let transcript = root.join("transcript.jsonl");
         let valid = ask_call("recovered-call", &["Red", "Blue"]);
+        let (_pty, tty) = new_pty();
         fs::create_dir(&transcript).unwrap();
-        map_transcript(&root, "/dev/pts/12", &transcript);
+        map_transcript(&root, &tty, &transcript);
         ensure_directory_length(&transcript, valid.len() + 1);
-        let pane = pane(&root, "%12", "/dev/pts/12", "π ! asking");
+        let pane = pane(&root, "%12", &tty, "π ! asking");
         let mut tracker = Tracker::default();
 
         tracker.refresh_ask_cache(&pane);
