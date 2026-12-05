@@ -137,5 +137,62 @@
     (should (= triage-queue--remote-until 1000.5))
     (should-not (triage-queue-act (car triage-queue-cards) "skip" nil))
     (should (equal sent nil))))
+(defun triage-inbox-test--show-in (window buffer)
+  "Show BUFFER in WINDOW and run the window hooks as Emacs 31 redisplay does.
+Emacs 31 runs the `window-buffer-change-functions' of the buffer that
+WINDOW leaves, those of BUFFER and the `window-size-change-functions' of
+BUFFER in that order, each with its own buffer current.  An error in one
+function is reported and the rest still run."
+  (let ((old (window-buffer window)))
+    (set-window-buffer window buffer)
+    (pcase-dolist (`(,hook . ,owner)
+                   `((window-buffer-change-functions . ,old)
+                     (window-buffer-change-functions . ,buffer)
+                     (window-size-change-functions . ,buffer)))
+      (with-current-buffer owner
+        (when (local-variable-p hook)
+          (dolist (fn (symbol-value hook))
+            (unless (eq fn t)
+              (with-demoted-errors "Window hook error: %S"
+                (funcall fn window)))))))))
+
+(ert-deftest triage-inbox-test-buffer-taking-the-deck-window-keeps-its-text ()
+  "A buffer that takes the deck's window keeps its own text.
+Emacs 31 runs the deck's window hooks for a window that leaves it.  A
+deck redraw there would replace the text of the New session sheet."
+  (let ((triage-queue-cards nil)
+        (window (selected-window))
+        (deck (get-buffer-create "*triage*"))
+        (next (generate-new-buffer " *triage-test next*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer deck
+            (triage-inbox-mode)
+            (triage-inbox--render))
+          (with-current-buffer next
+            (insert "Prompt text"))
+          (triage-inbox-test--show-in window deck)
+          (triage-inbox-test--show-in window next)
+          (should (equal (with-current-buffer next (buffer-string))
+                         "Prompt text")))
+      (kill-buffer deck)
+      (kill-buffer next))))
+
+(ert-deftest triage-inbox-test-buffer-taking-a-view-window-gets-no-margins ()
+  "A buffer that takes the window of a Triage view gets no side margins."
+  (let ((window (selected-window))
+        (next (generate-new-buffer " *triage-test next*")))
+    (unwind-protect
+        (dolist (mode '(triage-inbox-mode triage-launch-mode triage-context-mode))
+          (let ((view (generate-new-buffer " *triage-test view*")))
+            (unwind-protect
+                (progn
+                  (with-current-buffer view
+                    (funcall mode))
+                  (triage-inbox-test--show-in window view)
+                  (triage-inbox-test--show-in window next)
+                  (should (equal (window-margins window) '(nil))))
+              (kill-buffer view))))
+      (kill-buffer next))))
 (provide 'triage-inbox-test)
 ;;; triage-inbox-test.el ends here
