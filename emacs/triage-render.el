@@ -129,8 +129,10 @@ for the ellipsis of a collapsed section and the terminal's wrap column."
 Wrapped lines keep their indent."
   (visual-line-mode 1)
   (visual-wrap-prefix-mode 1)
-  (add-hook 'window-size-change-functions #'triage-render--fit-window nil t)
-  (add-hook 'window-buffer-change-functions #'triage-render--fit-window nil t))
+  ;; The size hook also runs when a window takes this buffer.  Emacs 31
+  ;; runs `window-buffer-change-functions' for the buffer a window leaves
+  ;; as well, while the window already shows the next buffer.
+  (add-hook 'window-size-change-functions #'triage-render--fit-window nil t))
 
 (defun triage-render--tone-face (tone)
   "Return the status face for TONE, neutral when TONE is nil."

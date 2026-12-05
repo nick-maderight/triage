@@ -78,8 +78,8 @@ Every card key comes from `triage-card-actions', so the keys match the table.")
 (define-derived-mode triage-inbox-mode magit-section-mode "Triage"
   "Major mode for the triage card deck in the `*triage*' buffer."
   (triage-render-setup-view)
+  ;; This uses the size hook alone, as `triage-render-setup-view' explains.
   (add-hook 'window-size-change-functions #'triage-inbox--resized 90 t)
-  (add-hook 'window-buffer-change-functions #'triage-inbox--resized 90 t)
   ;; The stretch lines the header up with the centered text below it.
   (setq-local header-line-format
               (list (propertize " " 'display '(space :align-to 0))
