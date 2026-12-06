@@ -194,5 +194,22 @@ deck redraw there would replace the text of the New session sheet."
                   (should (equal (window-margins window) '(nil))))
               (kill-buffer view))))
       (kill-buffer next))))
+
+(ert-deftest triage-inbox-test-empty-uninitialized-queue-shows-loading ()
+  "An empty uninitialized queue shows loading until initialization completes."
+  (let ((triage-queue-cards nil)
+        (triage-queue-shown-id nil)
+        (triage-queue-connection 'connecting)
+        (triage-queue-initialized nil))
+    (with-temp-buffer
+      (triage-inbox-mode)
+      (triage-inbox--render)
+      (should (string-match-p "Loading inbox…" (buffer-string)))
+      (should-not (string-match-p "Inbox zero" (buffer-string)))
+      (setq triage-queue-initialized t)
+      (triage-inbox--render)
+      (should (string-match-p "Inbox zero" (buffer-string)))
+      (should-not (string-match-p "Loading inbox…" (buffer-string))))))
+
 (provide 'triage-inbox-test)
 ;;; triage-inbox-test.el ends here

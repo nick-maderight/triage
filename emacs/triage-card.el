@@ -186,6 +186,11 @@ Ask and plan cards carry an explicit answerable flag."
       (alist-get 'answerable card t)
     t))
 
+(defun triage-card-record-only-p (card)
+  "Return non-nil when CARD is a record-only finding."
+  (and (equal (alist-get 'kind card) "finding")
+       (alist-get 'record_only card)))
+
 (defun triage-card-restorable-p (card)
   "Return non-nil when CARD is an info card for an exited run."
   (let ((id (or (alist-get 'id card) "")))
@@ -207,6 +212,7 @@ Port of otherAllowed in ui/app.js."
          (questions (alist-get 'questions card))
          (question (and questions (nth step questions))))
     (cond ((not (triage-card-answerable-p card)) nil)
+          ((and (triage-card-record-only-p card) (null questions)) t)
           ((and (equal kind "finding") (null questions)) nil)
           ((and questions (null question)) nil)
           ((and question

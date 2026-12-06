@@ -324,6 +324,8 @@ redraw starts at the top."
          (card (triage-render-card card (triage-queue-draft card)
                                    (triage-inbox--action-fn card)))
          ((triage-inbox--offline-p) (triage-inbox--insert-offline))
+         ((not triage-queue-initialized)
+          (insert (propertize "Loading inbox…" 'font-lock-face 'triage-muted) "\n"))
          (t (triage-inbox--insert-empty)))))
     (if same
         (progn
@@ -424,9 +426,11 @@ Signal a `user-error' when the text is blank."
     (setf (triage-draft-other draft) typed)
     (if (alist-get 'questions card)
         (triage-inbox--answer-step card `((text . ,text)))
-      (triage-inbox--act card "answer"
-                         `((option . :null) (text . ,text)
-                           (note . ,(triage-inbox--note-value draft)))))))
+      (triage-inbox--act
+       card "answer"
+       `((option . :null)
+         (text . ,(if (triage-card-record-only-p card) typed text))
+         (note . ,(triage-inbox--note-value draft)))))))
 
 (defun triage-inbox--pick-step (card i)
   "Handle digit index I on a question step of CARD.
