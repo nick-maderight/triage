@@ -106,7 +106,7 @@ test('reload does nothing while the button is disabled', async () => {
   assert.equal(button.disabled, true);
 });
 
-test('history rows carry a Reload button unless the card was deferred', async () => {
+test('history rows carry a Reload button unless deferred or record-only', async () => {
   const { context, log } = harness(async () => ({ ok: true }));
   const meta = (row) => context.historyItem(row).kids[0];
   const buttons = (row) => meta(row).kids.filter((k) => k.tag === 'button');
@@ -122,6 +122,7 @@ test('history rows carry a Reload button unless the card was deferred', async ()
   }
   assert.equal(reload({ card, swipe: { action: 'later' } }), undefined);
   assert.equal(reload({ card: { title: 'no id' }, swipe: { action: 'done' } }), undefined);
+  assert.equal(reload({ card: { ...card, record_only: true }, swipe: { action: 'done' } }), undefined);
 
   const button = { disabled: false };
   await reload({ card, swipe: { action: 'done' } }).props.onclick({ currentTarget: button });

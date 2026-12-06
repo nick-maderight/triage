@@ -2,6 +2,8 @@
 // state
 const S = {
   cards: [],
+  deferred: [],
+  linkDeferred: null,
   counts: {},
   version: -1,
   shell: null,
@@ -466,6 +468,7 @@ const S = {
       deck.splice(at, 0, c);
     }
     S.cards = deck;
+    S.deferred = Array.isArray(q.deferred) ? q.deferred : [];
     S.counts = countsFrom(S.cards);
     for (const id of S.drafts.keys()) {
       if (!incomingIds.has(id)) S.drafts.delete(id);
@@ -508,8 +511,22 @@ const S = {
       return false;
     }
     if (q.shell === S.shell || S.inflight.size || S.dictating || $('dialog[open]')) return false;
-    const typed = [...S.drafts.values()].some((d) => d.note.trim() || d.other.trim());
-    if (typed || $('#compose-prompt')?.value.trim()) return false;
+    const edited = [...S.drafts.values()].some(
+      (d) =>
+        d.note?.trim() ||
+        d.other?.trim() ||
+        d.open ||
+        d.dispatchMode ||
+        (d.dispatchTask != null && d.dispatchTask !== 'investigate') ||
+        d.dispatchOption != null ||
+        d.dispatchAnswers != null ||
+        d.dispatchWindow ||
+        d.step > 0 ||
+        d.answers?.some((answer) => answer != null) ||
+        d.executor?.trim() ||
+        d.executorThinking?.trim(),
+    );
+    if (edited || $('#compose-prompt')?.value.trim()) return false;
     location.reload();
     return true;
   }
@@ -555,6 +572,13 @@ const S = {
           if (S.linkPending && S.initialized) {
             S.linkPending = false;
             selectHashCard();
+          } else if (S.linkDeferred) {
+            const id = S.linkDeferred.id;
+            if (
+              S.cards.some((c) => c.id === id) ||
+              !(S.deferred || []).some((c) => c.id === id)
+            )
+              selectHashCard();
           }
           S.refreshRetryDelay = 1000;
           if (S.streamOpen) setConnection('connected');
@@ -1584,9 +1608,24 @@ const S = {
       h('button', { type: 'button', class: 'btn', onclick: showInbox }, 'Show the inbox'),
     );
   }
+
+  function deferredLinkView() {
+    return el(
+      'section',
+      'empty answered-link',
+      h(
+        'p',
+        { class: 'empty-lead', role: 'status' },
+        `This request is deferred until ${new Date(S.linkDeferred.until_ms).toLocaleString()}.`,
+      ),
+      h('button', { type: 'button', class: 'btn', onclick: showInbox }, 'Show the inbox'),
+    );
+  }
+
   // Leaving the line also drops the link. A reload then does not bring it back.
   function showInbox() {
     S.linkAnswered = false;
+    S.linkDeferred = null;
     history.replaceState(null, '', location.pathname + location.search);
     render();
   }
@@ -1597,7 +1636,14 @@ const S = {
     updateHeader();
     // The first paint shows the card in place. Only a card that replaces another view slides in.
     if (c && !S.linkAnswered) $('#main').replaceChildren(cardView(c, changed && S.shownId !== undefined));
-    else $('#main').replaceChildren(S.linkAnswered ? answeredLinkView() : emptyView());
+    else
+      $('#main').replaceChildren(
+        S.linkAnswered
+          ? S.linkDeferred
+            ? deferredLinkView()
+            : answeredLinkView()
+          : emptyView(),
+      );
     S.shownId = c?.id || null;
     observeReports();
     updateClamps();
@@ -1617,6 +1663,7 @@ const S = {
     if (S.pending || !S.cards.length) return;
     // Leaving the answered line renders the card even when the index stays put.
     const wasAnswered = S.linkAnswered;
+    if (wasAnswered) S.linkDeferred = null;
     S.linkAnswered = false;
     const i = Math.max(0, Math.min(S.cards.length - 1, S.idx + n));
     if (i === S.idx && !wasAnswered) return;
@@ -3142,6 +3189,7 @@ const S = {
           ),
         s.action !== 'later' &&
           c.id &&
+          !c.record_only &&
           h(
             'button',
             {
@@ -3400,11 +3448,11 @@ const S = {
   $('#btn-history').addEventListener('click', openHistory);
   $('#btn-compose').addEventListener('click', openCompose);
   $('#btn-keys').addEventListener('click', () => showDialog($('#keys')));
-  // The worker reloads a tab that cannot answer its ping, which is how a tab running an older
-  // inbox picks up a deploy it could not notice by itself.
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (e) => {
-      if (e.data?.type === 'triage-shell-ping') e.source?.postMessage({ type: 'triage-shell-pong' });
+      if (e.data?.type !== 'triage-shell-ping') return;
+      e.source?.postMessage({ type: 'triage-shell-pong' });
+      void refresh();
     });
   }
   $('#count-toggle')?.addEventListener('click', countToggle);
@@ -3629,6 +3677,7 @@ const S = {
 
   // #card=<encoded card id> opens that card, as the link leadflow posts to the CRM does.
   function selectHashCard() {
+    S.linkDeferred = null;
     const match = /^#card=(.+)$/.exec(location.hash);
     if (!match) {
       // Dropping the link brings the inbox back over its line.
@@ -3643,8 +3692,22 @@ const S = {
       S.linkPending = true;
       return;
     }
-    const i = S.cards.findIndex((c) => c.id === decodeURIComponent(match[1]));
+    let cardId;
+    try {
+      cardId = decodeURIComponent(match[1]);
+    } catch {
+      cardId = null;
+    }
+    const i = cardId === null ? -1 : S.cards.findIndex((c) => c.id === cardId),
+      deferred = cardId === null ? null : (S.deferred || []).find((c) => c.id === cardId);
     if (i < 0) {
+      if (deferred) {
+        S.linkAnswered = true;
+        S.linkDeferred = deferred;
+        render();
+        announce(`This request is deferred until ${new Date(deferred.until_ms).toLocaleString()}.`);
+        return;
+      }
       // The line stays in the card's place until the reader moves on.
       S.linkAnswered = true;
       render();

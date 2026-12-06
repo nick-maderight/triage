@@ -162,7 +162,7 @@ does.  The body holds `cards' and `today_count'."
              (triage-queue-refresh)
              (triage-history--load buffer))
      :else (lambda (status msg)
-             (if (eql status 409)
+             (if (and (eql status 409) (equal msg "card is already queued"))
                  (message "Already queued · %s" name)
                (message "%s"
                         (propertize (format "Reload failed: %s" msg)

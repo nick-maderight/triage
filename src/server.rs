@@ -325,17 +325,21 @@ struct DictationReq {
 async fn queue(State(state): State<Arc<AppState>>) -> axum::response::Response {
     let now = crate::events::now_ms();
     let result = tokio::task::spawn_blocking(move || {
-        Ok::<_, rusqlite::Error>((state.db.queue(now)?, state.db.version()?))
+        Ok::<_, rusqlite::Error>((state.db.queue(now)?, state.db.deferred(now)?, state.db.version()?))
     })
     .await;
     match result {
-        Ok(Ok((cards, version))) => {
+        Ok(Ok((cards, deferred, version))) => {
             let mut counts = serde_json::Map::new();
             counts.insert("ask".into(), serde_json::json!(cards.iter().filter(|card| card.kind == crate::events::Kind::Ask).count()));
             counts.insert("finding".into(), serde_json::json!(cards.iter().filter(|card| card.kind == crate::events::Kind::Finding).count()));
             counts.insert("info".into(), serde_json::json!(cards.iter().filter(|card| card.kind == crate::events::Kind::Info).count()));
             counts.insert("plan".into(), serde_json::json!(cards.iter().filter(|card| card.kind == crate::events::Kind::Plan).count()));
-            axum::Json(serde_json::json!({"cards": cards, "counts": counts, "version": version, "shell": SHELL_ETAG.as_str()})).into_response()
+            let deferred: Vec<_> = deferred
+                .into_iter()
+                .map(|(id, until_ms)| serde_json::json!({"id": id, "until_ms": until_ms}))
+                .collect();
+            axum::Json(serde_json::json!({"cards": cards, "deferred": deferred, "counts": counts, "version": version, "shell": SHELL_ETAG.as_str()})).into_response()
         }
         Ok(Err(error)) => internal_error(error),
         Err(error) => internal_error(error),
@@ -446,12 +450,35 @@ async fn answer(
     if let Err(error) = checked {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }
-    let image = match store_image(state.db.path(), request.image).await {
-        Ok(image) => image,
-        Err(response) => return *response,
-    };
+    let image = request.image;
     card_action(state, id, move |db, card| {
-        crate::cards::answer(db, &card, &answer, &launch, image.as_ref())
+        let image = if card.record_only {
+            None
+        } else {
+            match image {
+                Some(image) => match crate::uploads::store(db.path(), &image.media_type, &image.data) {
+                    Ok(image) => Some(image),
+                    Err(error) => return Err(CardActionError::BadRequest(error)),
+                },
+                None => None,
+            }
+        };
+        let mut image_may_be_handed_off = false;
+        let result = crate::cards::answer(
+            db,
+            &card,
+            &answer,
+            &launch,
+            image.as_ref(),
+            &mut image_may_be_handed_off,
+        )
+        .map_err(CardActionError::Action);
+        if !image_may_be_handed_off {
+            if let Some(image) = &image {
+                let _ = std::fs::remove_file(&image.path);
+            }
+        }
+        result
     })
     .await
 }
@@ -478,9 +505,10 @@ fn apply_launch_choices(
     Ok(())
 }
 
-async fn card_action<F>(state: Arc<AppState>, id: String, action: F) -> axum::response::Response
+async fn card_action<F, E>(state: Arc<AppState>, id: String, action: F) -> axum::response::Response
 where
-    F: FnOnce(&Db, crate::events::Card) -> Result<(), String> + Send + 'static,
+    F: FnOnce(&Db, crate::events::Card) -> Result<(), E> + Send + 'static,
+    E: Into<CardActionError> + Send + 'static,
 {
     let lookup_state = Arc::clone(&state);
     let found = tokio::task::spawn_blocking(move || lookup_state.db.card(&id)).await;
@@ -499,8 +527,29 @@ where
             broadcast(&state).await;
             axum::Json(serde_json::json!({"ok": true})).into_response()
         }
-        Ok(Err(error)) => action_error_response(&error),
+        Ok(Err(error)) => card_action_error_response(error.into()),
         Err(error) => internal_error(error),
+    }
+}
+
+enum CardActionError {
+    BadRequest(String),
+    Action(String),
+}
+
+impl From<String> for CardActionError {
+    fn from(error: String) -> Self {
+        Self::Action(error)
+    }
+}
+
+
+fn card_action_error_response(error: CardActionError) -> axum::response::Response {
+    match error {
+        CardActionError::BadRequest(error) => {
+            error_response(axum::http::StatusCode::BAD_REQUEST, &error)
+        }
+        CardActionError::Action(error) => action_error_response(&error),
     }
 }
 
@@ -803,19 +852,13 @@ static MODELS_LOAD: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
         .spawn(|| {
             let mut loaded = None;
             loop {
-                let dir = omp_agent_dir();
+                let dir = crate::omp::agent_dir();
                 refresh_models(dir.as_deref(), &mut loaded);
                 std::thread::sleep(MODELS_CHECK);
             }
         });
 });
 
-/// omp's agent directory as `omp config path` prints it, which follows profiles and `PI_CODING_AGENT_DIR`.
-fn omp_agent_dir() -> Option<std::path::PathBuf> {
-    let output = std::process::Command::new("omp").args(["config", "path"]).output().ok()?;
-    let dir = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (output.status.success() && !dir.is_empty()).then(|| dir.into())
-}
 
 
 fn config_stamp(dir: &std::path::Path) -> ConfigStamp {
@@ -1536,12 +1579,24 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
 
     let source = source_for_event(ev);
     let data = &ev.data;
-    let record_only = ev.r#type == crate::events::T_FINDING
-        && data.get("record_only").and_then(serde_json::Value::as_bool).unwrap_or(false);
-    // A finding's malformed questions reject the event. Other events and absent fields have none.
+    let record_only = if ev.r#type == crate::events::T_FINDING {
+        match data.get("record_only") {
+            Some(value) => value.as_bool()?,
+            None => false,
+        }
+    } else {
+        false
+    };
+    // Malformed or unanswerable finding questions reject the event. Other events and absent fields have none.
     let questions = match data.get("questions") {
         Some(value) if ev.r#type == crate::events::T_FINDING => {
-            serde_json::from_value::<Vec<crate::events::CardQuestion>>(value.clone()).ok()?
+            serde_json::from_value::<Vec<crate::events::CardQuestion>>(value.clone())
+                .ok()
+                .filter(|questions| {
+                    questions
+                        .iter()
+                        .all(|question| question.allow_other || !question.options.is_empty())
+                })?
         }
         _ => Vec::new(),
     };

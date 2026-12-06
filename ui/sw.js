@@ -20,26 +20,12 @@ self.addEventListener('activate', (e) => {
       const keys = await caches.keys();
       await Promise.all(keys.filter((key) => key !== VERSION).map((key) => caches.delete(key)));
       await self.clients.claim();
-      // A tab running an older inbox cannot reload itself and would keep answering with dead
-      // controls. Ask every tab once; reload the ones that do not answer.
-      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
-        answered = new Set(),
-        onMessage = (event) => {
-          if (event.data?.type === 'triage-shell-pong') answered.add(event.source?.id);
-        };
-      self.addEventListener('message', onMessage);
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of clients) {
         try {
           client.postMessage({ type: 'triage-shell-ping' });
         } catch {}
       }
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      self.removeEventListener('message', onMessage);
-      await Promise.all(
-        clients.map((client) =>
-          answered.has(client.id) ? null : client.navigate?.(client.url)?.catch(() => {}),
-        ),
-      );
     })(),
   );
 });
@@ -52,7 +38,13 @@ self.addEventListener('fetch', (e) => {
   const update = caches.open(VERSION).then((cache) =>
     fetch(e.request)
       .then((response) => {
-        if (response.ok) cache.put(e.request, response.clone());
+        if (response.ok) {
+          e.waitUntil(
+            cache.put(e.request, response.clone()).catch((error) => {
+              console.error('service worker cache write failed', error);
+            }),
+          );
+        }
         return response;
       })
       .catch(() => cache.match(e.request).then((cached) => cached || Response.error()))

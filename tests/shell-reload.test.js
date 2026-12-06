@@ -10,8 +10,13 @@ const functionSource = (name) => {
   assert.ok(source, `app.js defines ${name}`);
   return source;
 };
+const pingHandlerSource = app.match(
+  /navigator\.serviceWorker\.addEventListener\('message', (\(e\) => \{[\s\S]*?\n    \})\);/,
+)?.[1];
+assert.ok(pingHandlerSource, 'app.js handles service-worker pings');
 
 function inbox() {
+  let onMessage;
   const state = {
       shell: null,
       drafts: new Map(),
@@ -37,10 +42,23 @@ function inbox() {
       announce() {},
       render() {},
       $: (selector) => ({ 'dialog[open]': page.dialog ? {} : null, '#compose-prompt': { value: page.prompt } })[selector] ?? null,
+      navigator: {
+        serviceWorker: { addEventListener: (_type, handler) => (onMessage = handler) },
+      },
       location: { reload: () => page.reloads++ },
     });
-  vm.runInContext(`${functionSource('reloadIfStale')}\n${functionSource('refresh')}\nglobalThis.refresh = refresh;`, context);
-  return { state, page, refresh: () => context.refresh() };
+  vm.runInContext(
+    `${functionSource('reloadIfStale')}\n${functionSource('refresh')}\n` +
+      `navigator.serviceWorker.addEventListener('message', ${pingHandlerSource});\n` +
+      'globalThis.refresh = refresh;',
+    context,
+  );
+  return {
+    state,
+    page,
+    refresh: () => context.refresh(),
+    message: (event) => onMessage(event),
+  };
 }
 
 test('a queue from a daemon serving another shell reloads the page instead of applying', async () => {
@@ -73,6 +91,39 @@ test('typed text, an open dialog or an action in flight holds the reload', async
   state.inflight.clear();
   await refresh();
   assert.deepEqual([page.applied, page.reloads], [5, 1]);
+});
+
+test('a selected dispatch draft holds a stale-shell reload', async () => {
+  const { state, page, refresh } = inbox();
+  await refresh();
+  page.shell = 'W/"upgraded"';
+  state.drafts.set('card', { note: '', other: '', dispatchMode: 'goal' });
+  await refresh();
+  assert.deepEqual([page.applied, page.reloads], [2, 0]);
+  assert.equal(state.drafts.get('card').dispatchMode, 'goal');
+});
+
+test('a service-worker ping checks shell freshness without dropping an edited card draft', async () => {
+  const { state, page, message, refresh } = inbox(),
+    replies = [];
+  await refresh();
+  page.shell = 'W/"upgraded"';
+  state.drafts.set('card', { note: 'unsent changes' });
+  message({
+    data: { type: 'triage-shell-ping' },
+    source: { postMessage: (reply) => replies.push(reply) },
+  });
+  await state.refreshPromise;
+  assert.equal(replies[0].type, 'triage-shell-pong');
+  assert.deepEqual([page.applied, page.reloads], [2, 0]);
+  assert.equal(state.drafts.get('card').note, 'unsent changes');
+  state.drafts.get('card').note = '';
+  message({
+    data: { type: 'triage-shell-ping' },
+    source: { postMessage: (reply) => replies.push(reply) },
+  });
+  await state.refreshPromise;
+  assert.deepEqual([page.applied, page.reloads], [2, 1]);
 });
 
 test('a daemon rolled back to a build that names no shell also reloads the page', async () => {

@@ -35,8 +35,35 @@ pub fn classify(title: &str) -> PaneState {
     }
 }
 
-/// The transcript named by the pane's omp breadcrumb, `~/.omp/agent/terminal-sessions/`
-/// `pts-N` line 2 for the pane's tty `/dev/pts/N`. The crumb names a session, but a
+pub(crate) fn agent_dir() -> Option<PathBuf> {
+    let output = match std::process::Command::new("omp")
+        .args(["config", "path"])
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join(".omp/agent"));
+        }
+        Err(_) => return None,
+    };
+    let dir = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && !dir.is_empty()).then(|| dir.into())
+}
+
+fn transcript_agent_dir() -> Option<&'static Path> {
+    static AGENT_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(dir) = AGENT_DIR.get() {
+        return Some(dir.as_path());
+    }
+    let dir = agent_dir()?;
+    let _ = AGENT_DIR.set(dir);
+    AGENT_DIR.get().map(PathBuf::as_path)
+}
+
+/// The transcript named by the pane's omp breadcrumb, in the configured agent
+/// directory's `terminal-sessions/` subdirectory: `pts-N` line 2 for the pane's
+/// tty `/dev/pts/N`. The crumb names a session, but a
 /// new tmux server's panes reuse old pts numbers, so a pane can read a crumb left
 /// by an earlier pane's pty. The crumb counts only when it could be this pane's:
 /// its mtime is at or after the pty's ctime, the pty's age is unknown, or the pane's
@@ -47,9 +74,8 @@ pub fn transcript_path(pane: &tmux::Pane) -> Option<PathBuf> {
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let home = std::env::var_os("HOME")?;
-    let session_file = PathBuf::from(home)
-        .join(".omp/agent/terminal-sessions")
+    let session_file = transcript_agent_dir()?
+        .join("terminal-sessions")
         .join(format!("pts-{number}"));
     let contents = fs::read_to_string(&session_file).ok()?;
     let path = contents
@@ -1368,12 +1394,18 @@ const COMPLETION_DELIVERY_MS: u64 = 60 * 1000;
 /// its completion still pending. A process with a readiness gate is a server meant to
 /// outlive the run and never counts.
 pub fn service_wake_pending(transcript: &Path) -> bool {
+    let now = SystemTime::now();
+    if let Some(state_home) = std::env::var_os("XDG_STATE_HOME") {
+        let root = PathBuf::from(state_home).join("omp/run/daemons");
+        if service_wake_pending_in(&root, transcript, now) {
+            return true;
+        }
+    }
     let Some(home) = std::env::var_os("HOME") else {
         return false;
     };
-    // shortcut: omp moves this root to $XDG_STATE_HOME/omp/run/daemons once that omp
-    // directory exists, which this host lacks. Read that root if this host migrates.
-    service_wake_pending_in(&PathBuf::from(home).join(".omp/run/daemons"), transcript, SystemTime::now())
+    let root = PathBuf::from(home).join(".omp/run/daemons");
+    service_wake_pending_in(&root, transcript, now)
 }
 
 fn service_wake_pending_in(root: &Path, transcript: &Path, now: SystemTime) -> bool {
