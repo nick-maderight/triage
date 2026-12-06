@@ -111,9 +111,10 @@ test('an empty Your text submit sends nothing and says what it wants', () => {
   assert.deepEqual(calls.said, ['Error: Type an answer first.']);
 });
 
-test('the card hash selects its card, and a card no longer queued keeps its line in place', () => {
+test('the card hash opens queued cards and distinguishes deferred links from answered links', () => {
   const other = { id: 'urn:leadflow:two', kind: 'finding', record_only: true, options: [] };
-  const state = { pending: null, cards: [recordCard, other], idx: 0, drafts: new Map(), initialized: true };
+  const deferred = { id: 'urn:leadflow:later', until_ms: Date.UTC(2030, 0, 1) };
+  const state = { pending: null, cards: [recordCard, other], deferred: [deferred], idx: 0, drafts: new Map(), initialized: true };
   const { context, calls } = harness(state, `#card=${encodeURIComponent(other.id)}`);
   vm.runInContext(
     `${['selectHashCard', 'answeredLinkView', 'showInbox'].map(functionSource).join('\n')}\nglobalThis.ui = { selectHashCard, answeredLinkView };`,
@@ -124,12 +125,19 @@ test('the card hash selects its card, and a card no longer queued keeps its line
   assert.equal(state.linkAnswered, false);
   assert.equal(calls.renders[0].scroll, 0, 'the linked card opens at the top');
 
+  const deferredMessage = `This request is deferred until ${new Date(deferred.until_ms).toLocaleString()}.`;
+  context.location.hash = `#card=${encodeURIComponent(deferred.id)}`;
+  context.ui.selectHashCard();
+  assert.equal(state.linkAnswered, true, 'the deferred notice replaces the card until the reader moves on');
+  assert.equal(state.idx, 1, 'a deferred card leaves the selection alone');
+  assert.deepEqual(calls.said, [deferredMessage]);
+
   context.location.hash = `#card=${encodeURIComponent('urn:leadflow:gone')}`;
   context.ui.selectHashCard();
   assert.equal(state.linkAnswered, true, 'the line replaces the card until the reader moves on');
   assert.equal(state.idx, 1, 'an unknown card leaves the selection alone');
   assert.deepEqual(calls.toasts, [], 'the notice is a line, not a toast');
-  assert.deepEqual(calls.said, ['This request was already answered.']);
+  assert.deepEqual(calls.said, [deferredMessage, 'This request was already answered.']);
   const line = findNodes(context.ui.answeredLinkView(), (item) => item.tag === 'p')[0];
   assert.deepEqual(line.children, ['This request was already answered.']);
 });
