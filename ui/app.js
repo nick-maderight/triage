@@ -161,6 +161,8 @@ const S = {
     restorable = (c) => c.kind === 'info' && /^(exited|reload:exited):/.test(c.id),
     // The step a report left open, named by its `Recommended action:` line.
     hasStep = (c) => c.kind === 'info' && Boolean(c.star?.action),
+    // A record-only finding launches nothing. The actions that open a launch offer none.
+    launches = (c) => !c.record_only,
     // A plan card shows its execution fields beside its options, never on a question step.
     planFields = (c) => c.kind === 'plan' && answerable(c) && !c.questions?.length;
   // The three ways a session starts, each with the help line the sheet shows under Mode.
@@ -189,6 +191,7 @@ const S = {
     plan: {
       key: 'p',
       label: (c) => hasStep(c) && 'Plan next step',
+      offered: launches,
       run: (c) => openSheet(c, 'plan', 'act', { newWindow: hasStep(c) }),
     },
     // Dispatch is the sheet's only button and also names the keys that open the sheet with another
@@ -196,12 +199,13 @@ const S = {
     dispatch: {
       key: 'd',
       label: 'Dispatch',
+      offered: launches,
       also: ['fix', 'act', 'plan', 'planInto'],
       run: (c) => openSheet(c, null, 'investigate'),
     },
-    fix: { key: 'f', run: (c) => openSheet(c, null, 'fix') },
-    act: { key: 'A', run: (c) => openSheet(c, null, 'act') },
-    planInto: { key: 'P', run: (c) => openSheet(c, 'plan-into', 'act') },
+    fix: { key: 'f', offered: launches, run: (c) => openSheet(c, null, 'fix') },
+    act: { key: 'A', offered: launches, run: (c) => openSheet(c, null, 'act') },
+    planInto: { key: 'P', offered: launches, run: (c) => openSheet(c, 'plan-into', 'act') },
     doNext: {
       key: 'D',
       label: 'Do next step',
@@ -547,6 +551,11 @@ const S = {
           }
           if (reloadIfStale(q)) return;
           applyQueue(q);
+          // A card link that waited for the first queue resolves now.
+          if (S.linkPending && S.initialized) {
+            S.linkPending = false;
+            selectHashCard();
+          }
           S.refreshRetryDelay = 1000;
           if (S.streamOpen) setConnection('connected');
         } catch (e) {
@@ -1568,7 +1577,18 @@ const S = {
   }
   // Shown where a deep-linked card would be once that card is no longer queued.
   function answeredLinkView() {
-    return el('section', 'empty answered-link', h('p', { class: 'empty-lead', role: 'status' }, 'This request was already answered.'));
+    return el(
+      'section',
+      'empty answered-link',
+      h('p', { class: 'empty-lead', role: 'status' }, 'This request was already answered.'),
+      h('button', { type: 'button', class: 'btn', onclick: showInbox }, 'Show the inbox'),
+    );
+  }
+  // Leaving the line also drops the link. A reload then does not bring it back.
+  function showInbox() {
+    S.linkAnswered = false;
+    history.replaceState(null, '', location.pathname + location.search);
+    render();
   }
   function render(view = snapshot(), result = null) {
     const c = current(),
@@ -1595,9 +1615,11 @@ const S = {
   // actions
   function move(n) {
     if (S.pending || !S.cards.length) return;
+    // Leaving the answered line renders the card even when the index stays put.
+    const wasAnswered = S.linkAnswered;
     S.linkAnswered = false;
     const i = Math.max(0, Math.min(S.cards.length - 1, S.idx + n));
-    if (i === S.idx) return;
+    if (i === S.idx && !wasAnswered) return;
     S.direction = n;
     S.idx = i;
     render();
@@ -1634,6 +1656,7 @@ const S = {
     if (verb === 'restore') return `Restoring run · ${c.title}`;
     if (verb === 'cli') return `Opened in CLI · ${c.title}`;
     if (c.kind === 'info') return `Acknowledged · ${c.title}`;
+    if (verb === 'answer' && c.record_only) return `Recorded ${body.text || c.options?.[body.option]?.label || 'answer'} · ${c.title}`;
     if (body.answers)
       return `Sent ${body.answers
         .map((answer, i) => answer.text || c.questions?.[i]?.options?.[answer.option]?.label || 'answer')
@@ -3315,6 +3338,8 @@ const S = {
     if (key === 'g') return run(retryNow);
     const c = current();
     if (!c) return;
+    // The answered line stands in for the card. Only moving off the line reaches the keys.
+    if (S.linkAnswered && !['j', 'k', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(key)) return;
     const action = /^[1-9]$/.test(key) ? 'option' : key === 'Enter' ? leadOf(c) || 'primary' : actionOf(c, key);
     if (action && actionBlocked(c, action)) {
       e.preventDefault();
@@ -3605,7 +3630,19 @@ const S = {
   // #card=<encoded card id> opens that card, as the link leadflow posts to the CRM does.
   function selectHashCard() {
     const match = /^#card=(.+)$/.exec(location.hash);
-    if (!match) return;
+    if (!match) {
+      // Dropping the link brings the inbox back over its line.
+      if (S.linkAnswered) {
+        S.linkAnswered = false;
+        render();
+      }
+      return;
+    }
+    // Until the first queue loads, the link waits in linkPending for refresh to resolve it.
+    if (!S.initialized) {
+      S.linkPending = true;
+      return;
+    }
     const i = S.cards.findIndex((c) => c.id === decodeURIComponent(match[1]));
     if (i < 0) {
       // The line stays in the card's place until the reader moves on.

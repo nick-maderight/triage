@@ -701,6 +701,9 @@ async fn reload(
         if swipe.as_ref().is_none_or(|swipe| swipe.action == "later") {
             return Ok(Err((axum::http::StatusCode::CONFLICT, "card is already queued")));
         }
+        if original.record_only {
+            return Ok(Err((axum::http::StatusCode::CONFLICT, "record-only requests are re-raised by their producer")));
+        }
         let copy_prefix = format!("reload:{}:", original.id);
         let now_ms = crate::events::now_ms();
         let copy_queued = work_state
