@@ -448,7 +448,6 @@ const S = {
   }
   function applyQueue(q) {
     if (!Array.isArray(q?.cards)) throw new Error('Unexpected queue response');
-    const firstLoad = !S.initialized;
     const view = snapshot(),
       version = S.version,
       empty = !S.cards.length,
