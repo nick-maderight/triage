@@ -522,9 +522,10 @@ struct CardNoteRequest {
 }
 
 /// An image a prompt carries, encoded as the inbox holds it. The daemon saves one copy under
-/// `uploads/` and hands the engines that copy: omp as an `@` reference, ompsdk as the same bytes.
+/// `uploads/` and hands the engines that copy. Omp takes an `@` reference and ompsdk takes the
+/// same bytes. Other fields, such as the file `name` both clients send, are ignored. This lets a
+/// client from another checkout launch with its image.
 #[derive(Debug, Clone, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ImageRequest {
     media_type: String,
     data: String,

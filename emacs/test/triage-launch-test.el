@@ -511,5 +511,31 @@
       (when (buffer-live-p buffer)
         (kill-buffer buffer)))))
 
+(defconst triage-launch-test--image-fixture
+  (expand-file-name "../../tests/fixtures/image_request.json"
+                    (file-name-directory
+                     (or load-file-name buffer-file-name default-directory)))
+  "The image object both clients send, which the daemon's tests also read.")
+
+;; The daemon's test reads the same fixture. Drift between the sheet and the daemon fails a test.
+(ert-deftest triage-launch-test-image-json-matches-the-shared-fixture ()
+  "An attached PNG goes out as the image object in the shared fixture."
+  (let* ((dir (make-temp-file "triage-image-" t))
+         (file (expand-file-name "shot.png" dir)))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'binary))
+            (write-region (unibyte-string #x89 ?P ?N ?G #x0d #x0a #x1a #x0a)
+                          nil file nil 'silent))
+          (should (equal (json-parse-string
+                          (triage-api--encode
+                           (triage-launch--image-json
+                            (triage-launch--file-image file)))
+                          :object-type 'alist)
+                         (with-temp-buffer
+                           (insert-file-contents triage-launch-test--image-fixture)
+                           (json-parse-buffer :object-type 'alist)))))
+      (delete-directory dir t))))
+
 (provide 'triage-launch-test)
 ;;; triage-launch-test.el ends here

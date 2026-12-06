@@ -5,6 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const app = fs.readFileSync(path.join(__dirname, '..', 'ui', 'app.js'), 'utf8');
+const imageFixture = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'image_request.json'), 'utf8'));
 const functionSource = (name, async = false) => {
   const source = app.match(
     new RegExp(`^  ${async ? 'async ' : ''}function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^  \\}`, 'm'),
@@ -89,4 +90,19 @@ test('a second submit while the image is read starts one session', async () => {
   release();
   await Promise.all([first, second]);
   assert.equal(requests.length, 1);
+});
+
+// The daemon's test reads the same fixture. Drift between the sheet and the daemon fails a test.
+test('the sheet sends an attached image as the shared image fixture', async () => {
+  const context = vm.createContext({
+    sheetImage: { file: { type: 'image/png', name: 'shot.png' } },
+    FileReader: class {
+      readAsDataURL() {
+        this.result = 'data:image/png;base64,iVBORw0KGgo=';
+        this.onload();
+      }
+    },
+  });
+  vm.runInContext(`${functionSource('sheetImageBody')}\nglobalThis.sheetImageBody = sheetImageBody;`, context);
+  assert.deepEqual(JSON.parse(JSON.stringify(await context.sheetImageBody())), imageFixture);
 });

@@ -722,6 +722,17 @@ fn an_answer_request_takes_an_image_beside_its_answer() {
     assert_eq!(image.data, "abc");
 }
 
+/// Both clients' tests pin the image object they send to this fixture.
+#[test]
+fn a_session_request_takes_the_image_object_the_clients_send() {
+    let image = include_str!("../../tests/fixtures/image_request.json").trim();
+    let request: super::SessionRequest =
+        serde_json::from_str(&format!(r#"{{"prompt":"look","image":{image}}}"#)).unwrap();
+    let image = request.image.unwrap();
+    assert_eq!(image.media_type, "image/png");
+    assert_eq!(image.data, "iVBORw0KGgo=");
+}
+
 #[tokio::test]
 async fn models_refuse_the_retired_dsh_engine() {
     let directory = TestDir::new("triage-models-dsh");
