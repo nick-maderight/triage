@@ -26,7 +26,7 @@ function findNodes(value, predicate, found = []) {
 }
 
 function harness(state, hash = '') {
-  const calls = { act: [], sheets: [], toasts: [], said: [], renders: [] };
+  const calls = { act: [], sheets: [], toasts: [], said: [], renders: [], replaced: [] };
   const context = vm.createContext({
     S: state,
     draft(card) {
@@ -51,7 +51,8 @@ function harness(state, hash = '') {
     render: (view) => calls.renders.push(view),
     snapshot: () => ({ scroll: 40 }),
     $: () => null,
-    location: { hash },
+    location: { hash, pathname: '/', search: '' },
+    history: { replaceState: (...args) => calls.replaced.push(args) },
   });
   return { context, calls };
 }
@@ -112,10 +113,10 @@ test('an empty Your text submit sends nothing and says what it wants', () => {
 
 test('the card hash selects its card, and a card no longer queued keeps its line in place', () => {
   const other = { id: 'urn:leadflow:two', kind: 'finding', record_only: true, options: [] };
-  const state = { pending: null, cards: [recordCard, other], idx: 0, drafts: new Map() };
+  const state = { pending: null, cards: [recordCard, other], idx: 0, drafts: new Map(), initialized: true };
   const { context, calls } = harness(state, `#card=${encodeURIComponent(other.id)}`);
   vm.runInContext(
-    `${['selectHashCard', 'answeredLinkView'].map(functionSource).join('\n')}\nglobalThis.ui = { selectHashCard, answeredLinkView };`,
+    `${['selectHashCard', 'answeredLinkView', 'showInbox'].map(functionSource).join('\n')}\nglobalThis.ui = { selectHashCard, answeredLinkView };`,
     context,
   );
   context.ui.selectHashCard();
@@ -131,4 +132,102 @@ test('the card hash selects its card, and a card no longer queued keeps its line
   assert.deepEqual(calls.said, ['This request was already answered.']);
   const line = findNodes(context.ui.answeredLinkView(), (item) => item.tag === 'p')[0];
   assert.deepEqual(line.children, ['This request was already answered.']);
+});
+
+const sliceBetween = (from, to) => {
+  const start = app.indexOf(from),
+    end = app.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, `app.js holds ${from.trim()}`);
+  return app.slice(start, end);
+};
+// The action table, Enter and the key handler load from app.js as the page runs them.
+const ACTION_SOURCE = sliceBetween('  const answerable =', '  function optionTask(');
+const KEY_SOURCE = sliceBetween('  const textField =', "  document.addEventListener('click'");
+function loadActions(context) {
+  vm.runInContext(
+    `${ACTION_SOURCE}\n${['recordText', 'pick', 'primary', 'move', 'resultMessage'].map(functionSource).join('\n')}\n` +
+      'Object.assign(globalThis, { ACTIONS, actionOf, labelOf, current, primary, resultMessage });',
+    context,
+  );
+}
+function keyHarness(state) {
+  const made = harness(state);
+  const listeners = {};
+  Object.assign(made.context, {
+    document: { addEventListener: (type, fn) => (listeners[type] = fn), querySelector: () => null },
+    HTMLInputElement: class {},
+    HTMLTextAreaElement: class {},
+    HTMLSelectElement: class {},
+  });
+  loadActions(made.context);
+  vm.runInContext(KEY_SOURCE, made.context);
+  return { ...made, listeners };
+}
+const keyEvent = (key) => ({ key, target: { closest: () => null }, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, preventDefault() {} });
+
+test('a record-only finding offers no action that opens a launch', () => {
+  const { context } = harness({ pending: null, remoteSwapUntil: 0, drafts: new Map() });
+  loadActions(context);
+  for (const key of ['d', 'f', 'A', 'p', 'P'])
+    assert.equal(context.actionOf(recordCard, key), undefined, `${key} launches nothing`);
+  assert.equal(context.labelOf(recordCard, 'dispatch'), null, 'no Dispatch button');
+});
+
+test('while an answered line shows, keys do not act on the card it hides', () => {
+  const state = { pending: null, remoteSwapUntil: 0, drafts: new Map(), cards: [recordCard], idx: 0, linkAnswered: true };
+  const { calls, listeners } = keyHarness(state);
+  for (const key of ['1', '2', 'Enter', 'd', 's', 'l']) listeners.keydown(keyEvent(key));
+  assert.deepEqual(calls.act, [], 'no answer or skip reaches the hidden card');
+  assert.deepEqual(calls.sheets, [], 'no dispatch sheet opens for it');
+  listeners.keydown(keyEvent('j'));
+  assert.equal(state.linkAnswered, false, 'j still moves off the line');
+});
+
+test('a move off an answered line renders the card, even when the index stays put', () => {
+  const state = { pending: null, remoteSwapUntil: 0, drafts: new Map(), cards: [recordCard], idx: 0, linkAnswered: true };
+  const { context, calls } = harness(state);
+  loadActions(context);
+  context.move(1);
+  assert.equal(state.linkAnswered, false);
+  assert.equal(calls.renders.length, 1, 'the card replaces the line');
+});
+
+test('a removed card hash clears the answered line', () => {
+  const state = { pending: null, cards: [recordCard], idx: 0, drafts: new Map(), linkAnswered: true, initialized: true };
+  const { context, calls } = harness(state, '');
+  vm.runInContext(`${functionSource('selectHashCard')}\nglobalThis.ui = { selectHashCard };`, context);
+  context.ui.selectHashCard();
+  assert.equal(state.linkAnswered, false);
+  assert.equal(calls.renders.length, 1, 'the inbox comes back');
+});
+
+test('the Show the inbox button clears the line and drops the card hash', () => {
+  const state = { pending: null, cards: [recordCard], idx: 0, drafts: new Map(), linkAnswered: true, initialized: true };
+  const { context, calls } = harness(state, '#card=gone');
+  vm.runInContext(`${['answeredLinkView', 'showInbox'].map(functionSource).join('\n')}\nglobalThis.ui = { answeredLinkView };`, context);
+  const [button] = findNodes(context.ui.answeredLinkView(), (item) => item.tag === 'button');
+  assert.deepEqual(button.children, ['Show the inbox']);
+  button.props.onclick();
+  assert.equal(state.linkAnswered, false);
+  assert.deepEqual(calls.replaced, [[null, '', '/']]);
+  assert.equal(calls.renders.length, 1);
+});
+
+test('a card link waits for the first queue before it claims the card is answered', () => {
+  const state = { pending: null, cards: [], idx: 0, drafts: new Map(), initialized: false };
+  const { context, calls } = harness(state, `#card=${encodeURIComponent('urn:leadflow:one')}`);
+  vm.runInContext(`${functionSource('selectHashCard')}\nglobalThis.ui = { selectHashCard };`, context);
+  context.ui.selectHashCard();
+  assert.equal(state.linkAnswered, undefined, 'the card link waits for the queue');
+  assert.equal(state.linkPending, true, 'the link resolves once the queue arrives');
+  assert.deepEqual(calls.said, []);
+  assert.deepEqual(calls.renders, []);
+});
+
+test('a record-only answer is reported as recorded, never launched', () => {
+  const card = { ...recordCard, title: 'Davies: confirm scope' };
+  const { context } = harness({ pending: null, drafts: new Map() });
+  loadActions(context);
+  assert.equal(context.resultMessage(card, 'answer', { option: 0, text: null }), 'Recorded Send · Davies: confirm scope');
+  assert.equal(context.resultMessage(card, 'answer', { option: null, text: 'line one' }), 'Recorded line one · Davies: confirm scope');
 });

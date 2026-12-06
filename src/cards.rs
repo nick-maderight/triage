@@ -1031,6 +1031,9 @@ pub fn dispatch(
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
     }
+    if card.record_only {
+        return Err("record-only finding launches nothing".to_owned());
+    }
     let path = write_brief(
         db,
         dispatch_brief(card, start, task, note),

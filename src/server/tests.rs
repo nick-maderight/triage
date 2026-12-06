@@ -1625,6 +1625,34 @@ async fn record_only_answer_stores_option_and_text_without_launch() {
 }
 
 #[tokio::test]
+async fn dispatch_refuses_record_only_finding_before_brief_or_launch() {
+    let dir = TestDir::new("record-only-dispatch");
+    let db = Db::open(&dir.0.join("triage.db")).unwrap();
+    let card = card_from_event(&event_with_id(
+        crate::events::T_FINDING,
+        "urn:test:leadflow",
+        "lf-dispatch.v1",
+        serde_json::json!({"title": "Davies: confirm scope", "record_only": true, "options": [{"label": "Send"}, {"label": "Hold"}]}),
+    ))
+    .unwrap();
+    db.insert_card(&card).unwrap();
+    let state = state(db, None);
+    let (address, server) = start_http_server(state.clone()).await;
+    let refused = http_request(
+        address,
+        "POST",
+        &format!("/v1/cards/{}/dispatch", card.id),
+        r#"{"mode":"goal","task":"act"}"#,
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
+    assert_eq!(refused.body["error"], "record-only finding launches nothing");
+    assert!(state.db.card(&card.id).unwrap().unwrap().1.is_none(), "no swipe is recorded");
+    assert!(!dir.0.join("briefs").exists(), "no brief is written");
+    server.abort();
+}
+
+#[tokio::test]
 async fn ingest_returns_the_card_id_for_stored_and_repeated_events() {
     let state = state(Db::open(Path::new(":memory:")).unwrap(), None);
     let (address, server) = start_http_server(state).await;
@@ -2973,6 +3001,37 @@ async fn reload_returns_handled_card_to_queue_as_a_fresh_copy() {
     let unknown = http_request(address, "POST", "/v1/cards/missing/reload", "").await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     assert_eq!(unknown.body["error"], "card not found");
+    server.abort();
+}
+
+#[tokio::test]
+async fn reload_refuses_record_only_finding_so_its_answer_stays_with_the_producer() {
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    let card = card_from_event(&event_with_id(
+        crate::events::T_FINDING,
+        "urn:test:leadflow",
+        "lf-reload.v1",
+        serde_json::json!({"title": "Davies: confirm scope", "record_only": true, "options": [{"label": "Send"}, {"label": "Hold"}]}),
+    ))
+    .unwrap();
+    db.insert_card(&card).unwrap();
+    db.swipe(&Swipe {
+        card: card.id.clone(),
+        action: "done".into(),
+        option: Some(0),
+        text: None,
+        note: None,
+        until_ms: None,
+        reason: Some("recorded".into()),
+        at_ms: 1,
+    })
+    .unwrap();
+    let (address, server) = start_http_server(state(db, None)).await;
+    let reloaded = http_request(address, "POST", &format!("/v1/cards/{}/reload", card.id), "").await;
+    assert_eq!(reloaded.status, StatusCode::CONFLICT, "{}", reloaded.body);
+    assert_eq!(reloaded.body["error"], "record-only requests are re-raised by their producer");
+    let queue = http_request(address, "GET", "/v1/queue", "").await;
+    assert!(queue.body["cards"].as_array().unwrap().is_empty());
     server.abort();
 }
 
