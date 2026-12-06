@@ -816,6 +816,11 @@ main {
   flex: 1;
   min-width: 0;
 }
+
+.action-block .record-form {
+  margin-top: 14px;
+}
+
 .note {
   display: grid;
   gap: 6px;
@@ -2171,6 +2176,11 @@ dialog.picker::backdrop {
     order: -2;
     margin: 0;
   }
+
+  .action-block .record-form {
+    order: -2;
+  }
+
   .action-block .note {
     order: -1;
     margin: 12px 0 0;
@@ -2405,6 +2415,11 @@ dialog.picker::backdrop {
     order: -1;
     margin: 0 0 8px;
   }
+
+  .action-block .record-form {
+    order: -1;
+  }
+
   .action-block .notice {
     order: -2;
     margin: 0 0 8px;
