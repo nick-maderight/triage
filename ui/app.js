@@ -511,22 +511,8 @@ const S = {
       return false;
     }
     if (q.shell === S.shell || S.inflight.size || S.dictating || $('dialog[open]')) return false;
-    const edited = [...S.drafts.values()].some(
-      (d) =>
-        d.note?.trim() ||
-        d.other?.trim() ||
-        d.open ||
-        d.dispatchMode ||
-        (d.dispatchTask != null && d.dispatchTask !== 'investigate') ||
-        d.dispatchOption != null ||
-        d.dispatchAnswers != null ||
-        d.dispatchWindow ||
-        d.step > 0 ||
-        d.answers?.some((answer) => answer != null) ||
-        d.executor?.trim() ||
-        d.executorThinking?.trim(),
-    );
-    if (edited || $('#compose-prompt')?.value.trim()) return false;
+    const typed = [...S.drafts.values()].some((d) => d.note.trim() || d.other.trim());
+    if (typed || $('#compose-prompt')?.value.trim()) return false;
     location.reload();
     return true;
   }
@@ -1703,7 +1689,6 @@ const S = {
     if (verb === 'restore') return `Restoring run · ${c.title}`;
     if (verb === 'cli') return `Opened in CLI · ${c.title}`;
     if (c.kind === 'info') return `Acknowledged · ${c.title}`;
-    if (verb === 'answer' && c.record_only) return `Recorded ${body.text || c.options?.[body.option]?.label || 'answer'} · ${c.title}`;
     if (body.answers)
       return `Sent ${body.answers
         .map((answer, i) => answer.text || c.questions?.[i]?.options?.[answer.option]?.label || 'answer')
@@ -3692,14 +3677,9 @@ const S = {
       S.linkPending = true;
       return;
     }
-    let cardId;
-    try {
-      cardId = decodeURIComponent(match[1]);
-    } catch {
-      cardId = null;
-    }
-    const i = cardId === null ? -1 : S.cards.findIndex((c) => c.id === cardId),
-      deferred = cardId === null ? null : (S.deferred || []).find((c) => c.id === cardId);
+    const cardId = decodeURIComponent(match[1]),
+      i = S.cards.findIndex((c) => c.id === cardId),
+      deferred = (S.deferred || []).find((c) => c.id === cardId);
     if (i < 0) {
       if (deferred) {
         S.linkAnswered = true;
