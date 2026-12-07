@@ -553,11 +553,14 @@ fn card_action_error_response(error: CardActionError) -> axum::response::Respons
     }
 }
 
-/// 409 means the card is already handled, and the inbox says so. Any other failure, such as a
-/// tmux launch error or a closed dialog, is 422 with the reason, so the inbox shows it.
+/// 409 means the card is already handled, and the inbox says so. A swipe the store refused is
+/// 500. Any other failure, such as a tmux launch error or a closed dialog, is 422 with the
+/// reason. The inbox shows the reason for both.
 fn action_error_response(error: &str) -> axum::response::Response {
     let status = if error == "card is not queued" {
         axum::http::StatusCode::CONFLICT
+    } else if error == "could not record swipe" {
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
     } else {
         axum::http::StatusCode::UNPROCESSABLE_ENTITY
     };
