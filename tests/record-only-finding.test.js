@@ -173,12 +173,12 @@ function keyHarness(state) {
 }
 const keyEvent = (key) => ({ key, target: { closest: () => null }, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, preventDefault() {} });
 
-test('a record-only finding offers no action that opens a launch', () => {
+test('a record-only finding offers the launch actions, which use it as context', () => {
   const { context } = harness({ pending: null, remoteSwapUntil: 0, drafts: new Map() });
   loadActions(context);
-  for (const key of ['d', 'f', 'A', 'p', 'P'])
-    assert.equal(context.actionOf(recordCard, key), undefined, `${key} launches nothing`);
-  assert.equal(context.labelOf(recordCard, 'dispatch'), null, 'no Dispatch button');
+  for (const [key, id] of [['d', 'dispatch'], ['f', 'fix'], ['A', 'act'], ['p', 'plan'], ['P', 'planInto']])
+    assert.equal(context.actionOf(recordCard, key), id, `${key} opens ${id} on a record-only card`);
+  assert.equal(context.labelOf(recordCard, 'dispatch'), 'Dispatch', 'the Dispatch button shows');
 });
 
 test('while an answered line shows, keys do not act on the card it hides', () => {

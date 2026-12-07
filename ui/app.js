@@ -169,8 +169,9 @@ const S = {
     restorable = (c) => c.kind === 'info' && /^(exited|reload:exited):/.test(c.id),
     // The step a report left open, named by its `Recommended action:` line.
     hasStep = (c) => c.kind === 'info' && Boolean(c.star?.action),
-    // A record-only finding launches nothing. The actions that open a launch offer none.
-    launches = (c) => !c.record_only,
+    // A record-only finding launches nothing through its answer. Dispatch uses its card as context and writes
+    // no swipe. It opens a sheet like any other finding.
+    launches = (c) => !c.record_only || c.kind === 'finding',
     // A plan card shows its execution fields beside its options, never on a question step.
     planFields = (c) => c.kind === 'plan' && answerable(c) && !c.questions?.length;
   // The three ways a session starts, each with the help line the sheet shows under Mode.
@@ -1737,9 +1738,12 @@ const S = {
       await new Promise((r) => setTimeout(r, 180));
     const after = snapshot();
     S.pending = null;
-    const i = S.cards.findIndex((x) => x.id === c.id);
-    if (i >= 0) S.cards.splice(i, 1);
-    S.counts = { ...S.counts, [c.kind]: Math.max(0, (Number(S.counts[c.kind]) || 1) - 1) };
+    const i = S.cards.findIndex((x) => x.id === c.id),
+      // A record-only dispatch writes no swipe. The card stays queued and returns on the refresh.
+      keeps = c.record_only && verb === 'dispatch';
+    if (i >= 0 && !keeps) S.cards.splice(i, 1);
+    if (!keeps)
+      S.counts = { ...S.counts, [c.kind]: Math.max(0, (Number(S.counts[c.kind]) || 1) - 1) };
     // After an answer below the top, show the deck's top card.
     S.idx = i > 0 ? 0 : Math.min(S.idx, Math.max(0, S.cards.length - 1));
     S.direction = i > 0 ? -1 : 1;

@@ -192,8 +192,11 @@ Ask and plan cards carry an explicit answerable flag."
        (alist-get 'record_only card)))
 
 (defun triage-card-launch-allowed-p (card _step)
-  "Return non-nil when CARD supports launching a session."
-  (not (triage-card-record-only-p card)))
+  "Return non-nil when CARD supports launching a session.
+A record-only finding launches as context. Its card stays queued, so the
+producer still reads the answer."
+  (or (not (triage-card-record-only-p card))
+      (equal (alist-get 'kind card) "finding")))
 
 (defun triage-card-restorable-p (card)
   "Return non-nil when CARD is an info card for an exited run."

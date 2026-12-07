@@ -1700,31 +1700,52 @@ async fn record_only_finding_with_questions_is_rejected() {
     server.abort();
 }
 
+#[cfg(unix)]
 #[tokio::test]
-async fn dispatch_refuses_record_only_finding_before_brief_or_launch() {
+async fn dispatch_sends_a_record_only_finding_as_context_and_keeps_it_queued() {
+    if run_with_fake_tmux_child(
+        "server::tests::dispatch_sends_a_record_only_finding_as_context_and_keeps_it_queued",
+    ) {
+        return;
+    }
     let dir = TestDir::new("record-only-dispatch");
     let db = Db::open(&dir.0.join("triage.db")).unwrap();
     let card = card_from_event(&event_with_id(
         crate::events::T_FINDING,
         "urn:test:leadflow",
         "lf-dispatch.v1",
-        serde_json::json!({"title": "Davies: confirm scope", "record_only": true, "options": [{"label": "Send"}, {"label": "Hold"}]}),
+        serde_json::json!({
+            "title": "Davies: confirm scope",
+            "record_only": true,
+            "options": [{"label": "Send", "recommended": true}, {"label": "Hold"}],
+            "star": {"situation": "Their thread said yes.", "task": "The draft reply.", "action": "Send it.", "result": "They read it."},
+        }),
     ))
     .unwrap();
     db.insert_card(&card).unwrap();
     let state = state(db, None);
     let (address, server) = start_http_server(state.clone()).await;
-    let refused = http_request(
+    let served = http_request(
         address,
         "POST",
         &format!("/v1/cards/{}/dispatch", card.id),
         r#"{"mode":"goal","task":"act"}"#,
     )
     .await;
-    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
-    assert_eq!(refused.body["error"], "record-only finding launches nothing");
+    assert_eq!(served.status, StatusCode::OK, "{}", served.body);
     assert!(state.db.card(&card.id).unwrap().unwrap().1.is_none(), "no swipe is recorded");
-    assert!(!dir.0.join("briefs").exists(), "no brief is written");
+    let brief = std::fs::read_dir(dir.0.join("briefs"))
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .next()
+        .unwrap();
+    assert!(
+        brief.contains("## Situation\nTheir thread said yes.")
+            && brief.contains("## Options")
+            && brief.contains("1. Send (recommended)")
+            && brief.contains("2. Hold"),
+        "{brief}"
+    );
     server.abort();
 }
 
