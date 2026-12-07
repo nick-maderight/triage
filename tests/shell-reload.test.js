@@ -15,6 +15,23 @@ const pingHandlerSource = app.match(
 )?.[1];
 assert.ok(pingHandlerSource, 'app.js handles service-worker pings');
 
+function cardDraft(overrides = {}) {
+  return {
+    note: '',
+    other: '',
+    open: false,
+    dispatchMode: null,
+    dispatchTask: 'investigate',
+    dispatchOption: null,
+    dispatchAnswers: null,
+    step: 0,
+    answers: [],
+    executor: '',
+    executorThinking: '',
+    ...overrides,
+  };
+}
+
 function inbox() {
   let onMessage;
   const state = {
@@ -73,7 +90,7 @@ test('a queue from a daemon serving another shell reloads the page instead of ap
 
 test('typed text, an open dialog or an action in flight holds the reload', async () => {
   const { state, page, refresh } = inbox(),
-    draft = { note: '', other: 'half typed' };
+    draft = cardDraft({ other: 'half typed' });
   await refresh();
   page.shell = 'W/"upgraded"';
   state.drafts.set('card', draft);
@@ -97,7 +114,7 @@ test('a selected dispatch draft holds a stale-shell reload', async () => {
   const { state, page, refresh } = inbox();
   await refresh();
   page.shell = 'W/"upgraded"';
-  state.drafts.set('card', { note: '', other: '', dispatchMode: 'goal' });
+  state.drafts.set('card', cardDraft({ dispatchMode: 'goal' }));
   await refresh();
   assert.deepEqual([page.applied, page.reloads], [2, 0]);
   assert.equal(state.drafts.get('card').dispatchMode, 'goal');
@@ -108,7 +125,7 @@ test('a service-worker ping checks shell freshness without dropping an edited ca
     replies = [];
   await refresh();
   page.shell = 'W/"upgraded"';
-  state.drafts.set('card', { note: 'unsent changes' });
+  state.drafts.set('card', cardDraft({ note: 'unsent changes' }));
   message({
     data: { type: 'triage-shell-ping' },
     source: { postMessage: (reply) => replies.push(reply) },

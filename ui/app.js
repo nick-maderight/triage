@@ -511,8 +511,21 @@ const S = {
       return false;
     }
     if (q.shell === S.shell || S.inflight.size || S.dictating || $('dialog[open]')) return false;
-    const typed = [...S.drafts.values()].some((d) => d.note.trim() || d.other.trim());
-    if (typed || $('#compose-prompt')?.value.trim()) return false;
+    const edited = [...S.drafts.values()].some(
+      (d) =>
+        d.note.trim() ||
+        d.other.trim() ||
+        d.dispatchMode != null ||
+        d.dispatchTask !== 'investigate' ||
+        d.dispatchOption != null ||
+        d.dispatchAnswers != null ||
+        d.dispatchWindow ||
+        d.step !== 0 ||
+        d.answers.length ||
+        d.executor ||
+        d.executorThinking,
+    );
+    if (edited || $('#compose-prompt')?.value.trim()) return false;
     location.reload();
     return true;
   }
