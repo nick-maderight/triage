@@ -465,13 +465,22 @@ Signal a `user-error' when the prompt is left empty too."
 
 (defun triage-inbox--answer-option (card option i)
   "Answer CARD with OPTION, the option at index I, as pick does in app.js.
-A finding opens the dispatch sheet.  A plan Refine needs Other text, and
-a plan Approve adds the execution model."
+A record-only finding posts the answer with its text.  Any other finding
+opens the dispatch sheet.  A plan Refine needs Other text, and a plan
+Approve adds the execution model."
   (let ((kind (alist-get 'kind card))
         (label (alist-get 'label option))
         (draft (triage-queue-draft card)))
-    (if (equal kind "finding")
-        (triage-launch-dispatch card nil (triage-card-option-task option) :option i)
+    (cond
+     ((triage-card-record-only-p card)
+      (triage-inbox--act card "answer"
+                         `((option . ,i)
+                           (text . ,(triage-inbox--or-null
+                                     (or (triage-draft-other draft) "")))
+                           (note . ,(triage-inbox--note-value draft)))))
+     ((equal kind "finding")
+      (triage-launch-dispatch card nil (triage-card-option-task option) :option i))
+     (t
       (let* ((refine (and (equal kind "plan") (equal label "Refine")))
              (text (and refine (triage-inbox--refinement draft)))
              (body `((option . ,i)
@@ -483,7 +492,7 @@ a plan Approve adds the execution model."
                         `((executor . ,(triage-inbox--or-null (triage-draft-executor draft)))
                           (executor_thinking
                            . ,(triage-inbox--or-null (triage-draft-executor-thinking draft)))))))
-        (triage-inbox--act card "answer" body)))))
+        (triage-inbox--act card "answer" body))))))
 
 (defun triage-inbox--pick (card i)
   "Handle the digit index I on CARD, as pick does in app.js.

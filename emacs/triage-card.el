@@ -191,6 +191,10 @@ Ask and plan cards carry an explicit answerable flag."
   (and (equal (alist-get 'kind card) "finding")
        (alist-get 'record_only card)))
 
+(defun triage-card-launch-allowed-p (card _step)
+  "Return non-nil when CARD supports launching a session."
+  (not (triage-card-record-only-p card)))
+
 (defun triage-card-restorable-p (card)
   "Return non-nil when CARD is an info card for an exited run."
   (let ((id (or (alist-get 'id card) "")))
@@ -400,6 +404,14 @@ Port resultMessage from ui/app.js."
     (cond
      ((equal verb "skip") (format "Skipped · %s" title))
      ((equal verb "later") (format "Later 1 hour · %s" title))
+     ((and (equal verb "answer") (triage-card-record-only-p card))
+      (format "Recorded %s · %s"
+              (or (triage-card--first-text
+                   (alist-get 'text body)
+                   (triage-card--option-label (alist-get 'options card)
+                                              (alist-get 'option body)))
+                  "answer")
+              title))
      ((or (equal verb "dispatch")
           (and (equal verb "answer") answers (equal kind "finding")))
       (format "%s · %s"
@@ -433,10 +445,15 @@ Port resultMessage from ui/app.js."
    (list 'plan :key "p"
          :label (lambda (card) (and (triage-card-has-step-p card) "Plan next step"))
          :command 'triage-inbox-plan)
-   (list 'dispatch :key "d" :label "Dispatch" :command 'triage-inbox-dispatch)
-   (list 'fix :key "f" :command 'triage-inbox-fix)
-   (list 'act :key "A" :command 'triage-inbox-act)
-   (list 'plan-into :key "P" :command 'triage-inbox-plan-into)
+   (list 'dispatch :key "d" :label "Dispatch"
+         :offered #'triage-card-launch-allowed-p
+         :command 'triage-inbox-dispatch)
+   (list 'fix :key "f" :offered #'triage-card-launch-allowed-p
+         :command 'triage-inbox-fix)
+   (list 'act :key "A" :offered #'triage-card-launch-allowed-p
+         :command 'triage-inbox-act)
+   (list 'plan-into :key "P" :offered #'triage-card-launch-allowed-p
+         :command 'triage-inbox-plan-into)
    (list 'do-next :key "D" :label "Do next step"
          :offered (lambda (card _step) (triage-card-has-step-p card))
          :command 'triage-inbox-do-next)
