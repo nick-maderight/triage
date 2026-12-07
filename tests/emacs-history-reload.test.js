@@ -45,6 +45,7 @@ test('history reload keeps the exact already-queued 409 message', () => {
   assert.equal(reloadMessage('card is already queued'), 'Already queued · Test card');
 });
 
-test('history reload reports other 409 messages as failures', () => {
-  assert.equal(reloadMessage('card is being processed'), 'Reload failed: card is being processed');
+test('history reload reports the record-only rejection as a reload failure', () => {
+  const reason = 'record-only requests are re-raised by their producer';
+  assert.equal(reloadMessage(reason), `Reload failed: ${reason}`);
 });
