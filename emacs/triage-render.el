@@ -183,18 +183,19 @@ JSON becomes one pretty-printed block.  Other text is fontified by `gfm-mode'
 when markdown-mode is installed.  Otherwise TEXT is returned unchanged.
 Equal source text reuses the earlier result."
   (or (gethash text triage-render--markdown-cache)
-      (puthash
-       text
-       (let ((trimmed (string-trim text)))
-         (cond
-          ((and (string-match-p "\\`[[{]" trimmed) (triage-render--json-p trimmed))
-           (with-temp-buffer
-             (insert trimmed)
-             (json-pretty-print-buffer)
-             (buffer-string)))
-          ((require 'markdown-mode nil t) (triage-render--gfm text))
-          (t text)))
-       triage-render--markdown-cache)))
+      (let* ((trimmed (string-trim text))
+             (rendered
+              (cond
+               ((and (string-match-p "\\`[[{]" trimmed) (triage-render--json-p trimmed))
+                (with-temp-buffer
+                  (insert trimmed)
+                  (json-pretty-print-buffer)
+                  (buffer-string)))
+               ((require 'markdown-mode nil t) (triage-render--gfm text))
+               (t text))))
+        (if (eq rendered text)
+            rendered
+          (puthash text rendered triage-render--markdown-cache)))))
 
 (defun triage-render--insert-markdown (text &optional indent)
   "Insert TEXT as Markdown indented by INDENT, and make its links clickable.
@@ -553,11 +554,15 @@ IN-SESSION-P prefixes the heading with a bar.  A superseded card is muted."
   (let* ((id (alist-get 'id card))
          (swipe (car (last swipes)))
          (superseded (equal (alist-get 'reason swipe) "superseded"))
+         (recorded (and (triage-card-record-only-p card)
+                        (equal (alist-get 'action swipe) "done")
+                        (equal (alist-get 'reason swipe) "recorded")))
          (created (alist-get 'created_ms card))
          (heading (format "%s%s · %s · %s · %s%s"
                           (if in-session-p "┃ " "")
                           (alist-get 'kind card)
-                          (plist-get (triage-card-status card) :label)
+                          (if recorded "Recorded"
+                            (plist-get (triage-card-status card) :label))
                           (triage-card-source-name (alist-get 'source card))
                           (if created (triage-card-clock created (float-time)) "Time unknown")
                           (if anchor-p " · This card" "")))

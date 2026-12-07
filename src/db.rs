@@ -459,6 +459,35 @@ impl Db {
         self.cards_at(now_ms, false, false)
     }
 
+    pub fn deferred(&self, now_ms: i64) -> Result<Vec<(String, i64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare_cached(
+            "SELECT open.card_id, json_extract(swipes.data, '$.until_ms')
+             FROM open_cards AS open
+             CROSS JOIN events AS cards ON cards.card_id = open.card_id AND cards.id LIKE 'card:%'
+             JOIN events AS swipes ON swipes.rowid = (
+                 SELECT MAX(rowid) FROM events
+                 WHERE type = ?1 AND card_id = open.card_id
+             )
+             WHERE cards.type IN (?2, ?3, ?4, ?5)
+               AND json_extract(swipes.data, '$.action') = 'later'
+               AND json_extract(swipes.data, '$.until_ms') > ?6
+             ORDER BY cards.rowid",
+        )?;
+        stmt.query_map(
+            params![
+                crate::events::T_SWIPE,
+                crate::events::T_CARD_ASK,
+                crate::events::T_CARD_FINDING,
+                crate::events::T_CARD_INFO,
+                crate::events::T_CARD_PLAN,
+                now_ms,
+            ],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )?
+        .collect()
+    }
+
     /// A card and its latest swipe, if any.
     pub fn card(&self, id: &str) -> Result<Option<(Card, Option<Swipe>)>> {
         let conn = self.conn.lock().unwrap();

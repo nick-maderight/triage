@@ -150,11 +150,14 @@ does.  The body holds `cards' and `today_count'."
    (alist-get 'id (alist-get 'card (triage-history--current)))))
 
 (defun triage-history-reload ()
-  "Put the card on the current row back into the queue."
+  "Put the card on the current row back into the queue.
+Refuse a record-only request, which its producer re-raises."
   (interactive)
   (let* ((card (alist-get 'card (triage-history--current)))
          (name (triage-history--title card))
          (buffer (current-buffer)))
+    (when (alist-get 'record_only card)
+      (user-error "Record-only requests are re-raised by their producer"))
     (triage-api-request
      'post (triage-api-card-path (alist-get 'id card) "reload")
      :then (lambda (_)
@@ -162,7 +165,7 @@ does.  The body holds `cards' and `today_count'."
              (triage-queue-refresh)
              (triage-history--load buffer))
      :else (lambda (status msg)
-             (if (eql status 409)
+             (if (and (eql status 409) (equal msg "card is already queued"))
                  (message "Already queued · %s" name)
                (message "%s"
                         (propertize (format "Reload failed: %s" msg)

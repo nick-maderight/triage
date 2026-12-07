@@ -1603,6 +1603,8 @@ async fn record_only_answer_stores_option_and_text_without_launch() {
     assert_eq!(row["swipe"]["text"], "line one\nline two");
     assert_eq!(row["swipe"]["note"], "check");
     assert_eq!(row["swipe"]["reason"], "recorded");
+    assert_eq!(row["card"]["record_only"], true);
+    assert_eq!(row["card"]["status"], "waiting");
     assert_eq!(answer(&first_id, serde_json::json!({"option": 0})).await.status, StatusCode::CONFLICT);
 
     let second_id = post("lf-2.v1", "Davies: confirm price").await.body["card"].as_str().unwrap().to_owned();
@@ -1621,6 +1623,80 @@ async fn record_only_answer_stores_option_and_text_without_launch() {
     let queue = state.db.queue(crate::events::now_ms()).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].id, third_id);
+    server.abort();
+}
+
+#[tokio::test]
+async fn record_only_swipe_persistence_failure_is_a_server_error() {
+    let directory = TestDir::new("triage-record-only-swipe-failure");
+    let path = directory.0.join("triage.sqlite");
+    let state = state(Db::open(&path).unwrap(), None);
+    let (address, server) = start_http_server(state.clone()).await;
+    let event = event_with_id(
+        crate::events::T_FINDING,
+        "urn:test:leadflow",
+        "lf-write-failure.v1",
+        serde_json::json!({"title": "Davies: confirm scope", "record_only": true, "options": [{"label": "Send"}]}),
+    );
+    let posted = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&event).unwrap()).await;
+    let id = posted.body["card"].as_str().unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER fail_record_only_swipe BEFORE INSERT ON events
+                   WHEN NEW.type = 'swipe' AND NEW.data LIKE '%\"reason\":\"recorded\"%'
+                   BEGIN SELECT RAISE(ABORT, 'forced swipe failure'); END;",
+        )
+        .unwrap();
+    let path = format!("/v1/cards/{id}/answer");
+    let rejected = http_request(address, "POST", &path, r#"{"option":0}"#).await;
+    assert_eq!(rejected.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", rejected.body);
+    assert_eq!(rejected.body["error"], "could not record swipe");
+    assert_eq!(state.db.queue(crate::events::now_ms()).unwrap().len(), 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn record_only_finding_with_questions_is_rejected() {
+    let state = state(Db::open(Path::new(":memory:")).unwrap(), None);
+    let (address, server) = start_http_server(state.clone()).await;
+    let post = |id: &str, data: serde_json::Value| {
+        let event = event_with_id(
+            crate::events::T_FINDING,
+            "urn:test:leadflow-questions",
+            id,
+            data,
+        );
+        async move {
+            http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&event).unwrap()).await
+        }
+    };
+
+    let rejected = post(
+        "lf-q.v1",
+        serde_json::json!({
+            "title": "Davies: pick a colour",
+            "record_only": true,
+            "questions": [{"label": "Colour", "question": "Which colour?", "options": [{"label": "Blue"}]}]
+        }),
+    )
+    .await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST, "{}", rejected.body);
+    assert_eq!(rejected.body["error"], "invalid finding questions");
+    assert_eq!(state.db.queue(crate::events::now_ms()).unwrap().len(), 0);
+
+    let accepted = post(
+        "lf-options.v1",
+        serde_json::json!({
+            "title": "Davies: confirm scope",
+            "record_only": true,
+            "options": [{"label": "Send"}, {"label": "Hold"}]
+        }),
+    )
+    .await;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+    assert_eq!(accepted.body["stored"], true);
+    assert_eq!(state.db.queue(crate::events::now_ms()).unwrap().len(), 1);
     server.abort();
 }
 

@@ -822,6 +822,26 @@ fn target_lock(db: &Db, card: &Card) -> Option<std::sync::Arc<std::sync::Mutex<(
     }
 }
 
+/// Execute an answer for a queued card without exposing image-handoff state.
+#[allow(dead_code)] // Retains the original five-argument caller contract.
+pub fn answer(
+    db: &Db,
+    card: &Card,
+    req: &AnswerReq,
+    launch: &Launch,
+    image: Option<&Upload>,
+) -> Result<(), String> {
+    let mut image_may_be_handed_off = false;
+    answer_with_image_handoff(
+        db,
+        card,
+        req,
+        launch,
+        image,
+        &mut image_may_be_handed_off,
+    )
+}
+
 /// Execute an answer for a queued card.
 /// - ask: re-capture the pane, require `omp::classify(title) == Asking` and a parsed
 ///   dialog cursor; move with Down/Up to `option` (or to the last row for `text`,
@@ -831,12 +851,14 @@ fn target_lock(db: &Db, card: &Card) -> Option<std::sync::Arc<std::sync::Mutex<(
 /// - A plan answer requires a queued card and an open review overlay. It sends Enter for approval. For a refine it confirms the overlay's `Refine plan` row when the review offers one, else it sends Escape; once the overlay closes it sends the note as literal text, and stores the choice in the swipe.
 ///
 /// `launch` names the harness, tmux session, model and thinking level a launched session uses.
-pub fn answer(
+/// Sets the flag before an image may be handed off to a launch destination.
+pub(crate) fn answer_with_image_handoff(
     db: &Db,
     card: &Card,
     req: &AnswerReq,
     launch: &Launch,
     image: Option<&Upload>,
+    image_may_be_handed_off: &mut bool,
 ) -> Result<(), String> {
     if card.record_only {
         return answer_record_only(db, card, req);
@@ -845,7 +867,7 @@ pub fn answer(
     let _target_guard = target_mutex.as_ref().map(|mutex| mutex.lock().unwrap());
     match card.kind {
         Kind::Ask => answer_ask(db, card, req, launch),
-        Kind::Finding => answer_finding(db, card, req, launch, image),
+        Kind::Finding => answer_finding(db, card, req, launch, image, image_may_be_handed_off),
         Kind::Plan => answer_plan(db, card, req, launch),
         Kind::Info => {
             let answer_lock = db.answer_lock(&card.id);
@@ -1038,7 +1060,7 @@ pub fn dispatch(
         db,
         dispatch_brief(card, start, task, note),
     )?;
-    let pane = launch_brief(db, card, launch, &path, start, image, new_window)?;
+    let pane = launch_brief(db, card, launch, &path, start, image, new_window, None)?;
     let label = launch_label(start, task);
     let recorded = if matches!(card.kind, Kind::Ask | Kind::Plan) {
         let doing = match start {
@@ -1364,6 +1386,14 @@ fn brief_opening(brief: &Path) -> Result<String, String> {
     ))
 }
 
+fn mark_image_handoff(image: Option<&Upload>, handoff: &mut Option<&mut bool>) {
+    if image.is_some()
+        && let Some(handoff) = handoff.as_deref_mut()
+    {
+        *handoff = true;
+    }
+}
+
 /// For omp, type into the source pane only when it waits for input. Otherwise open a new omp window in
 /// the daemon's launch session and never take a window another launch left behind. A new
 /// window starts in omp goal mode with an objective that names the brief, except a plan
@@ -1372,6 +1402,7 @@ fn brief_opening(brief: &Path) -> Result<String, String> {
 /// keeps its own modes and receives the brief as typed text, except that a plan-into dispatch
 /// always opens a new window, because only launch flags turn plan-yolo on. A caller that asks
 /// for `new_window` opens a window of its own instead.
+#[allow(clippy::too_many_arguments)]
 fn launch_brief(
     db: &Db,
     card: &Card,
@@ -1380,8 +1411,10 @@ fn launch_brief(
     start: Start,
     image: Option<&Upload>,
     new_window: bool,
+    mut image_may_be_handed_off: Option<&mut bool>,
 ) -> Result<String, String> {
     if launch.engine == Engine::Ompsdk {
+        mark_image_handoff(image, &mut image_may_be_handed_off);
         return ompsdk_track::launch_brief(db, card, launch, brief, start, image);
     }
     // Only a pane that finished its turn takes typed text. A plan review also reads as waiting,
@@ -1400,6 +1433,7 @@ fn launch_brief(
                 candidate.id == pane && omp::classify(&candidate.title) == PaneState::Waiting
             });
         if waiting {
+            mark_image_handoff(image, &mut image_may_be_handed_off);
             type_brief(pane, brief, start, image)?;
             return Ok(pane.to_owned());
         }
@@ -1411,7 +1445,9 @@ fn launch_brief(
         start,
         image,
     )?;
-    open_window(launch, &workdir(&card.source.cwd)?, &command)
+    let cwd = workdir(&card.source.cwd)?;
+    mark_image_handoff(image, &mut image_may_be_handed_off);
+    open_window(launch, &cwd, &command)
 }
 
 /// Open an omp window on `command`.
@@ -3334,6 +3370,7 @@ fn answer_finding(
     req: &AnswerReq,
     launch: &Launch,
     image: Option<&Upload>,
+    image_may_be_handed_off: &mut bool,
 ) -> Result<(), String> {
     let answer_lock = db.answer_lock(&card.id);
     let _answer_guard = answer_lock.lock().unwrap();
@@ -3345,7 +3382,7 @@ fn answer_finding(
         return Err("card is not queued".to_owned());
     }
     if !card.questions.is_empty() {
-        return answer_finding_questions(db, card, req, launch, image, swipe.as_ref());
+        return answer_finding_questions(db, card, req, launch, image, image_may_be_handed_off, swipe.as_ref());
     }
     let index = req
         .option
@@ -3365,6 +3402,7 @@ fn answer_finding(
         card,
         launch,
         image,
+        image_may_be_handed_off,
         swipe.as_ref(),
         start,
         (index, req.note.as_deref(), &label),
@@ -3396,6 +3434,7 @@ fn finding_pane_for_answer(
     card: &Card,
     launch: &Launch,
     image: Option<&Upload>,
+    image_may_be_handed_off: &mut bool,
     swipe: Option<&Swipe>,
     start: Start,
     (option, note, label): (usize, Option<&str>, &str),
@@ -3419,7 +3458,7 @@ fn finding_pane_for_answer(
         (pane, true)
     } else {
         let path = write_brief(db, brief())?;
-        let pane = launch_brief(db, card, launch, &path, start, image, false)?;
+        let pane = launch_brief(db, card, launch, &path, start, image, false, Some(image_may_be_handed_off))?;
         let pending = record_pending_finding_pane(db, &card.id, option, note, &pane, label);
         if !no_pane {
             tmux::tag_finding_pane(&pane, &card.id, option, note, label)
@@ -3443,6 +3482,7 @@ fn answer_finding_questions(
     req: &AnswerReq,
     launch: &Launch,
     image: Option<&Upload>,
+    image_may_be_handed_off: &mut bool,
     swipe: Option<&Swipe>,
 ) -> Result<(), String> {
     if req.option.is_some() || req.text.is_some() {
@@ -3496,6 +3536,7 @@ fn answer_finding_questions(
             card,
             launch,
             image,
+            image_may_be_handed_off,
             swipe,
             start,
             (card.options.len(), Some(identity.as_str()), &label),
