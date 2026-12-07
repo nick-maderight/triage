@@ -1387,10 +1387,10 @@ fn brief_opening(brief: &Path) -> Result<String, String> {
 }
 
 fn mark_image_handoff(image: Option<&Upload>, handoff: &mut Option<&mut bool>) {
-    if image.is_some() {
-        if let Some(handoff) = handoff.as_deref_mut() {
-            *handoff = true;
-        }
+    if image.is_some()
+        && let Some(handoff) = handoff.as_deref_mut()
+    {
+        *handoff = true;
     }
 }
 
@@ -1402,6 +1402,7 @@ fn mark_image_handoff(image: Option<&Upload>, handoff: &mut Option<&mut bool>) {
 /// keeps its own modes and receives the brief as typed text, except that a plan-into dispatch
 /// always opens a new window, because only launch flags turn plan-yolo on. A caller that asks
 /// for `new_window` opens a window of its own instead.
+#[allow(clippy::too_many_arguments)]
 fn launch_brief(
     db: &Db,
     card: &Card,

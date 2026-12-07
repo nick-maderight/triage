@@ -473,10 +473,10 @@ async fn answer(
             &mut image_may_be_handed_off,
         )
         .map_err(CardActionError::Action);
-        if !image_may_be_handed_off {
-            if let Some(image) = &image {
-                let _ = std::fs::remove_file(&image.path);
-            }
+        if !image_may_be_handed_off
+            && let Some(image) = &image
+        {
+            let _ = std::fs::remove_file(&image.path);
         }
         result
     })
