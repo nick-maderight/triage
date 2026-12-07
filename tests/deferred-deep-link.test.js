@@ -160,6 +160,12 @@ test('a deferred deep link stays deferred, then opens when a queue refresh activ
       linkDeferred: null,
     };
     const announcements = [];
+
+    let rendered;
+    const main = { replaceChildren: (...children) => (rendered = children[0]) };
+    const deferredLinkSource =
+      app.match(/^  function deferredLinkView\([^\n]*\) \{[\s\S]*?^  \}/m)?.[0] ?? '';
+
     const context = vm.createContext({
       S: state,
       api: async () => responses.shift(),
@@ -167,22 +173,27 @@ test('a deferred deep link stays deferred, then opens when a queue refresh activ
       byPriority: () => 0,
       countsFrom: (cards) => ({ finding: cards.length }),
       reloadIfStale: () => false,
-      render: () => {
-        state.shownId = state.cards[state.idx]?.id || null;
-      },
+      current: () => state.cards[state.idx] || null,
+      $: (selector) => (selector === '#main' ? main : null),
+      cardView: () => null,
+      titleOf: () => '',
+      emptyView: () => null,
+      observeReports() {},
+      updateClamps() {},
+      restore() {},
       updateHeader() {},
       updateQueueLine() {},
       emptyHistory() {},
       announce: (message) => announcements.push(message),
       setConnection() {},
       h: element,
-      showInbox() {},
       el: element,
+      showInbox() {},
       location: { hash: `#card=${encodeURIComponent(cardId)}` },
     });
     vm.runInContext(
-      `${['applyQueue', 'refresh', 'selectHashCard', 'deferredLinkView'].map(functionSource).join('\n')}\n` +
-        'Object.assign(globalThis, { refresh, deferredLinkView });',
+      `${['applyQueue', 'refresh', 'selectHashCard', 'answeredLinkView', 'render'].map(functionSource).join('\n')}\n${deferredLinkSource}\n` +
+        'Object.assign(globalThis, { refresh });',
       context,
     );
 
@@ -190,7 +201,8 @@ test('a deferred deep link stays deferred, then opens when a queue refresh activ
     assert.equal(state.linkAnswered, true);
     assert.equal(state.linkDeferred, deferred);
     assert.match(announcements.at(-1), /^This request is deferred until /);
-    const status = context.deferredLinkView().children[0];
+
+    const status = rendered.children[0];
     assert.equal(status.props.role, 'status');
     assert.match(status.children.join(''), /^This request is deferred until /);
 
