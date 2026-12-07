@@ -232,6 +232,35 @@ test('a card link waits for the first queue before it claims the card is answere
   assert.deepEqual(calls.renders, []);
 });
 
+test('a malformed card hash is treated as an unknown link and startup continues', () => {
+  const state = { pending: null, cards: [recordCard], deferred: [], idx: 0, drafts: new Map(), initialized: true };
+  const { context, calls } = harness(state, '#card=%');
+  vm.runInContext(`${functionSource('selectHashCard')}\nglobalThis.ui = { selectHashCard };`, context);
+  assert.doesNotThrow(() => context.ui.selectHashCard());
+  assert.equal(state.linkAnswered, true, 'the answered line replaces the card');
+  assert.equal(state.idx, 0, 'the selection stays put');
+  assert.deepEqual(calls.said, ['This request was already answered.']);
+  assert.deepEqual(calls.toasts, []);
+});
+
+test('history and context rows call a recorded record-only answer Recorded', () => {
+  const { context } = harness({});
+  const source = sliceBetween('  const heading =', '  const answerable =');
+  vm.runInContext(`${source}\nglobalThis.ui = { rowStatus };`, context);
+  const recorded = context.ui.rowStatus({
+    card: { id: 'f1', kind: 'finding', record_only: true, status: 'waiting' },
+    swipe: { action: 'done', reason: 'recorded' },
+  });
+  assert.deepEqual(recorded.children, ['Recorded']);
+  assert.equal(recorded.props['data-tone'], 'positive');
+  const waiting = context.ui.rowStatus({
+    card: { id: 'f2', kind: 'finding', status: 'waiting' },
+    swipe: null,
+  });
+  assert.deepEqual(waiting.children, ['Waiting on you']);
+  assert.equal(waiting.props['data-tone'], undefined, 'a waiting row keeps its plain label');
+});
+
 test('a record-only answer is reported as recorded, never launched', () => {
   const card = { ...recordCard, title: 'Davies: confirm scope' };
   const { context } = harness({ pending: null, drafts: new Map() });
@@ -239,3 +268,4 @@ test('a record-only answer is reported as recorded, never launched', () => {
   assert.equal(context.resultMessage(card, 'answer', { option: 0, text: null }), 'Recorded Send · Davies: confirm scope');
   assert.equal(context.resultMessage(card, 'answer', { option: null, text: 'line one' }), 'Recorded line one · Davies: confirm scope');
 });
+

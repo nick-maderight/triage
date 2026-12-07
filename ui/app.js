@@ -149,8 +149,14 @@ const S = {
       [label, tone] = STATUS_LABELS[key] || STATUS_LABELS.notice;
     return { label, tone, title: hit ? heading(c.body) || title.slice(hit[0].length) : titleOf(c) };
   };
-  const rowStatus = (c) => {
-    const status = cardStatus(c);
+  // A recorded record-only answer shows Recorded. Its card still waits server side.
+  const rowStatus = (row) => {
+    const c = row?.card || {},
+      s = row?.swipe || {},
+      status =
+        c.record_only && s.action === 'done' && s.reason === 'recorded'
+          ? { label: 'Recorded', tone: 'positive' }
+          : cardStatus(c);
     return h('span', { class: 'row-status', 'data-tone': status.tone }, status.label);
   };
   const answerable = (c) => (c.kind !== 'ask' && c.kind !== 'plan') || c.answerable !== false,
@@ -3176,7 +3182,7 @@ const S = {
         'div',
         'h-meta',
         chip(c.kind || 'unknown'),
-        rowStatus(c),
+        rowStatus(row),
         el('span', 'h-source', sourceName(c.source || {})),
         at == null
           ? el('span', null, 'Time unknown')
@@ -3302,7 +3308,7 @@ const S = {
         'div',
         'h-meta',
         chip(c.kind || 'unknown'),
-        rowStatus(c),
+        rowStatus(item),
         el('span', 'h-source', sourceName(c.source || {})),
         at == null
           ? el('span', null, 'Time unknown')
@@ -3698,8 +3704,12 @@ const S = {
       S.linkPending = true;
       return;
     }
-    const cardId = decodeURIComponent(match[1]),
-      i = S.cards.findIndex((c) => c.id === cardId),
+    // A malformed link names no card. It shows the answered line like an unknown id.
+    let cardId = null;
+    try {
+      cardId = decodeURIComponent(match[1]);
+    } catch {}
+    const i = S.cards.findIndex((c) => c.id === cardId),
       deferred = (S.deferred || []).find((c) => c.id === cardId);
     if (i < 0) {
       if (deferred) {
