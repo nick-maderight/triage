@@ -464,7 +464,7 @@ async fn answer(
             }
         };
         let mut image_may_be_handed_off = false;
-        let result = crate::cards::answer(
+        let result = crate::cards::answer_with_image_handoff(
             db,
             &card,
             &answer,

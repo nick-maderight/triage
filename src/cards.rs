@@ -822,6 +822,26 @@ fn target_lock(db: &Db, card: &Card) -> Option<std::sync::Arc<std::sync::Mutex<(
     }
 }
 
+/// Execute an answer for a queued card without exposing image-handoff state.
+#[allow(dead_code)] // Retains the original five-argument caller contract.
+pub fn answer(
+    db: &Db,
+    card: &Card,
+    req: &AnswerReq,
+    launch: &Launch,
+    image: Option<&Upload>,
+) -> Result<(), String> {
+    let mut image_may_be_handed_off = false;
+    answer_with_image_handoff(
+        db,
+        card,
+        req,
+        launch,
+        image,
+        &mut image_may_be_handed_off,
+    )
+}
+
 /// Execute an answer for a queued card.
 /// - ask: re-capture the pane, require `omp::classify(title) == Asking` and a parsed
 ///   dialog cursor; move with Down/Up to `option` (or to the last row for `text`,
@@ -831,7 +851,8 @@ fn target_lock(db: &Db, card: &Card) -> Option<std::sync::Arc<std::sync::Mutex<(
 /// - A plan answer requires a queued card and an open review overlay. It sends Enter for approval. For a refine it confirms the overlay's `Refine plan` row when the review offers one, else it sends Escape; once the overlay closes it sends the note as literal text, and stores the choice in the swipe.
 ///
 /// `launch` names the harness, tmux session, model and thinking level a launched session uses.
-pub fn answer(
+/// Sets the flag before an image may be handed off to a launch destination.
+pub(crate) fn answer_with_image_handoff(
     db: &Db,
     card: &Card,
     req: &AnswerReq,
