@@ -39,7 +39,7 @@ async function waitForAsk(port, child, output) {
     }
     await delay(50);
   }
-  throw new Error(`profile transcript did not produce an ask card${lastError ? `: ${lastError.message}` : ''}\n${output()}`);
+  assert.fail(`profile transcript did not produce an ask card${lastError ? `: ${lastError.message}` : ''}\n${output()}`);
 }
 
 async function stop(child) {
