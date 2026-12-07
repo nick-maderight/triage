@@ -111,6 +111,7 @@ test('ingest rejects unanswerable finding questions and invalid record_only flag
     assert.deepEqual((await waitForQueue(queueUrl, child)).cards, []);
     const unanswerable = await postFinding('empty-options-question', {
       title: 'Unanswerable question',
+      record_only: true,
       questions: [{ label: 'Decision', question: 'Which choice?', options: [], allow_other: false }],
     });
     const unanswerableBody = await unanswerable.json();
