@@ -35,32 +35,6 @@ pub fn classify(title: &str) -> PaneState {
     }
 }
 
-pub(crate) fn agent_dir() -> Option<PathBuf> {
-    let output = match std::process::Command::new("omp")
-        .args(["config", "path"])
-        .output()
-    {
-        Ok(output) => output,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return std::env::var_os("HOME")
-                .map(|home| PathBuf::from(home).join(".omp/agent"));
-        }
-        Err(_) => return None,
-    };
-    let dir = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (output.status.success() && !dir.is_empty()).then(|| dir.into())
-}
-
-fn transcript_agent_dir() -> Option<&'static Path> {
-    static AGENT_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    if let Some(dir) = AGENT_DIR.get() {
-        return Some(dir.as_path());
-    }
-    let dir = agent_dir()?;
-    let _ = AGENT_DIR.set(dir);
-    AGENT_DIR.get().map(PathBuf::as_path)
-}
-
 /// The transcript named by the pane's omp breadcrumb, in the configured agent
 /// directory's `terminal-sessions/` subdirectory: `pts-N` line 2 for the pane's
 /// tty `/dev/pts/N`. The crumb names a session, but a
@@ -74,7 +48,7 @@ pub fn transcript_path(pane: &tmux::Pane) -> Option<PathBuf> {
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let session_file = transcript_agent_dir()?
+    let session_file = crate::server::transcript_agent_dir()?
         .join("terminal-sessions")
         .join(format!("pts-{number}"));
     let contents = fs::read_to_string(&session_file).ok()?;

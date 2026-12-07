@@ -844,6 +844,32 @@ const MODELS_CHECK: std::time::Duration = std::time::Duration::from_secs(30);
 /// The modification times of [`OMP_CONFIG_FILES`] in order; a missing file reads as `None`.
 type ConfigStamp = Vec<Option<std::time::SystemTime>>;
 
+fn omp_agent_dir() -> Option<std::path::PathBuf> {
+    let output = match std::process::Command::new("omp")
+        .args(["config", "path"])
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return std::env::var_os("HOME")
+                .map(|home| std::path::PathBuf::from(home).join(".omp/agent"));
+        }
+        Err(_) => return None,
+    };
+    let dir = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && !dir.is_empty()).then(|| dir.into())
+}
+
+pub(crate) fn transcript_agent_dir() -> Option<&'static std::path::Path> {
+    static AGENT_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    if let Some(dir) = AGENT_DIR.get() {
+        return Some(dir.as_path());
+    }
+    let dir = omp_agent_dir()?;
+    let _ = AGENT_DIR.set(dir);
+    AGENT_DIR.get().map(std::path::PathBuf::as_path)
+}
+
 /// Starts the catalog thread when first forced; forcing only spawns, it never waits. The thread
 /// loads at once, then retries after a failed catalog query.
 static MODELS_LOAD: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
@@ -852,7 +878,7 @@ static MODELS_LOAD: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
         .spawn(|| {
             let mut loaded = None;
             loop {
-                let dir = crate::omp::agent_dir();
+                let dir = omp_agent_dir();
                 refresh_models(dir.as_deref(), &mut loaded);
                 std::thread::sleep(MODELS_CHECK);
             }
