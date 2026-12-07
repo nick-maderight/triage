@@ -50,7 +50,8 @@
       triage-queue-unreachable-since nil
       triage-queue--refreshing nil
       triage-queue--dirty nil
-      triage-queue--retry-delay 1)
+      triage-queue--retry-delay 1
+      triage-queue-client-stale nil)
   (clrhash triage-queue--inflight)
   (clrhash triage-queue--drafts))
 
@@ -180,6 +181,14 @@
   `((specversion . "1.0") (id . ,id) (source . "test://emacs")
     (type . "triage.info")
     (data . ((body . ,body)))))
+
+(ert-deftest triage-daemon-test-client-matches-its-daemon-build ()
+  "A client hashes its files as a daemon built from the same tree does."
+  (triage-test-with-daemon
+    (triage-test--subscribe 'test)
+    (should (equal (alist-get 'emacs (triage-api-request-sync 'get "/v1/queue"))
+                   triage-api-client-sha))
+    (should-not triage-queue-client-stale)))
 
 (ert-deftest triage-daemon-test-stream-refresh ()
   "An SSE queue event refreshes the queue with no manual refresh."

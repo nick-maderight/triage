@@ -1370,6 +1370,21 @@ async fn shell_files_revalidate_and_compress() {
     server.abort();
 }
 
+#[test]
+fn emacs_client_hash_covers_every_client_source() {
+    let sources: Vec<&str> = include_str!("../../emacs/Makefile")
+        .lines()
+        .find_map(|line| line.strip_prefix("SRC = "))
+        .expect("emacs/Makefile lists SRC")
+        .split_whitespace()
+        .collect();
+    let hashed: Vec<&str> = super::EMACS_CLIENT.iter().map(|(file, _)| *file).collect();
+    assert_eq!(
+        hashed, sources,
+        "a client file the hash skips can drift unseen"
+    );
+}
+
 #[tokio::test]
 async fn ingest_rejects_empty_event_id() {
     let state = state(Db::open(Path::new(":memory:")).unwrap(), None);

@@ -12,6 +12,7 @@ const harness = `
   (defvar triage-queue-connection 'connecting)
   (defvar triage-queue-initialized nil)
   (defvar triage-queue-unreachable-since nil)
+  (defvar triage-queue-client-stale nil)
   (defvar triage-inbox--idx 0)
   (defvar triage-inbox--shown-id nil)
   (defvar triage-inbox--shown-card nil)

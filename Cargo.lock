@@ -1579,6 +1579,7 @@ dependencies = [
  "clap",
  "glob",
  "libc",
+ "ring",
  "rusqlite",
  "scraper",
  "serde",

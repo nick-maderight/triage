@@ -42,6 +42,9 @@ Until float time UNTIL, the card with ID only accepts RUN.")
 (defvar triage-queue-unreachable-since nil
   "Float time when the daemon became unreachable, or nil when reachable.")
 
+(defvar triage-queue-client-stale nil
+  "Non-nil when the daemon was built from other client code than Emacs loaded.")
+
 (defvar triage-queue-update-hook nil
   "Hook run after every queue apply, local action and connection change.")
 
@@ -219,6 +222,8 @@ Until float time UNTIL, the card with ID only accepts RUN.")
     (setq triage-queue-cards (triage-queue--deck incoming))
     (setq triage-queue-counts (triage-card-counts triage-queue-cards)
           triage-queue-version (alist-get 'version body)
+          triage-queue-client-stale (let ((built (alist-get 'emacs body)))
+                                      (and built (not (equal built triage-api-client-sha))))
           triage-queue-connection 'connected
           triage-queue-initialized t
           triage-queue-unreachable-since nil

@@ -22,6 +22,23 @@
   "Base URL of the triage daemon."
   :type 'string)
 
+(defconst triage-api-client-files
+  '("triage-api.el" "triage-card.el" "triage-queue.el" "triage-render.el"
+    "triage-launch.el" "triage-peek.el" "triage-history.el" "triage-settings.el"
+    "triage-inbox.el" "triage-context.el" "triage-clock.el" "triage.el")
+  "Client source files, in the order the daemon hashes them.")
+
+(defconst triage-api-client-sha
+  (let ((dir (file-name-directory (or load-file-name buffer-file-name))))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (dolist (file triage-api-client-files)
+        (goto-char (point-max))
+        (insert-file-contents-literally (expand-file-name file dir)))
+      (secure-hash 'sha256 (buffer-string))))
+  "SHA-256 of the client source files beside this one, read as it loads.
+`GET /v1/queue' names the hash of the daemon's own copy as `emacs'.")
+
 (define-error 'triage-api-error "Triage request failed")
 
 (defun triage-api-url (path)

@@ -193,8 +193,8 @@ Ask and plan cards carry an explicit answerable flag."
 
 (defun triage-card-launch-allowed-p (card _step)
   "Return non-nil when CARD supports launching a session.
-A record-only finding launches as context. Its card stays queued, so the
-producer still reads the answer."
+A record-only finding launches as context.  Its card stays queued for the
+producer to read the answer."
   (or (not (triage-card-record-only-p card))
       (equal (alist-get 'kind card) "finding")))
 

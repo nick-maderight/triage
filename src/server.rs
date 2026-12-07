@@ -232,6 +232,44 @@ static SHELL_ETAG: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!("W/\"{:016x}\"", hasher.finish())
 });
 
+/// Builds the table of Emacs client sources, in `emacs/Makefile` `SRC` order.
+macro_rules! emacs_client {
+    ($($file:literal),* $(,)?) => {
+        &[$(($file, include_str!(concat!("../emacs/", $file)))),*]
+    };
+}
+
+const EMACS_CLIENT: &[(&str, &str)] = emacs_client!(
+    "triage-api.el",
+    "triage-card.el",
+    "triage-queue.el",
+    "triage-render.el",
+    "triage-launch.el",
+    "triage-peek.el",
+    "triage-history.el",
+    "triage-settings.el",
+    "triage-inbox.el",
+    "triage-context.el",
+    "triage-clock.el",
+    "triage.el",
+);
+
+/// SHA-256 of the Emacs client sources this build carries, in hex. `GET /v1/queue` names it as
+/// `emacs`. `triage-api.el` hashes the files it loads the same way, which lets an Emacs that runs
+/// other client code warn about it.
+static EMACS_SHA: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    for (_, source) in EMACS_CLIENT {
+        context.update(source.as_bytes());
+    }
+    context
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+});
+
 fn shell_file(
     headers: &axum::http::HeaderMap,
     content_type: &'static str,
@@ -339,7 +377,7 @@ async fn queue(State(state): State<Arc<AppState>>) -> axum::response::Response {
                 .into_iter()
                 .map(|(id, until_ms)| serde_json::json!({"id": id, "until_ms": until_ms}))
                 .collect();
-            axum::Json(serde_json::json!({"cards": cards, "deferred": deferred, "counts": counts, "version": version, "shell": SHELL_ETAG.as_str()})).into_response()
+            axum::Json(serde_json::json!({"cards": cards, "deferred": deferred, "counts": counts, "version": version, "shell": SHELL_ETAG.as_str(), "emacs": EMACS_SHA.as_str()})).into_response()
         }
         Ok(Err(error)) => internal_error(error),
         Err(error) => internal_error(error),

@@ -211,5 +211,29 @@ deck redraw there would replace the text of the New session sheet."
       (should (string-match-p "Inbox zero" (buffer-string)))
       (should-not (string-match-p "Loading inbox…" (buffer-string))))))
 
+(ert-deftest triage-inbox-test-client-unlike-the-daemon-build-says-so ()
+  "A daemon built from other client code puts a warning above the deck.
+A daemon that names no client hash, as an older build, warns nothing."
+  (let ((triage-queue-cards nil)
+        (triage-queue-shown-id nil)
+        (triage-queue-counts nil)
+        (triage-queue-version nil)
+        (triage-queue-connection 'connecting)
+        (triage-queue-initialized nil)
+        (triage-queue-unreachable-since nil)
+        (triage-queue--retry-delay 1)
+        (triage-queue-client-stale nil)
+        (triage-queue-update-hook nil))
+    (with-temp-buffer
+      (triage-inbox-mode)
+      (pcase-dolist (`(,built . ,warned)
+                     `(("0000" . t) (,triage-api-client-sha . nil) (nil . nil)))
+        (triage-queue--apply `((cards) (version . 1)
+                               ,@(and built `((emacs . ,built)))))
+        (triage-inbox--render)
+        (should (eq warned (and (string-match-p "Client differs from the daemon"
+                                                (buffer-string))
+                                t)))))))
+
 (provide 'triage-inbox-test)
 ;;; triage-inbox-test.el ends here
