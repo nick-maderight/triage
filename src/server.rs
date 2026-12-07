@@ -366,7 +366,7 @@ async fn ingest(
 ) -> axum::response::Response {
     let card = card_from_event(&event);
     let card_id = card.as_ref().map(|card| card.id.clone());
-    // Only malformed questions leave a finding without a card.
+    // Malformed questions leave a finding without a card. A record-only finding with any is malformed.
     if card.is_none() && event.r#type == crate::events::T_FINDING {
         return error_response(axum::http::StatusCode::BAD_REQUEST, "invalid finding questions");
     }
@@ -1410,7 +1410,7 @@ async fn history(
                     let options: Vec<_> =
                         card.options.iter().map(|option| serde_json::json!({"label": option.label})).collect();
                     serde_json::json!({
-                        "card": {"id": card.id, "kind": card.kind, "title": card.title, "source": card.source, "options": options, "status": card.status, "refs": card.refs},
+                        "card": {"id": card.id, "kind": card.kind, "title": card.title, "source": card.source, "options": options, "status": card.status, "refs": card.refs, "record_only": card.record_only},
                         "swipe": swipe,
                     })
                 })
@@ -1613,7 +1613,8 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
     } else {
         false
     };
-    // Malformed or unanswerable finding questions reject the event. Other events and absent fields have none.
+    // Malformed or unanswerable finding questions reject the event. A record-only finding answers
+    // with an option, text or note. Questions on one are malformed too.
     let questions = match data.get("questions") {
         Some(value) if ev.r#type == crate::events::T_FINDING => {
             serde_json::from_value::<Vec<crate::events::CardQuestion>>(value.clone())
@@ -1626,6 +1627,9 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
         }
         _ => Vec::new(),
     };
+    if record_only && !questions.is_empty() {
+        return None;
+    }
     let (kind, priority, title, star, options, answerable, allow_other, body, refs, level) =
         if ev.r#type == crate::events::T_FINDING {
             let mut options = data

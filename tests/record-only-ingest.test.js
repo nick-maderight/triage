@@ -62,7 +62,7 @@ async function stopServer(child) {
   await exited;
 }
 
-test('ingest rejects unanswerable finding questions and invalid record_only flags, and defaults an omitted value to false', async () => {
+test('ingest rejects malformed finding questions and a record-only finding with questions', async () => {
   const tempRoot = path.resolve(__dirname, '../target/tmp');
   fs.mkdirSync(tempRoot, { recursive: true });
   const scratch = fs.mkdtempSync(path.join(tempRoot, 'record-only-ingest.'));
@@ -122,14 +122,41 @@ test('ingest rejects unanswerable finding questions and invalid record_only flag
     const unanswerableBody = await unanswerable.json();
     assert.equal(unanswerable.status, 400, JSON.stringify(unanswerableBody));
     assert.deepEqual((await readQueue()).cards, []);
+
+    const withQuestions = await postFinding('record-only-questions', {
+      title: 'Question-bearing request',
+      record_only: true,
+      questions: [{ label: 'Colour', question: 'Which colour?', options: [{ label: 'Blue' }] }],
+    });
+    const withQuestionsBody = await withQuestions.json();
+    assert.equal(withQuestions.status, 400, JSON.stringify(withQuestionsBody));
+    assert.deepEqual((await readQueue()).cards, []);
+
+    const recordOnlyOptions = await postFinding('record-only-options', {
+      title: 'Option-bearing request',
+      record_only: true,
+      options: [{ label: 'Send' }, { label: 'Hold' }],
+    });
+    const recordOnlyReceipt = await recordOnlyOptions.json();
+    assert.equal(recordOnlyOptions.status, 202, JSON.stringify(recordOnlyReceipt));
+    assert.equal(recordOnlyReceipt.stored, true);
+    const optionCards = (await readQueue()).cards;
+    assert.equal(optionCards.length, 1);
+    assert.equal(optionCards[0].record_only, true);
+    assert.deepEqual(optionCards[0].options, [
+      { label: 'Send', recommended: true },
+      { label: 'Hold', recommended: false },
+    ]);
+
     const accepted = await postFinding('missing-record-only', { title: 'Default flag' });
     const receipt = await accepted.json();
     assert.equal(accepted.status, 202, JSON.stringify(receipt));
     assert.equal(receipt.stored, true);
     const cards = (await readQueue()).cards;
-    assert.equal(cards.length, 1);
-    assert.equal(cards[0].id, receipt.card);
-    assert.deepEqual(cards[0].options, [{ label: 'Do as recommended', recommended: true }]);
+    assert.equal(cards.length, 2);
+    const defaultCard = cards.find((card) => card.id === receipt.card);
+    assert.ok(defaultCard, 'the default card is queued');
+    assert.deepEqual(defaultCard.options, [{ label: 'Do as recommended', recommended: true }]);
 
   } finally {
     await stopServer(child);
