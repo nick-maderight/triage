@@ -90,7 +90,7 @@ function uploadCount(directory) {
 }
 
 test('answer image uploads follow card preflight and preserve handoffs', async (t) => {
-  const scratch = fs.mkdtempSync(path.join(__dirname, '.answer-upload-'));
+  const scratch = fs.mkdtempSync(path.join(__dirname, '..', 'target', 'answer-upload-'));
   const tmuxBin = path.join(scratch, 'bin'),
     tmuxLog = path.join(scratch, 'tmux.log');
   fs.mkdirSync(tmuxBin);

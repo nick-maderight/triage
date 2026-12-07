@@ -85,7 +85,7 @@ function element(tag, props = {}, ...children) {
 }
 
 test('a deferred deep link stays deferred, then opens when a queue refresh activates it', async () => {
-  const scratch = fs.mkdtempSync(path.join(__dirname, '.deferred-deep-link-'));
+  const scratch = fs.mkdtempSync(path.join(__dirname, '..', 'target', 'deferred-deep-link-'));
   let child;
   try {
     const dbPath = path.join(scratch, 'triage.db');

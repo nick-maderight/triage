@@ -1693,6 +1693,14 @@ const S = {
   function resultMessage(c, verb, body) {
     if (verb === 'skip') return `Skipped · ${c.title}`;
     if (verb === 'later') return `Later 1 hour · ${c.title}`;
+    if (verb === 'answer' && c.record_only) {
+      const recorded = body.answers
+        ? body.answers
+            .map((answer, i) => answer.text || c.questions?.[i]?.options?.[answer.option]?.label || 'answer')
+            .join(', ')
+        : body.text || c.options?.[body.option]?.label || 'answer';
+      return `Recorded ${recorded} · ${c.title}`;
+    }
     if (verb === 'dispatch' || (verb === 'answer' && body.answers && c.kind === 'finding'))
       return `${
         body.mode === 'plan' || body.mode === 'plan-into' ? 'Planning' : TASKS[body.task]?.doing ?? 'Launching'
