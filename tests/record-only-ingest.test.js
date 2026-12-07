@@ -109,6 +109,11 @@ test('ingest rejects unanswerable finding questions and invalid record_only flag
     });
 
     assert.deepEqual((await waitForQueue(queueUrl, child)).cards, []);
+    const rejected = await postFinding('non-boolean-record-only', { title: 'Malformed flag', record_only: 'true' });
+    const rejectedBody = await rejected.json();
+    assert.equal(rejected.status, 400, JSON.stringify(rejectedBody));
+    assert.deepEqual((await readQueue()).cards, []);
+
     const unanswerable = await postFinding('empty-options-question', {
       title: 'Unanswerable question',
       record_only: true,
@@ -117,11 +122,6 @@ test('ingest rejects unanswerable finding questions and invalid record_only flag
     const unanswerableBody = await unanswerable.json();
     assert.equal(unanswerable.status, 400, JSON.stringify(unanswerableBody));
     assert.deepEqual((await readQueue()).cards, []);
-    const rejected = await postFinding('non-boolean-record-only', { title: 'Malformed flag', record_only: 'true' });
-    const rejectedBody = await rejected.json();
-    assert.equal(rejected.status, 400, JSON.stringify(rejectedBody));
-    assert.deepEqual((await readQueue()).cards, []);
-
     const accepted = await postFinding('missing-record-only', { title: 'Default flag' });
     const receipt = await accepted.json();
     assert.equal(accepted.status, 202, JSON.stringify(receipt));
