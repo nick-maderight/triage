@@ -297,6 +297,19 @@ and review rows as `(step . INDEX)'."
   (triage-render-button "Retry now" "g" nil #'triage-inbox-refresh)
   (insert "\n"))
 
+(defun triage-inbox--insert-stale ()
+  "Insert the warning that the daemon was built from other client code."
+  (insert (propertize "Client differs from the daemon" 'font-lock-face 'triage-status-negative)
+          "\n")
+  (insert (propertize "This Emacs loaded Triage code the daemon was not built from. Its cards can offer actions the daemon refuses."
+                      'font-lock-face 'triage-muted)
+          "\n")
+  (insert (propertize (format "Update %s to the daemon's commit, then run M-x triage-reload."
+                              (abbreviate-file-name
+                               (file-name-directory (symbol-file 'triage-api-url 'defun))))
+                      'font-lock-face 'triage-muted)
+          "\n\n"))
+
 (defun triage-inbox--render ()
   "Redraw the deck for the card at `triage-inbox--idx'.
 Point and window starts survive a redraw of the same card.  Any other
@@ -320,6 +333,8 @@ redraw starts at the top."
       (setq magit-root-section nil)
       (magit-insert-section (triage-inbox-root)
         (insert "\n")
+        (when triage-queue-client-stale
+          (triage-inbox--insert-stale))
         (cond
          (card (triage-render-card card (triage-queue-draft card)
                                    (triage-inbox--action-fn card)))

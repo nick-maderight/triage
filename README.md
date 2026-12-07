@@ -150,7 +150,7 @@ A finding with `record_only: true` launches nothing through its answer. Dispatch
 | GET | `/manifest.webmanifest` | Serve the web app manifest. |
 | GET | `/apple-touch-icon.png` | Serve the iOS home-screen icon. |
 | GET | `/fonts/Geist-Variable.woff2`, `/fonts/GeistMono-Variable.woff2` | Serve the bundled fonts, cached for a year. |
-| GET | `/v1/queue` | Return cards, ask/finding/info/plan counts, queue version, and `shell`, the ETag of the inbox files the daemon serves. |
+| GET | `/v1/queue` | Return cards, ask/finding/info/plan counts, queue version, `shell`, the ETag of the inbox files the daemon serves, and `emacs`, the SHA-256 of the Emacs client sources the daemon was built from. |
 | GET | `/v1/stream` | Stream queue version changes as server-sent `queue` events. |
 | POST | `/v1/ingest` | Accept a CloudEvent and return `202` with `{ "ok": true, "stored": true }`. A `(source, id)` already stored returns `"stored": false`, still `202`. A response for an event that makes a card also carries `"card": "<card id>"`, stored or not. |
 | POST | `/v1/cards/{id}/answer` | Answer a card using an option index, text, or note. Question findings accept one answer per question in `answers[]`; each answer selects an option or supplies permitted custom text. Skip and Keep resolve without launching. Other answers accept optional `mode` (`goal` by default, `plan` or `plan-into`) and `task` (the option label's implied task, or `act` for question answers). Question answers reject `investigate`. Unknown modes or tasks return 400 `unknown mode` or `unknown task`. The route also accepts `engine`, `model`, `thinking`, plan-into `executor` and `executor_thinking`, plus the same optional `image`. Plan approval may include `executor: "@role"`; it must match the visible Plan Review slider or approval returns 422. A dsh plan's `executor` is any selector dsh's catalog offers, and `executor_thinking` is one of that model's efforts, which dsh applies before approving. Invalid thinking levels or selectors return 400. |
@@ -251,6 +251,8 @@ Two performance limits are known. Each poll tick scans and parses every open and
 
 The Emacs client uses `j`/`k` or Left/Right to switch cards. After a card action, the next card takes its place. New cards enter at fifth or deeper, at least four places after the shown card. The same half-second action guard runs here. Repeated card switches reuse Markdown fontification.
 
+Emacs loads the client from the directory on its `load-path`, which nothing updates when the daemon is deployed. The client hashes its source files as it loads and compares that hash with `emacs` from `/v1/queue`. When they differ, the deck opens with "Client differs from the daemon" and names the directory to update before `M-x triage-reload`. A stale client can otherwise offer actions the daemon refuses.
+
 Card actions use Magit-style mnemonic keys, and every dock button prints its key: `d` Dispatch, `D` Do next step, `f` Fix, `A` Act, `p` Plan, `P` Plan into, `a` Acknowledge, `C` Acknowledge & close, `r` Request final report, `R` Restore run, `O` Open in CLI, `s` Skip, `l` Later, `t` Context, `v` Peek, `J` Jump, `n` Note, `o` Other, `w` Copy reply. `?` lists every key on the shown card.
 
 In a session sheet, `C-c C-c` launches from the option rows or the text. `RET` never launches. `A` shows or hides the Advanced rows, Directory, Thinking and Exec effort, and their keys act only while the rows show. The Exec effort Default names the level a Plan into launch runs at.
@@ -275,9 +277,7 @@ Triage reads omp's plan proposals and its Plan Review screen, and an omp update 
 
 The Emacs client lives in `emacs/`. With Emacs 30.1 or newer and dependencies under `ELPACA` listed in `emacs/Makefile` under `DEPS`, run `make -C emacs check`. Run `cargo build` first for daemon-backed ERT tests. Set `TRIAGE_BIN` to the absolute daemon path when needed.
 
-To load changed Emacs files into a running Emacs, run `make -C emacs compile` and then `emacsclient --eval '(triage-reload)'`. A plain `load` keeps each Triage keymap as Emacs first defined it. A new key then stays unbound until Emacs restarts.
-
-Keep the live user unit's `ExecStart` flags during builds and installs. Change them only when changing engine configuration.
+To load changed Emacs files into a running Emacs, run `make -C emacs compile` and then `emacsclient --eval '(triage-reload)'`. A plain `load` keeps each Triage keymap as Emacs first defined it. A new key then stays unbound until Emacs restarts. A deploy that changes `emacs/` also runs `deploy/emacs-client.sh`, which copies the client into the directory Emacs loads, then reloads every Emacs that uses the daemon. The deck warns until each one has loaded the same commit.
 
 ## License
 MIT. See `LICENSE`. The bundled Geist and Geist Mono fonts in `ui/fonts/` are under the SIL Open Font License 1.1, in `ui/fonts/OFL.txt`.
