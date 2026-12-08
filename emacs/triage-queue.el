@@ -274,16 +274,13 @@ A refresh requested while one is in flight runs again once it finishes."
 
 (defun triage-queue-act (card verb body)
   "Run VERB with BODY on CARD, removing it until the daemon responds.
-Return nil if CARD is absent or guarded, else t.  A record-only dispatch
-writes no swipe, so its card stays in the queue."
+Return nil if CARD is absent or guarded, else t."
   (let* ((id (alist-get 'id card))
-         (queued (triage-queue-find id))
-         (keeps (and (triage-card-record-only-p card) (equal verb "dispatch"))))
+         (queued (triage-queue-find id)))
     (when (and queued (not (triage-queue--guarded-p queued verb body)))
       (puthash id t triage-queue--inflight)
-      (unless keeps
-        (setq triage-queue-cards (delq queued triage-queue-cards)
-              triage-queue-counts (triage-card-counts triage-queue-cards)))
+      (setq triage-queue-cards (delq queued triage-queue-cards)
+            triage-queue-counts (triage-card-counts triage-queue-cards))
       (message "%s" (triage-card-result-message queued verb body))
       (run-hooks 'triage-queue-update-hook)
       (setq triage-queue--advance

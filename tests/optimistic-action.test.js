@@ -138,6 +138,16 @@ test('a failed action reports its error and keeps the draft for the returning ca
   assert.equal(calls.refreshes, 1);
 });
 
+test('a recorded record-only answer leaves the deck', async () => {
+  const recordCard = { id: 'ro', kind: 'finding', record_only: true, title: 'RO', options: [{ label: 'Send' }] };
+  const { state, context } = harness({ cards: [recordCard, card('b')], api: async () => ({}) });
+
+  await context.act(state.cards[0], 'answer', { option: 0, text: null }, 'option-0');
+  await settled();
+
+  assert.deepEqual(state.cards.map((c) => c.id), ['b'], 'the answered record-only card left the deck');
+});
+
 test('409 and 404 report a card handled elsewhere without an error', async () => {
   for (const status of [409, 404]) {
     const { state, context, calls } = harness({

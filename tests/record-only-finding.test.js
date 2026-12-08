@@ -211,7 +211,7 @@ function keyHarness(state) {
 }
 const keyEvent = (key) => ({ key, target: { closest: () => null }, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, preventDefault() {} });
 
-test('a record-only finding offers the launch actions, which use it as context', () => {
+test('a record-only finding offers the launch actions like any finding', () => {
   const { context } = harness({ pending: null, remoteSwapUntil: 0, drafts: new Map() });
   loadActions(context);
   for (const [key, id] of [['d', 'dispatch'], ['f', 'fix'], ['A', 'act'], ['p', 'plan'], ['P', 'planInto']])

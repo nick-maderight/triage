@@ -191,13 +191,6 @@ Ask and plan cards carry an explicit answerable flag."
   (and (equal (alist-get 'kind card) "finding")
        (alist-get 'record_only card)))
 
-(defun triage-card-launch-allowed-p (card _step)
-  "Return non-nil when CARD supports launching a session.
-A record-only finding launches as context.  Its card stays queued for the
-producer to read the answer."
-  (or (not (triage-card-record-only-p card))
-      (equal (alist-get 'kind card) "finding")))
-
 (defun triage-card-restorable-p (card)
   "Return non-nil when CARD is an info card for an exited run."
   (let ((id (or (alist-get 'id card) "")))
@@ -449,14 +442,10 @@ Port resultMessage from ui/app.js."
          :label (lambda (card) (and (triage-card-has-step-p card) "Plan next step"))
          :command 'triage-inbox-plan)
    (list 'dispatch :key "d" :label "Dispatch"
-         :offered #'triage-card-launch-allowed-p
          :command 'triage-inbox-dispatch)
-   (list 'fix :key "f" :offered #'triage-card-launch-allowed-p
-         :command 'triage-inbox-fix)
-   (list 'act :key "A" :offered #'triage-card-launch-allowed-p
-         :command 'triage-inbox-act)
-   (list 'plan-into :key "P" :offered #'triage-card-launch-allowed-p
-         :command 'triage-inbox-plan-into)
+   (list 'fix :key "f" :command 'triage-inbox-fix)
+   (list 'act :key "A" :command 'triage-inbox-act)
+   (list 'plan-into :key "P" :command 'triage-inbox-plan-into)
    (list 'do-next :key "D" :label "Do next step"
          :offered (lambda (card _step) (triage-card-has-step-p card))
          :command 'triage-inbox-do-next)

@@ -162,8 +162,8 @@ pub struct Card {
     /// carries none. The inbox then reads its title prefix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<CardStatus>,
-    /// Finding only. A record-only finding launches nothing; its answer is only recorded, and
-    /// the producer reads it back from history.
+    /// Finding only. An option answer on a record-only finding is only recorded, and the producer
+    /// reads it back from history. Dispatch launches a session from it like any other finding.
     #[serde(default, skip_serializing_if = "is_false")]
     pub record_only: bool,
 }
