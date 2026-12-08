@@ -1053,16 +1053,11 @@ pub fn dispatch(
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
     }
-    // A record-only finding dispatches as context. The brief carries the card and its options. No swipe is
-    // written, and the card stays queued for the producer to read the answer.
     let path = write_brief(
         db,
         dispatch_brief(card, start, task, note),
     )?;
     let pane = launch_brief(db, card, launch, &path, start, image, new_window, None)?;
-    if card.record_only {
-        return Ok(());
-    }
     let label = launch_label(start, task);
     let recorded = if matches!(card.kind, Kind::Ask | Kind::Plan) {
         let doing = match start {
@@ -3957,8 +3952,7 @@ fn brief_body(card: &Card) -> String {
         .collect::<Vec<_>>()
         .join("\n\n")
 }
-/// The options a record-only card offers, as brief lines. The producing rule reads the answer back from the
-/// card. A context session only needs to see what the card asks.
+/// The options a record-only card offers, as brief lines. The session sees what the card asks.
 fn options_section(card: &Card) -> String {
     if card.options.is_empty() {
         return String::new();

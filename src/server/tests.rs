@@ -1757,9 +1757,9 @@ async fn record_only_finding_with_questions_is_rejected() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn dispatch_sends_a_record_only_finding_as_context_and_keeps_it_queued() {
+async fn dispatch_launches_a_record_only_finding_like_any_finding() {
     if run_with_fake_tmux_child(
-        "server::tests::dispatch_sends_a_record_only_finding_as_context_and_keeps_it_queued",
+        "server::tests::dispatch_launches_a_record_only_finding_like_any_finding",
     ) {
         return;
     }
@@ -1788,7 +1788,13 @@ async fn dispatch_sends_a_record_only_finding_as_context_and_keeps_it_queued() {
     )
     .await;
     assert_eq!(served.status, StatusCode::OK, "{}", served.body);
-    assert!(state.db.card(&card.id).unwrap().unwrap().1.is_none(), "no swipe is recorded");
+    let swipe = state.db.card(&card.id).unwrap().unwrap().1.expect("dispatch records a swipe");
+    assert_eq!(swipe.action, "done");
+    assert!(swipe.reason.as_deref().is_some_and(|reason| reason.starts_with("launched ")), "{swipe:?}");
+    assert!(
+        state.db.queue(crate::events::now_ms()).unwrap().iter().all(|queued| queued.id != card.id),
+        "a dispatched card stays in the queue"
+    );
     let brief = std::fs::read_dir(dir.0.join("briefs"))
         .unwrap()
         .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
