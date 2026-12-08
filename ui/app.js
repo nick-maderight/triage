@@ -1827,7 +1827,20 @@ const S = {
     if (i === options.length && otherAllowed(c)) return toggleOther(c);
     const option = options[i];
     if (!option || !answerable(c) || c.kind === 'info') return;
-    if (c.kind === 'finding' && c.record_only) return act(c, 'answer', { option: i, text: recordText(c), note: noteValue(c) }, `option-${i}`);
+    if (c.kind === 'finding' && c.record_only) {
+      // A choice that reads typed words waits for them. Without them the producer can only ask again.
+      const missing =
+        (option.needs === 'text' && !recordText(c)) ||
+        (option.needs === 'text_or_note' && !recordText(c) && !noteValue(c));
+      if (missing) {
+        $('#record-text')?.focus({ preventScroll: true });
+        const message = `Type in Your text${option.needs === 'text' ? '' : ' or the note'} before choosing ${option.label}.`;
+        toast(message, true);
+        announce(`Error: ${message}`);
+        return;
+      }
+      return act(c, 'answer', { option: i, text: recordText(c), note: noteValue(c) }, `option-${i}`);
+    }
     if (c.kind === 'finding') return openSheet(c, null, optionTask(option), { option: i });
     const needsOther = c.kind === 'plan' && option.label === 'Refine',
       text = needsOther ? draft(c).other.trim() : null;

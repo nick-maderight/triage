@@ -430,6 +430,25 @@ question comes next, else the review step, as answerStep does."
                   when (null (aref answers i)) return i)
          count))))
 
+(defun triage-inbox--record-text (draft option)
+  "Return the Your text of DRAFT for the record-only OPTION, or :null when empty.
+OPTION's `needs' names the input it reads, \"text\" or \"text_or_note\".
+When that input is blank, ask for the text, as app.js refuses the choice.
+Signal a `user-error' when the text stays blank."
+  (let ((needs (alist-get 'needs option))
+        (typed (or (triage-draft-other draft) "")))
+    (when (and (member needs '("text" "text_or_note"))
+               (string-empty-p (string-trim typed))
+               (or (equal needs "text")
+                   (string-empty-p (string-trim (triage-draft-note draft)))))
+      (setq typed (read-string "Your text: "))
+      (setf (triage-draft-other draft) typed)
+      (when (string-empty-p (string-trim typed))
+        (user-error "Type in Your text%s before choosing %s"
+                    (if (equal needs "text") "" " or the note")
+                    (alist-get 'label option))))
+    (triage-inbox--or-null typed)))
+
 (defun triage-inbox--other (card)
   "Ask for Other text on CARD and answer with it.
 Signal a `user-error' when the text is blank."
@@ -490,8 +509,7 @@ Approve adds the execution model."
      ((triage-card-record-only-p card)
       (triage-inbox--act card "answer"
                          `((option . ,i)
-                           (text . ,(triage-inbox--or-null
-                                     (or (triage-draft-other draft) "")))
+                           (text . ,(triage-inbox--record-text draft option))
                            (note . ,(triage-inbox--note-value draft)))))
      ((equal kind "finding")
       (triage-launch-dispatch card nil (triage-card-option-task option) :option i))

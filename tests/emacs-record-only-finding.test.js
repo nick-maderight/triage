@@ -109,7 +109,7 @@ const actionHarness = `
                             '(triage-queue-find triage-queue-act
                               triage-queue--run triage-queue--guarded-p))
   (triage-test--load-defuns ${inboxFile}
-                            '(triage-inbox--or-null triage-inbox--note-value
+                            '(triage-inbox--or-null triage-inbox--note-value triage-inbox--record-text
                               triage-inbox--act triage-inbox--other
                               triage-inbox--answer-option triage-inbox--pick
                               triage-inbox--refinement triage-inbox--step
@@ -178,7 +178,38 @@ const actionHarness = `
         (check (equal (triage-card-result-message
                        card "answer" '((option . :null) (text . "line one")))
                       "Recorded line one · T")
-               "a text answer was not reported as Recorded"))
+               "a text answer was not reported as Recorded")
+        (let ((card '((id . "ro-needs") (kind . "finding") (record_only . t)
+                      (title . "T")
+                      (options . (((label . "Send my text below") (needs . "text"))
+                                  ((label . "Refine") (needs . "text_or_note")))))))
+          (triage-test--prepare card)
+          (setf (triage-draft-note triage-test--draft) "a note")
+          (cl-letf (((symbol-function 'read-string)
+                     (lambda (&rest _) (error "should not prompt when the note fills in"))))
+            (triage-inbox--pick card 1))
+          (check (equal triage-test--requests
+                        '((post "/v1/cards/ro-needs/answer"
+                                ((option . 1) (text . :null) (note . "a note")))))
+                 "a text-or-note option with a note did not post the note: %S"
+                 triage-test--requests)
+          (triage-test--prepare card)
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "typed body")))
+            (triage-inbox--pick card 1))
+          (check (equal triage-test--requests
+                        '((post "/v1/cards/ro-needs/answer"
+                                ((option . 1) (text . "typed body") (note . :null)))))
+                 "a text-or-note option with no note did not post the typed body: %S"
+                 triage-test--requests)
+          (triage-test--prepare card)
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "  ")))
+            (let ((refused (condition-case err
+                               (progn (triage-inbox--pick card 1) nil)
+                             (user-error (cadr err)))))
+              (check (equal refused "Type in Your text or the note before choosing Refine")
+                     "a blank refine did not refuse with the message: %S" refused)))
+          (check (null triage-test--requests)
+                 "a blank refine posted an answer: %S" triage-test--requests)))
       (when failures
         (error "%s" (string-join (nreverse failures) "; ")))))
 )
