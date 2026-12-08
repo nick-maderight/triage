@@ -1642,6 +1642,46 @@ async fn record_only_answer_stores_option_and_text_without_launch() {
 }
 
 #[tokio::test]
+async fn record_only_option_that_needs_text_waits_for_its_input() {
+    let state = state(Db::open(Path::new(":memory:")).unwrap(), None);
+    let (address, server) = start_http_server(state.clone()).await;
+    let event = event_with_id(
+        crate::events::T_FINDING,
+        "urn:test:leadflow",
+        "lf-needs.v1",
+        serde_json::json!({"title": "Needs text", "record_only": true, "options": [
+            {"label": "Send my text below", "needs": "text"},
+            {"label": "Refine", "needs": "text_or_note"},
+            {"label": "Hold"}
+        ]}),
+    );
+    let posted = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&event).unwrap()).await;
+    let card_id = posted.body["card"].as_str().unwrap().to_owned();
+    let answer = |body: serde_json::Value| {
+        let path = format!("/v1/cards/{card_id}/answer");
+        let body = body.to_string();
+        async move { http_request(address, "POST", &path, &body).await }
+    };
+
+    let queue = http_request(address, "GET", "/v1/queue", "").await;
+    assert_eq!(queue.body["cards"][0]["options"][0]["needs"], "text");
+    assert_eq!(queue.body["cards"][0]["options"][1]["needs"], "text_or_note");
+    assert!(queue.body["cards"][0]["options"][2].get("needs").is_none());
+
+    let refused = answer(serde_json::json!({"option": 0, "note": "n"})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.body["error"], "Send my text below needs Your text");
+    let refused = answer(serde_json::json!({"option": 1})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.body["error"], "Refine needs Your text or the note");
+    let queued = state.db.queue(crate::events::now_ms()).unwrap();
+    assert_eq!(queued.len(), 1, "a refused answer leaves the card queued");
+
+    assert_eq!(answer(serde_json::json!({"option": 1, "note": "n"})).await.status, StatusCode::OK);
+    server.abort();
+}
+
+#[tokio::test]
 async fn record_only_swipe_persistence_failure_is_a_server_error() {
     let directory = TestDir::new("triage-record-only-swipe-failure");
     let path = directory.0.join("triage.sqlite");

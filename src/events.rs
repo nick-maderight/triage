@@ -96,6 +96,17 @@ pub enum CardStatus {
     Notice,
 }
 
+/// The answer input a record-only finding option reads. Triage refuses the option while that
+/// input is blank, because the producer cannot use the answer without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Needs {
+    /// The answer's `text`, the Your text box.
+    Text,
+    /// The answer's `text`, or its `note` when the text is blank.
+    TextOrNote,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CardOption {
     pub label: String,
@@ -106,6 +117,9 @@ pub struct CardOption {
     pub direction: Option<String>,
     #[serde(default)]
     pub recommended: bool,
+    /// Record-only findings only. The input this option reads. Triage refuses it while that input is blank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Needs>,
 }
 
 /// What the inbox shows. Serialized as-is by `GET /v1/queue`.

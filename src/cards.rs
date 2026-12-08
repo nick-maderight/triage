@@ -1704,6 +1704,7 @@ fn card_options(question: &omp::Question) -> Vec<CardOption> {
             label: option.label.clone(),
             description: option.description.clone(),
             direction: None,
+            needs: None,
             recommended: question.recommended == Some(index),
         })
         .collect()
@@ -1849,6 +1850,7 @@ fn queue_startup_card(db: &Db, pane: &tmux::Pane, entry: &Startup, written: &mut
             label: "Acknowledge".to_owned(),
             description: None,
             direction: None,
+            needs: None,
             recommended: false,
         }],
         answerable: true,
@@ -1918,6 +1920,7 @@ fn recover_no_model_launch(db: &Db, pane: &tmux::Pane, relaunched: &mut HashSet<
             label: "Acknowledge".to_owned(),
             description: None,
             direction: None,
+            needs: None,
             recommended: false,
         }],
         answerable: true,
@@ -2044,6 +2047,7 @@ fn turn_card(id: String, source: Source, refs: Vec<String>, trail: Star, turn: T
             label: "Acknowledge".to_owned(),
             description: None,
             direction: None,
+            needs: None,
             recommended: false,
         }],
         answerable: true,
@@ -2353,6 +2357,7 @@ fn queue_ended_card(
             label: "Acknowledge".to_owned(),
             description: None,
             direction: None,
+            needs: None,
             recommended: false,
         }],
         answerable: true,
@@ -2421,6 +2426,7 @@ fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize
             label: "Acknowledge".to_owned(),
             description: None,
             direction: None,
+            needs: None,
             recommended: false,
         }],
         answerable: true,
@@ -3346,6 +3352,16 @@ fn answer_record_only(db: &Db, card: &Card, req: &AnswerReq) -> Result<(), Strin
     let text = req.text.clone().filter(|text| !text.trim().is_empty());
     if req.option.is_none() && text.is_none() {
         return Err("record-only answer needs an option or text".to_owned());
+    }
+    if let Some(option) = req.option.and_then(|index| card.options.get(index)) {
+        let note = req.note.as_deref().is_some_and(|note| !note.trim().is_empty());
+        match option.needs {
+            Some(events::Needs::Text) if text.is_none() => return Err(format!("{} needs Your text", option.label)),
+            Some(events::Needs::TextOrNote) if text.is_none() && !note => {
+                return Err(format!("{} needs Your text or the note", option.label));
+            }
+            _ => {}
+        }
     }
     if req.option.is_some_and(|index| index >= card.options.len()) {
         return Err("finding option is out of range".to_owned());

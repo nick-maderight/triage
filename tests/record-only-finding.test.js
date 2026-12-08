@@ -64,6 +64,44 @@ const recordCard = {
   options: [{ label: 'Send' }, { label: 'Hold' }],
 };
 
+test('a record-only option that needs text waits for its input and says so', () => {
+  const card = {
+    id: 'urn:leadflow:needs',
+    kind: 'finding',
+    record_only: true,
+    options: [
+      { label: 'Send my text below', needs: 'text' },
+      { label: 'Refine', needs: 'text_or_note' },
+      { label: 'Hold' },
+    ],
+  };
+  const state = { pending: null, remoteSwapUntil: 0, drafts: new Map() };
+  const { context, calls } = harness(state);
+  const focused = [];
+  context.$ = (selector) => ({ focus: () => focused.push(selector) });
+  context.noteValue = (c) => context.draft(c).note.trim() || null;
+  vm.runInContext(`${['recordText', 'pick'].map(functionSource).join('\n')}\nglobalThis.ui = { pick };`, context);
+
+  context.draft(card).note = 'a note';
+  context.ui.pick(card, 0);
+  assert.deepEqual(calls.act, [], 'a text-only choice does not send the note');
+  assert.deepEqual(calls.toasts, [['Type in Your text before choosing Send my text below.', true]]);
+  assert.deepEqual(focused, ['#record-text']);
+
+  context.ui.pick(card, 1);
+  assert.equal(calls.act.length, 1, 'a text-or-note choice takes the note when the box is empty');
+  assert.equal(calls.act[0][2].note, 'a note');
+
+  context.draft(card).note = '';
+  calls.toasts.length = 0;
+  context.ui.pick(card, 1);
+  assert.equal(calls.act.length, 1, 'no words at all sends nothing');
+  assert.deepEqual(calls.toasts, [['Type in Your text or the note before choosing Refine.', true]]);
+
+  context.ui.pick(card, 2);
+  assert.equal(calls.act.length, 2, 'a choice with no input requirement goes through');
+});
+
 test('a record-only option sends its number with the typed text and never opens a sheet', () => {
   const state = { pending: null, remoteSwapUntil: 0, drafts: new Map() };
   const { context, calls } = harness(state);
