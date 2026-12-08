@@ -215,7 +215,7 @@ const actionHarness = `
 )
 `;
 
-test('Emacs record-only cards hide launches, post answers and report Recorded', () => {
+test('Emacs record-only cards offer launches, post answers and report Recorded', () => {
   const result = spawnSync('emacs', ['--batch', '-Q', '--eval', actionHarness], {
     cwd: root,
     encoding: 'utf8',
