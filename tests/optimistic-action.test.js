@@ -148,6 +148,18 @@ test('a recorded record-only answer leaves the deck', async () => {
   assert.deepEqual(state.cards.map((c) => c.id), ['b'], 'the answered record-only card left the deck');
 });
 
+test('a record-only dispatch leaves the deck like any dispatch', async () => {
+  const recordCard = { id: 'ro', kind: 'finding', record_only: true, title: 'RO', options: [{ label: 'Send' }] };
+  const { state, context } = harness({ cards: [recordCard, card('b')], api: async () => ({}) });
+  state.counts = { finding: 1, ask: 1 };
+
+  await context.act(state.cards[0], 'dispatch', { mode: 'plan-into', task: 'act' }, 'dispatch');
+  await settled();
+
+  assert.deepEqual(state.cards.map((c) => c.id), ['b'], 'the dispatched record-only card left the deck');
+  assert.equal(state.counts.finding, 0, 'the finding count still holds the dispatched card');
+});
+
 test('409 and 404 report a card handled elsewhere without an error', async () => {
   for (const status of [409, 404]) {
     const { state, context, calls } = harness({
