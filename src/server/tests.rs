@@ -1791,6 +1791,46 @@ async fn record_only_option_that_needs_text_waits_for_its_input() {
 }
 
 #[tokio::test]
+async fn record_only_answer_records_an_edit_of_its_option_draft() {
+    let state = state(Db::open(Path::new(":memory:")).unwrap(), None);
+    let (address, server) = start_http_server(state.clone()).await;
+    let event = event_with_id(
+        crate::events::T_FINDING,
+        "urn:test:leadflow",
+        "lf-edit.v1",
+        serde_json::json!({"title": "Davies: send this reply?", "record_only": true, "options": [
+            {"label": "Send", "draft": "Hi Pat, here is the plan."},
+            {"label": "Skip"}
+        ]}),
+    );
+    let posted = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&event).unwrap()).await;
+    let card_id = posted.body["card"].as_str().unwrap().to_owned();
+    let answer = |body: serde_json::Value| {
+        let path = format!("/v1/cards/{card_id}/answer");
+        let body = body.to_string();
+        async move { http_request(address, "POST", &path, &body).await }
+    };
+
+    let queue = http_request(address, "GET", "/v1/queue", "").await;
+    assert_eq!(queue.body["cards"][0]["options"][0]["draft"], "Hi Pat, here is the plan.");
+    assert!(queue.body["cards"][0]["options"][1].get("draft").is_none());
+
+    let refused = answer(serde_json::json!({"option": 1, "draft": "Edited."})).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.body["error"], "an edited draft needs the option whose draft it edits");
+    assert_eq!(state.db.queue(crate::events::now_ms()).unwrap().len(), 1, "a refused edit leaves the card queued");
+
+    let answered = answer(serde_json::json!({"option": 0, "draft": "Hello Pat, edited by Nick."})).await;
+    assert_eq!(answered.status, StatusCode::OK, "{}", answered.body);
+    let history = http_request(address, "GET", "/v1/history?limit=50", "").await;
+    let swipe = &history.body["cards"][0]["swipe"];
+    assert_eq!(swipe["option"], 0);
+    assert_eq!(swipe["draft"], "Hello Pat, edited by Nick.");
+    assert!(swipe.get("text").is_none(), "the edit stays out of the text field");
+    server.abort();
+}
+
+#[tokio::test]
 async fn record_only_swipe_persistence_failure_is_a_server_error() {
     let directory = TestDir::new("triage-record-only-swipe-failure");
     let path = directory.0.join("triage.sqlite");
