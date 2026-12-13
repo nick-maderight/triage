@@ -239,6 +239,20 @@ For remote access, use `tailscale serve --bg --https=7340 http://127.0.0.1:7340`
 
 On iPhone and iPad, connect the Tailscale app before opening the inbox. A `ts.net` name resolves only through Tailscale's DNS. Without the tunnel there is nothing to reach. iOS suspends the app in the background. Turning on Connect on Demand in the Tailscale app keeps it running. Some Safari settings reroute DNS around Tailscale. These include iCloud Private Relay, Limit IP Address Tracking, or an encrypted-DNS profile. With any of them on, the name fails to resolve even while the tunnel is up. Try the Home Screen icon first, since it is not a Safari tab and avoids those Safari-only settings.
 
+## Share sheet
+
+`shortcuts/send-to-triage.json` holds Send to Triage, a shortcut for the share sheet on iPhone, iPad and Mac. It starts a session from a Safari page, text selected in Mail or Notes, or an image such as a screenshot. When nothing is shared, it sends the clipboard, which is how a copied message from Messages reaches triage. The shortcut asks what triage should do, then posts the shared item to `/v1/sessions` as `prompt` and the answer as `note`. The daemon runs that as an investigation whose brief puts the item under Context and the answer under Direction from the user. Text inside a shared email or page carries no authority there. Links and text go as text. An image goes as one JPEG, scaled to 2048 pixels on its longest edge and stripped of its metadata.
+
+Build and sign the shortcut on a Mac signed in to iCloud, then open the signed file to add it:
+
+```sh
+plutil -convert binary1 -o /tmp/send-to-triage.plist shortcuts/send-to-triage.json
+shortcuts sign --mode anyone --input /tmp/send-to-triage.plist --output '/tmp/Send to Triage.shortcut'
+open '/tmp/Send to Triage.shortcut'
+```
+
+Adding it asks for the triage address, such as `https://<machine>.<tailnet>.ts.net:7340` with no trailing slash. With iCloud Sync on in Shortcuts, the shortcut reaches the other devices. Each device needs Tailscale connected when it shares. The first share asks permission to reach the address.
+
 ## Scope and limits
 
 The default address is `http://127.0.0.1:7340`. Triage understands two harnesses: omp in tmux panes and ompsdk sessions through the ompsdk daemon. Omp's native Plan Review overlay is the first signature in a generic screen-signature to card to keys relay. Claude Code's `--permission-mode plan` and other harnesses can use the same path as future signature rows, without new plumbing. Multi-select and multi-checkbox asks stay read-only in the inbox and must be answered in the pane. HTML asks support radios, single selects, lone checkboxes, and text fields. Multi-question asks are answered step by step. A `triage.finding` with native `questions` gets one answer per finding. A question with its own `star` shows only that finding on its step, while the review step returns to …

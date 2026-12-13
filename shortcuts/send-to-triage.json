@@ -1,0 +1,388 @@
+{
+  "WFWorkflowClientVersion": "4711",
+  "WFWorkflowMinimumClientVersion": 900,
+  "WFWorkflowMinimumClientVersionString": "900",
+  "WFWorkflowIcon": {
+    "WFWorkflowIconStartColor": 463140863,
+    "WFWorkflowIconGlyphNumber": 59836
+  },
+  "WFWorkflowTypes": ["ActionExtension"],
+  "WFWorkflowInputContentItemClasses": [
+    "WFURLContentItem",
+    "WFStringContentItem",
+    "WFRichTextContentItem",
+    "WFImageContentItem"
+  ],
+  "WFWorkflowOutputContentItemClasses": [],
+  "WFWorkflowHasOutputFallback": false,
+  "WFWorkflowHasShortcutInputVariables": true,
+  "WFWorkflowNoInputBehavior": {
+    "Name": "WFWorkflowNoInputBehaviorGetClipboard",
+    "Parameters": {}
+  },
+  "WFQuickActionSurfaces": [],
+  "WFWorkflowImportQuestions": [
+    {
+      "ActionIndex": 0,
+      "Category": "Parameter",
+      "ParameterKey": "WFTextActionText",
+      "Text": "Triage address, such as https://machine.tailnet.ts.net:7340 with no trailing slash",
+      "DefaultValue": "https://machine.tailnet.ts.net:7340"
+    }
+  ],
+  "WFWorkflowActions": [
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E01",
+        "WFTextActionText": "https://machine.tailnet.ts.net:7340"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.ask",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E02",
+        "WFAskActionPrompt": "What should triage do with this?",
+        "WFInputType": "Text",
+        "WFAllowsMultilineText": true,
+        "WFAskActionDefaultAnswer": ""
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.comment",
+      "WFWorkflowActionParameters": {
+        "WFCommentActionText": "Links go as text. The shortcut looks for them in the shared text first. A shared link is never fetched for its images."
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.detect.text",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E12",
+        "WFInput": {
+          "Value": { "Type": "ExtensionInput" },
+          "WFSerializationType": "WFTextTokenAttachment"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.detect.link",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E03",
+        "WFInput": {
+          "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E12", "OutputName": "Text" },
+          "WFSerializationType": "WFTextTokenAttachment"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+      "WFWorkflowActionParameters": {
+        "GroupingIdentifier": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E04",
+        "WFControlFlowMode": 0,
+        "WFCondition": 101,
+        "WFInput": {
+          "Type": "Variable",
+          "Variable": {
+            "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E03", "OutputName": "URLs" },
+            "WFSerializationType": "WFTextTokenAttachment"
+          }
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.detect.images",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E05",
+        "WFInput": {
+          "Value": { "Type": "ExtensionInput" },
+          "WFSerializationType": "WFTextTokenAttachment"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.getitemfromlist",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E06",
+        "WFItemSpecifier": "First Item",
+        "WFInput": {
+          "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E05", "OutputName": "Images" },
+          "WFSerializationType": "WFTextTokenAttachment"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+      "WFWorkflowActionParameters": {
+        "GroupingIdentifier": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E04",
+        "WFControlFlowMode": 2,
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E07"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+      "WFWorkflowActionParameters": {
+        "GroupingIdentifier": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E08",
+        "WFControlFlowMode": 0,
+        "WFCondition": 100,
+        "WFInput": {
+          "Type": "Variable",
+          "Variable": {
+            "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E06", "OutputName": "Item from List" },
+            "WFSerializationType": "WFTextTokenAttachment"
+          }
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.image.resize",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E09",
+        "WFImageResizeKey": "Longest Edge",
+        "WFImageResizeLength": "2048",
+        "WFImage": {
+          "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E06", "OutputName": "Item from List" },
+          "WFSerializationType": "WFTextTokenAttachment"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.image.convert",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0A",
+        "WFImageFormat": "JPEG",
+        "WFImageCompressionQuality": 0.8,
+        "WFImagePreserveMetadata": false,
+        "WFInput": {
+          "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E09", "OutputName": "Resized Image" },
+          "WFSerializationType": "WFTextTokenAttachment"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.base64encode",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0B",
+        "WFEncodeMode": "Encode",
+        "WFBase64LineBreakMode": "None",
+        "WFInput": {
+          "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0A", "OutputName": "Converted Image" },
+          "WFSerializationType": "WFTextTokenAttachment"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0C",
+        "ShowHeaders": false,
+        "WFHTTPMethod": "POST",
+        "WFHTTPBodyType": "JSON",
+        "WFURL": {
+          "Value": {
+            "string": "\ufffc/v1/sessions",
+            "attachmentsByRange": {
+              "{0, 1}": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E01", "OutputName": "Text" }
+            }
+          },
+          "WFSerializationType": "WFTextTokenString"
+        },
+        "WFJSONValues": {
+          "Value": {
+            "WFDictionaryFieldValueItems": [
+              {
+                "WFItemType": 0,
+                "WFKey": { "Value": { "string": "prompt" }, "WFSerializationType": "WFTextTokenString" },
+                "WFValue": {
+                  "Value": {
+                    "string": "\ufffc\n\nShared image attached.",
+                    "attachmentsByRange": {
+                      "{0, 1}": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E12", "OutputName": "Text" }
+                    }
+                  },
+                  "WFSerializationType": "WFTextTokenString"
+                }
+              },
+              {
+                "WFItemType": 0,
+                "WFKey": { "Value": { "string": "note" }, "WFSerializationType": "WFTextTokenString" },
+                "WFValue": {
+                  "Value": {
+                    "string": "\ufffc",
+                    "attachmentsByRange": {
+                      "{0, 1}": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E02", "OutputName": "Provided Input" }
+                    }
+                  },
+                  "WFSerializationType": "WFTextTokenString"
+                }
+              },
+              {
+                "WFItemType": 1,
+                "WFKey": { "Value": { "string": "image" }, "WFSerializationType": "WFTextTokenString" },
+                "WFValue": {
+                  "Value": {
+                    "Value": {
+                      "WFDictionaryFieldValueItems": [
+                        {
+                          "WFItemType": 0,
+                          "WFKey": { "Value": { "string": "media_type" }, "WFSerializationType": "WFTextTokenString" },
+                          "WFValue": { "Value": { "string": "image/jpeg" }, "WFSerializationType": "WFTextTokenString" }
+                        },
+                        {
+                          "WFItemType": 0,
+                          "WFKey": { "Value": { "string": "data" }, "WFSerializationType": "WFTextTokenString" },
+                          "WFValue": {
+                            "Value": {
+                              "string": "\ufffc",
+                              "attachmentsByRange": {
+                                "{0, 1}": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0B", "OutputName": "Base64 Encoded" }
+                              }
+                            },
+                            "WFSerializationType": "WFTextTokenString"
+                          }
+                        }
+                      ]
+                    },
+                    "WFSerializationType": "WFDictionaryFieldValue"
+                  },
+                  "WFSerializationType": "WFDictionaryFieldValue"
+                }
+              }
+            ]
+          },
+          "WFSerializationType": "WFDictionaryFieldValue"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+      "WFWorkflowActionParameters": {
+        "GroupingIdentifier": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E08",
+        "WFControlFlowMode": 1
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0D",
+        "ShowHeaders": false,
+        "WFHTTPMethod": "POST",
+        "WFHTTPBodyType": "JSON",
+        "WFURL": {
+          "Value": {
+            "string": "\ufffc/v1/sessions",
+            "attachmentsByRange": {
+              "{0, 1}": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E01", "OutputName": "Text" }
+            }
+          },
+          "WFSerializationType": "WFTextTokenString"
+        },
+        "WFJSONValues": {
+          "Value": {
+            "WFDictionaryFieldValueItems": [
+              {
+                "WFItemType": 0,
+                "WFKey": { "Value": { "string": "prompt" }, "WFSerializationType": "WFTextTokenString" },
+                "WFValue": {
+                  "Value": {
+                    "string": "\ufffc",
+                    "attachmentsByRange": {
+                      "{0, 1}": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E12", "OutputName": "Text" }
+                    }
+                  },
+                  "WFSerializationType": "WFTextTokenString"
+                }
+              },
+              {
+                "WFItemType": 0,
+                "WFKey": { "Value": { "string": "note" }, "WFSerializationType": "WFTextTokenString" },
+                "WFValue": {
+                  "Value": {
+                    "string": "\ufffc",
+                    "attachmentsByRange": {
+                      "{0, 1}": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E02", "OutputName": "Provided Input" }
+                    }
+                  },
+                  "WFSerializationType": "WFTextTokenString"
+                }
+              }
+            ]
+          },
+          "WFSerializationType": "WFDictionaryFieldValue"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+      "WFWorkflowActionParameters": {
+        "GroupingIdentifier": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E08",
+        "WFControlFlowMode": 2,
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0E"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.getvalueforkey",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0F",
+        "WFGetDictionaryValueType": "Value",
+        "WFDictionaryKey": "error",
+        "WFInput": {
+          "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0E", "OutputName": "If Result" },
+          "WFSerializationType": "WFTextTokenAttachment"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+      "WFWorkflowActionParameters": {
+        "GroupingIdentifier": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E10",
+        "WFControlFlowMode": 0,
+        "WFCondition": 100,
+        "WFInput": {
+          "Type": "Variable",
+          "Variable": {
+            "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0F", "OutputName": "Dictionary Value" },
+            "WFSerializationType": "WFTextTokenAttachment"
+          }
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.alert",
+      "WFWorkflowActionParameters": {
+        "WFAlertActionTitle": "Triage refused the share",
+        "WFAlertActionCancelButtonShown": false,
+        "WFAlertActionMessage": {
+          "Value": {
+            "string": "\ufffc",
+            "attachmentsByRange": {
+              "{0, 1}": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E0F", "OutputName": "Dictionary Value" }
+            }
+          },
+          "WFSerializationType": "WFTextTokenString"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+      "WFWorkflowActionParameters": {
+        "GroupingIdentifier": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E10",
+        "WFControlFlowMode": 1
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.notification",
+      "WFWorkflowActionParameters": {
+        "WFNotificationActionBody": "Sent to triage.",
+        "WFNotificationActionSound": false
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+      "WFWorkflowActionParameters": {
+        "GroupingIdentifier": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E10",
+        "WFControlFlowMode": 2,
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E11"
+      }
+    }
+  ]
+}
