@@ -206,7 +206,7 @@ so a stream that stays open for days does not grow the buffer."
                  (goto-char (point-min))
                  (when (search-forward "\r\n\r\n" nil t)
                    (process-put process :triage-body (point))))
-               (when-let ((start (process-get process :triage-body)))
+               (when-let* ((start (process-get process :triage-body)))
                  (triage-api--take-events start)))))
         (dolist (data events)
           (funcall (process-get process :triage-on-event) data))))))

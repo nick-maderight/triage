@@ -191,6 +191,15 @@ Ask and plan cards carry an explicit answerable flag."
   (and (equal (alist-get 'kind card) "finding")
        (alist-get 'record_only card)))
 
+(defun triage-card-draft-index (card)
+  "Return the index of the first option of CARD that carries a draft, or nil.
+Only a record-only finding has one.  The Emacs client edits that draft in
+a buffer.  The web inbox has no draft editor, so this has no app.js twin."
+  (and (triage-card-record-only-p card)
+       (cl-position-if (lambda (option)
+                         (triage-card--nonempty-p (alist-get 'draft option)))
+                       (alist-get 'options card))))
+
 (defun triage-card-restorable-p (card)
   "Return non-nil when CARD is an info card for an exited run."
   (let ((id (or (alist-get 'id card) "")))
@@ -382,13 +391,16 @@ from that label, and the note.  An empty string means none."
   (let* ((label (triage-card--option-label (alist-get 'options card)
                                            (alist-get 'option swipe)))
          (text (alist-get 'text swipe))
+         (draft (alist-get 'draft swipe))
          (note (alist-get 'note swipe)))
     (string-join
      (seq-filter #'triage-card--nonempty-p
                  (list label
-                       (and (not (equal text label)) text)
-                       (and (triage-card--nonempty-p note)
-                            (format "Note: %s" note))))
+                      (and (not (equal text label)) text)
+                      (and (triage-card--nonempty-p draft)
+                           (format "Edit: %s" draft))
+                      (and (triage-card--nonempty-p note)
+                           (format "Note: %s" note))))
      " · ")))
 
 (defun triage-card-result-message (card verb body)

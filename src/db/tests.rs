@@ -191,6 +191,7 @@ fn swipe(card: &str, action: &str, at_ms: i64, until_ms: Option<i64>) -> Swipe {
         option: None,
         text: None,
         note: None,
+        draft: None,
         until_ms,
         reason: None,
         at_ms,

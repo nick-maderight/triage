@@ -120,6 +120,10 @@ pub struct CardOption {
     /// Record-only findings only. The input this option reads. Triage refuses it while that input is blank.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<Needs>,
+    /// Record-only findings only. The words this option sends. The Emacs client edits them in a
+    /// buffer and answers this option with the edit as `draft`. The web inbox ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
 }
 
 /// What the inbox shows. Serialized as-is by `GET /v1/queue`.
@@ -204,6 +208,10 @@ pub struct Swipe {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Record-only answers only. The user's edit of the chosen option's `draft`, which the
+    /// producer sends in place of that draft. It stays apart from `text`, the Your text box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
     /// `later` only. Unix ms when the card returns to the queue.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until_ms: Option<i64>,
@@ -227,6 +235,9 @@ pub struct AnswerReq {
     pub option: Option<usize>,
     pub text: Option<String>,
     pub note: Option<String>,
+    /// Record-only findings only. The user's edit of the chosen option's `draft`.
+    #[serde(default)]
+    pub draft: Option<String>,
     /// The task preset whose direction a finding answer's brief carries. Unset, an option answer
     /// takes the task its label implies and question answers take act.
     #[serde(default)]

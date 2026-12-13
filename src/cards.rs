@@ -1072,6 +1072,7 @@ pub fn dispatch(
             option: None,
             text: Some(label),
             note: note.map(str::to_owned),
+            draft: None,
             until_ms: Some(events::now_ms() + 60 * 60 * 1000),
             reason: Some(format!("{doing} {pane}")),
             at_ms: events::now_ms(),
@@ -1700,6 +1701,7 @@ fn card_options(question: &omp::Question) -> Vec<CardOption> {
             description: option.description.clone(),
             direction: None,
             needs: None,
+            draft: None,
             recommended: question.recommended == Some(index),
         })
         .collect()
@@ -1846,6 +1848,7 @@ fn queue_startup_card(db: &Db, pane: &tmux::Pane, entry: &Startup, written: &mut
             description: None,
             direction: None,
             needs: None,
+            draft: None,
             recommended: false,
         }],
         answerable: true,
@@ -1916,6 +1919,7 @@ fn recover_no_model_launch(db: &Db, pane: &tmux::Pane, relaunched: &mut HashSet<
             description: None,
             direction: None,
             needs: None,
+            draft: None,
             recommended: false,
         }],
         answerable: true,
@@ -2043,6 +2047,7 @@ fn turn_card(id: String, source: Source, refs: Vec<String>, trail: Star, turn: T
             description: None,
             direction: None,
             needs: None,
+            draft: None,
             recommended: false,
         }],
         answerable: true,
@@ -2353,6 +2358,7 @@ fn queue_ended_card(
             description: None,
             direction: None,
             needs: None,
+            draft: None,
             recommended: false,
         }],
         answerable: true,
@@ -2422,6 +2428,7 @@ fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize
             description: None,
             direction: None,
             needs: None,
+            draft: None,
             recommended: false,
         }],
         answerable: true,
@@ -3342,13 +3349,15 @@ fn refine_plan(pane: &str, refinement: &str) -> Result<(), String> {
 }
 
 /// A record-only finding launches nothing. Its answer is the swipe alone, an option, the text
-/// verbatim, or both.
+/// verbatim, or both. An option that carries a draft may come with the user's edit of it.
 fn answer_record_only(db: &Db, card: &Card, req: &AnswerReq) -> Result<(), String> {
     let text = req.text.clone().filter(|text| !text.trim().is_empty());
+    let draft = req.draft.clone().filter(|draft| !draft.trim().is_empty());
     if req.option.is_none() && text.is_none() {
         return Err("record-only answer needs an option or text".to_owned());
     }
-    if let Some(option) = req.option.and_then(|index| card.options.get(index)) {
+    let option = req.option.and_then(|index| card.options.get(index));
+    if let Some(option) = option {
         let note = req.note.as_deref().is_some_and(|note| !note.trim().is_empty());
         match option.needs {
             Some(events::Needs::Text) if text.is_none() => return Err(format!("{} needs Your text", option.label)),
@@ -3361,6 +3370,10 @@ fn answer_record_only(db: &Db, card: &Card, req: &AnswerReq) -> Result<(), Strin
     if req.option.is_some_and(|index| index >= card.options.len()) {
         return Err("finding option is out of range".to_owned());
     }
+    // The edit takes the place of one option's draft. Only that option may carry it.
+    if draft.is_some() && option.is_none_or(|option| option.draft.is_none()) {
+        return Err("an edited draft needs the option whose draft it edits".to_owned());
+    }
     let answer_lock = db.answer_lock(&card.id);
     let _answer_guard = answer_lock.lock().unwrap();
     let swipe = db
@@ -3370,11 +3383,18 @@ fn answer_record_only(db: &Db, card: &Card, req: &AnswerReq) -> Result<(), Strin
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
     }
-    if record_swipe(db, &card.id, "done", req.option, text, req.note.clone(), Some("recorded".to_owned())) {
-        Ok(())
-    } else {
-        Err("could not record swipe".to_owned())
-    }
+    db.swipe(&Swipe {
+        card: card.id.clone(),
+        action: "done".to_owned(),
+        option: req.option,
+        text,
+        note: req.note.clone(),
+        draft,
+        until_ms: None,
+        reason: Some("recorded".to_owned()),
+        at_ms: events::now_ms(),
+    })
+    .map_err(|_| "could not record swipe".to_owned())
 }
 
 fn answer_finding(
@@ -3704,6 +3724,7 @@ fn record_pending_finding_pane(
         option: Some(option),
         text: Some(label.to_owned()),
         note: note.map(|note| note.to_owned()),
+        draft: None,
         until_ms: Some(now),
         reason: Some(format!("launching {pane}")),
         at_ms: now,
@@ -3746,6 +3767,7 @@ fn record_swipe(
         option,
         text,
         note,
+        draft: None,
         until_ms: None,
         reason,
         at_ms: events::now_ms(),

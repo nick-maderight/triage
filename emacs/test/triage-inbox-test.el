@@ -235,5 +235,28 @@ A daemon that names no client hash, as an older build, warns nothing."
                                                 (buffer-string))
                                 t)))))))
 
+
+(ert-deftest triage-inbox-test-resize-does-not-draw-into-the-next-buffer ()
+  "A window that changed buffer gets no deck text.
+Emacs 31 runs the buffer-local size hook when a window changes buffer,
+so the hook must ignore a window that no longer shows the deck."
+  (let ((victim (generate-new-buffer " *triage-victim*"))
+        (deck (generate-new-buffer " *triage-deck*"))
+        (window (selected-window))
+        (previous (window-buffer (selected-window))))
+    (unwind-protect
+        (progn
+          (with-current-buffer victim (insert "sentinel"))
+          (set-window-buffer window victim)
+          (with-current-buffer deck
+            (triage-inbox-mode)
+            (setq triage-inbox--width 1)
+            (triage-inbox--resized window))
+          (with-current-buffer victim
+            (should (equal (buffer-string) "sentinel"))))
+      (set-window-buffer window previous)
+      (dolist (buffer (list victim deck))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
 (provide 'triage-inbox-test)
 ;;; triage-inbox-test.el ends here

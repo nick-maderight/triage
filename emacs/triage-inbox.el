@@ -69,6 +69,7 @@ A plist with :today (the count), :last-at (milliseconds), :error,
     (keymap-set map "h" #'triage-history)
     (keymap-set map "c" #'triage-new-session)
     (keymap-set map "S" #'triage-settings)
+    (keymap-set map "E" #'triage-inbox-edit-draft)
     (keymap-set map "?" #'triage-inbox-menu)
     (keymap-set map "q" #'quit-window)
     map)
@@ -241,6 +242,7 @@ and review rows as `(step . INDEX)'."
       (`(pick . ,i) (lambda () (triage-inbox--pick card i)))
       (`(step . ,k) (lambda () (triage-inbox--go-step card k)))
       ('send-answers (lambda () (triage-inbox--send-answers card)))
+      ('edit-draft (lambda () (triage-inbox--edit-draft card (triage-card-draft-index card))))
       (_ (let ((command (triage-inbox--command id)))
            (lambda () (funcall command)))))))
 
@@ -314,6 +316,8 @@ and review rows as `(step . INDEX)'."
   "Redraw the deck for the card at `triage-inbox--idx'.
 Point and window starts survive a redraw of the same card.  Any other
 redraw starts at the top."
+  (unless (derived-mode-p 'triage-inbox-mode)
+    (error "Refusing to draw Triage into %s" (buffer-name)))
   (let* ((cards triage-queue-cards)
          (idx (max 0 (min triage-inbox--idx (1- (length cards)))))
          (card (nth idx cards))
@@ -353,9 +357,11 @@ redraw starts at the top."
     (force-mode-line-update)))
 
 (defun triage-inbox--resized (window)
-  "Redraw the deck in WINDOW when its text width changed since the last draw.
-The facts line and the dock break their lines for that width."
-  (with-current-buffer (window-buffer window)
+  "Redraw the deck in WINDOW for a changed text width.
+The size hook also runs when a window changes buffer, and the window
+already shows the next buffer.  Drawing then would write the deck into
+that buffer."
+  (when (eq (window-buffer window) (current-buffer))
     (unless (eql triage-inbox--width (triage-render--width))
       (triage-inbox--render))))
 
@@ -499,18 +505,21 @@ Signal a `user-error' when the prompt is left empty too."
 
 (defun triage-inbox--answer-option (card option i)
   "Answer CARD with OPTION, the option at index I, as pick does in app.js.
-A record-only finding posts the answer with its text.  Any other finding
-opens the dispatch sheet.  A plan Refine needs Other text, and a plan
-Approve adds the execution model."
+A record-only finding posts the answer with its text, and with the saved
+edit when OPTION carries a draft.  Any other finding opens the dispatch
+sheet.  A plan Refine needs Other text, and a plan Approve adds the
+execution model."
   (let ((kind (alist-get 'kind card))
         (label (alist-get 'label option))
         (draft (triage-queue-draft card)))
     (cond
      ((triage-card-record-only-p card)
-      (triage-inbox--act card "answer"
-                         `((option . ,i)
-                           (text . ,(triage-inbox--record-text draft option))
-                           (note . ,(triage-inbox--note-value draft)))))
+      (let ((edit (and (alist-get 'draft option) (triage-draft-edit draft))))
+        (triage-inbox--act card "answer"
+                           `((option . ,i)
+                             (text . ,(triage-inbox--record-text draft option))
+                             (note . ,(triage-inbox--note-value draft))
+                             ,@(and edit `((draft . ,edit)))))))
      ((equal kind "finding")
       (triage-launch-dispatch card nil (triage-card-option-task option) :option i))
      (t
@@ -576,6 +585,107 @@ A finding opens the dispatch sheet with the answers instead."
      ((and (alist-get 'questions card) (triage-card-answerable-p card))
       (triage-inbox--primary-step card))
      (t (triage-inbox--pick card (triage-card-rec-index (alist-get 'options card)))))))
+
+
+;;; Draft editor
+
+(defvar-local triage-edit--card nil
+  "Id of the card whose draft this edit buffer holds.")
+
+(defvar-keymap triage-edit-mode-map
+  :doc "Keymap for `triage-edit-mode'."
+  "<remap> <save-buffer>" #'triage-edit-save
+  "C-c C-c" #'triage-edit-finish
+  "C-c C-k" #'triage-edit-cancel)
+
+(define-derived-mode triage-edit-mode text-mode "Triage Edit"
+  "Edit a card's draft the way an external editor would.
+\\[triage-edit-save] saves the text into the card.
+\\[triage-edit-finish] saves it and closes the buffer.
+\\[triage-edit-cancel] closes the buffer without saving.
+Lines stay as typed, because the draft goes out without hard wraps."
+  :after-hook (auto-fill-mode -1)
+  (visual-line-mode 1)
+  (setq-local header-line-format
+              (substitute-command-keys
+               (concat "\\<triage-edit-mode-map>"
+                       "\\[triage-edit-finish] save to the card and close   "
+                       "\\[triage-edit-save] save   \\[triage-edit-cancel] cancel"))))
+
+(defun triage-inbox--edit-buffer (id)
+  "Return the live edit buffer of the card with ID, or nil."
+  (cl-find-if (lambda (buffer)
+                (equal (buffer-local-value 'triage-edit--card buffer) id))
+              (buffer-list)))
+
+(defun triage-inbox--edit-draft (card index)
+  "Open the draft of CARD's option at INDEX in an edit buffer.
+The text starts from the edit saved into CARD, else from the option's
+draft.  An edit buffer already open for CARD comes back as it was."
+  (let ((id (alist-get 'id card)))
+    (pop-to-buffer
+     (or (triage-inbox--edit-buffer id)
+         (with-current-buffer (generate-new-buffer
+                               (format "*triage edit: %s*" (triage-card-title-of card)))
+           (triage-edit-mode)
+           (setq triage-edit--card id)
+           (insert (or (triage-draft-edit (triage-queue-draft card))
+                       (alist-get 'draft (nth index (alist-get 'options card)))))
+           (set-buffer-modified-p nil)
+           (goto-char (point-min))
+           (current-buffer))))))
+
+(defun triage-inbox--draft-offered-p ()
+  "Return non-nil when the shown card has a draft to edit."
+  (when-let* ((buf (get-buffer "*triage*")))
+    (with-current-buffer buf
+      (and triage-inbox--shown-card
+           (triage-card-draft-index triage-inbox--shown-card)
+           t))))
+
+(defun triage-inbox-edit-draft ()
+  "Edit the shown card's draft in its own buffer."
+  (interactive)
+  (let* ((card (triage-inbox--card))
+         (index (triage-card-draft-index card)))
+    (unless index
+      (user-error "This card has no draft to edit"))
+    (triage-inbox--edit-draft card index)))
+
+(defun triage-edit-save ()
+  "Save the buffer text into its card, whose draft option then sends it.
+A blank buffer clears the edit, and the option sends its own draft again."
+  (interactive)
+  (let* ((id triage-edit--card)
+         (card (triage-queue-find id))
+         (text (string-trim (buffer-substring-no-properties (point-min) (point-max)))))
+    (unless card
+      (user-error "This card left the queue, so the edit stays in this buffer"))
+    (setf (triage-draft-edit (triage-queue-draft card))
+          (and (not (string-empty-p text)) text))
+    (set-buffer-modified-p nil)
+    (triage-inbox--with-deck (triage-inbox--render))
+    (message "Saved into the card")))
+
+(defun triage-edit--close ()
+  "Kill the edit buffer and give its window back."
+  (if-let* ((window (get-buffer-window (current-buffer))))
+      (quit-window t window)
+    (kill-buffer)))
+
+(defun triage-edit-finish ()
+  "Save the buffer text into its card and close the buffer."
+  (interactive)
+  (triage-edit-save)
+  (triage-edit--close))
+
+(defun triage-edit-cancel ()
+  "Close the buffer and drop the edits made since the last save."
+  (interactive)
+  (when (or (not (buffer-modified-p))
+            (yes-or-no-p "Drop the changes made since the last save? "))
+    (set-buffer-modified-p nil)
+    (triage-edit--close)))
 
 ;;; Commands
 
@@ -771,6 +881,8 @@ The choices come from the engine's catalog."
      :inapt-if-not (lambda () (triage-inbox--offers-p 'later)))
     ("n" "Note" triage-inbox-note
      :inapt-if-not (lambda () (triage-inbox--offers-p 'note)))
+    ("E" "Edit draft" triage-inbox-edit-draft
+     :inapt-if-not triage-inbox--draft-offered-p)
     ("w" "Copy reply" triage-inbox-copy
      :inapt-if-not (lambda () (triage-inbox--offers-p 'copy)))
     ("e" "Execution model" triage-inbox-executor

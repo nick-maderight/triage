@@ -110,9 +110,13 @@ The margin is `triage-side-margin' of TOTAL, narrowed so the text keeps
               (/ (- total triage-render--min-width) 2))))
 
 (defun triage-render--fit-window (window)
-  "Give WINDOW equal side margins from `triage-render--margin'."
-  (let ((margin (triage-render--margin (window-total-width window))))
-    (set-window-margins window margin margin)))
+  "Give WINDOW equal side margins from `triage-render--margin'.
+Do nothing when WINDOW no longer shows this buffer: the size hook also
+runs when a window changes buffer, and the window already shows the
+next buffer."
+  (when (eq (window-buffer window) (current-buffer))
+    (let ((margin (triage-render--margin (window-total-width window))))
+      (set-window-margins window margin margin))))
 
 (defun triage-render--rule (&optional label)
   "Return LABEL and a muted rule that fills the rest of the text width.
@@ -525,8 +529,9 @@ wrapped between buttons to the width of the text."
 (defun triage-render-card (card draft actions-fn)
   "Insert CARD as one `triage-card' section, shaped by DRAFT.
 ACTIONS-FN is called with an action id from `triage-card-actions', or with
-\(pick . INDEX) for an option, (step . INDEX) for a review row, or the symbol
-`send-answers'.  It returns a zero-argument function that runs the action."
+\(pick . INDEX) for an option, (step . INDEX) for a review row,
+`send-answers' or `edit-draft'.  It returns a zero-argument function that
+runs the action."
   (let* ((questions (alist-get 'questions card))
          (asking (and questions (triage-card-answerable-p card)))
          (step (if asking (triage-draft-step draft) 0))
