@@ -79,7 +79,7 @@ const actionHarness = `
         (end-of-file nil)))
     (when names (error "Missing definitions in %s: %S" file names)))
   (cl-defstruct (triage-draft (:constructor triage-draft--make))
-    (note "") (other "") (step 0) (answers nil) (executor "") (executor-thinking ""))
+    (note "") (other "") (step 0) (answers nil) (executor "") (executor-thinking "") (edit nil))
   (defvar triage-test--draft nil)
   (defvar triage-test--requests nil)
   (defvar triage-test--launches nil)

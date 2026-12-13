@@ -73,8 +73,11 @@ Until float time UNTIL, the card with ID only accepts RUN.")
   "Symbols of the views that need the queue while they are open.")
 
 (cl-defstruct (triage-draft (:constructor triage-draft--make))
-  "Text and choices typed into one card before it is sent."
-  (note "") (other "") (step 0) (answers nil) (executor "") (executor-thinking ""))
+  "Text and choices typed into one card before it is sent.
+EDIT is the edit of the card's option draft saved from its edit buffer,
+or nil before the first save."
+  (note "") (other "") (step 0) (answers nil) (executor "") (executor-thinking "")
+  (edit nil))
 
 (defun triage-queue-draft (card)
   "Return the draft for CARD, creating an empty one on first use."
@@ -84,6 +87,15 @@ Until float time UNTIL, the card with ID only accepts RUN.")
 
 (defun triage-queue-drop-draft (id)
   "Forget the draft for the card with ID."
+  (remhash id triage-queue--drafts))
+
+(defun triage-queue--forget-draft (id)
+  "Forget the draft for the card with ID, which left the queue unanswered.
+A saved edit of its option draft goes to the kill ring, so the words survive."
+  (when-let* ((draft (gethash id triage-queue--drafts))
+              (edit (triage-draft-edit draft)))
+    (kill-new edit)
+    (message "Your edit went to the kill ring, because its card left the queue"))
   (remhash id triage-queue--drafts))
 
 (defun triage-queue-find (id)
@@ -217,8 +229,7 @@ Until float time UNTIL, the card with ID only accepts RUN.")
     (maphash (lambda (id _) (puthash id t known)) triage-queue--inflight)
     (maphash (lambda (id _) (unless (gethash id known) (push id stale)))
              triage-queue--drafts)
-    (dolist (id stale)
-      (remhash id triage-queue--drafts))
+    (mapc #'triage-queue--forget-draft stale)
     (setq triage-queue-cards (triage-queue--deck incoming))
     (setq triage-queue-counts (triage-card-counts triage-queue-cards)
           triage-queue-version (alist-get 'version body)
@@ -294,10 +305,10 @@ Return nil if CARD is absent or guarded, else t."
                (triage-queue--settle id))
        :else (lambda (status reason)
                (if (memq status '(409 404))
-                   (progn
-                     (message "Already handled elsewhere · %s"
-                              (triage-card-title-of queued))
-                     (triage-queue-drop-draft id))
+                  (progn
+                    (message "Already handled elsewhere · %s"
+                             (triage-card-title-of queued))
+                    (triage-queue--forget-draft id))
                  (message "%s" (propertize (format "! %s · %s" reason
                                                    (triage-card-title-of queued))
                                            'face 'error)))

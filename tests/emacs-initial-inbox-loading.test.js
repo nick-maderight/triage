@@ -21,6 +21,7 @@ const harness = `
   (defmacro magit-insert-section (_section &rest body)
     (cons 'progn body))
   (defun triage-render--width () 80)
+  (define-derived-mode triage-inbox-mode fundamental-mode "Triage")
   (let ((remaining '(triage-inbox--offline-p
                      triage-inbox--hints
                      triage-inbox--insert-history
@@ -50,6 +51,7 @@ const harness = `
         (triage-inbox--width nil)
         (triage-inbox--history '(:loaded nil)))
     (with-temp-buffer
+      (triage-inbox-mode)
       (triage-inbox--render)
       (princ (buffer-string))))
 )

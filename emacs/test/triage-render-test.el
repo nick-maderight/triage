@@ -103,5 +103,25 @@
                    (funcall original-require feature filename noerror)))))
       (should (eq (triage-render-markdown text) text))
       (should-not (gethash text triage-render--markdown-cache)))))
+
+(ert-deftest triage-render-test-size-hook-skips-a-window-that-left ()
+  "A window that changed buffer keeps the margins of its next buffer.
+Emacs 31 also runs the buffer-local size hook when a window changes
+buffer, so the hook must not act on the buffer now in the window."
+  (let ((view (generate-new-buffer " *triage-render-view*"))
+        (victim (generate-new-buffer " *triage-render-victim*"))
+        (window (selected-window))
+        (previous (window-buffer (selected-window))))
+    (unwind-protect
+        (progn
+          (set-window-buffer window victim)
+          (let ((triage-side-margin 0.2))
+            (with-current-buffer view
+              (triage-render--fit-window window)))
+          (should (equal (window-margins window) '(nil))))
+      (set-window-buffer window previous)
+      (dolist (buffer (list view victim))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)))))
 (provide 'triage-render-test)
 ;;; triage-render-test.el ends here
