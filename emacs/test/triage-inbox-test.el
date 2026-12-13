@@ -258,5 +258,83 @@ so the hook must ignore a window that no longer shows the deck."
       (dolist (buffer (list victim deck))
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer)))))
+
+(defconst triage-inbox-test--draft-card
+  '((id . "lf-1.v1") (kind . "finding") (record_only . t)
+    (title . "Pat: send this reply?")
+    (options . (((label . "Send") (recommended . t)
+                 (draft . "Hi Pat, here is the plan."))
+                ((label . "Skip")))))
+  "A record-only card whose Send option carries a draft.")
+
+(ert-deftest triage-inbox-test-saved-edit-goes-out-with-its-option ()
+  "E opens the option's draft, a save keeps the edit, and Send posts it.
+The edit goes out as the answer's `draft', apart from Your text."
+  (let* ((card triage-inbox-test--draft-card)
+         (triage-queue-cards (list card))
+         (triage-queue-shown-id nil)
+         (triage-queue--inflight (make-hash-table :test #'equal))
+         (triage-queue--drafts (make-hash-table :test #'equal))
+         (triage-queue--advance nil)
+         (triage-queue--remote-until 0.0)
+         (triage-queue-update-hook nil)
+         (posted nil)
+         (deck (get-buffer-create "*triage*")))
+    (unwind-protect
+        (with-current-buffer deck
+          (triage-inbox-mode)
+          (setq triage-inbox--shown-card card
+                triage-inbox--shown-id "lf-1.v1")
+          (cl-letf (((symbol-function 'triage-api-request)
+                     (lambda (_method path &rest args)
+                       (push (cons path (plist-get args :body)) posted)))
+                    ((symbol-function 'triage-inbox--render) #'ignore))
+            (save-window-excursion (triage-inbox-edit-draft))
+            (let ((editor (triage-inbox--edit-buffer "lf-1.v1")))
+              (with-current-buffer editor
+                (should (equal (buffer-string) "Hi Pat, here is the plan."))
+                (erase-buffer)
+                (insert "Hello Pat, edited by Nick.\n")
+                (triage-edit-save)
+                (should-not (buffer-modified-p)))
+              (kill-buffer editor))
+            (should (equal (triage-draft-edit (triage-queue-draft card))
+                           "Hello Pat, edited by Nick."))
+            (triage-inbox--pick card 0)
+            (should (equal posted
+                           '(("/v1/cards/lf-1.v1/answer"
+                              (option . 0) (text . :null) (note . :null)
+                              (draft . "Hello Pat, edited by Nick.")))))))
+      (kill-buffer deck))))
+
+(ert-deftest triage-inbox-test-edit-of-a-card-that-left-the-queue-is-kept ()
+  "An edit whose card left the queue stays in its buffer, or on the kill ring."
+  (let* ((card triage-inbox-test--draft-card)
+         (triage-queue-cards nil)
+         (triage-queue--inflight (make-hash-table :test #'equal))
+         (triage-queue--drafts (make-hash-table :test #'equal))
+         (triage-queue-update-hook nil)
+         (triage-queue-connection 'connecting)
+         (triage-queue--retry-delay 1)
+         triage-queue-counts triage-queue-version triage-queue-initialized
+         triage-queue-unreachable-since triage-queue-client-stale
+         (kill-ring nil)
+         (kill-ring-yank-pointer nil)
+         (interprogram-cut-function nil)
+         (editor (generate-new-buffer " *triage edit test*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer editor
+            (triage-edit-mode)
+            (setq triage-edit--card "lf-1.v1")
+            (insert "Hello Pat, edited by Nick.")
+            (should-error (triage-edit-save) :type 'user-error)
+            (should (equal (buffer-string) "Hello Pat, edited by Nick.")))
+          (setf (triage-draft-edit (triage-queue-draft card)) "Hello Pat, edited by Nick.")
+          (triage-queue--apply '((cards) (version . 2)))
+          (should (equal (car kill-ring) "Hello Pat, edited by Nick."))
+          (should-not (gethash "lf-1.v1" triage-queue--drafts)))
+      (with-current-buffer editor (set-buffer-modified-p nil))
+      (kill-buffer editor))))
 (provide 'triage-inbox-test)
 ;;; triage-inbox-test.el ends here
