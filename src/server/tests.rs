@@ -733,6 +733,60 @@ fn a_session_request_takes_the_image_object_the_clients_send() {
     assert_eq!(image.data, "iVBORw0KGgo=");
 }
 
+/// The share sheet shortcut posts one of two bodies. Each must parse as a session request and
+/// carry a note, so the shared item arrives as context for the user's direction.
+#[test]
+fn the_share_shortcut_posts_session_requests_the_daemon_accepts() {
+    let shortcut: serde_json::Value =
+        serde_json::from_str(include_str!("../../shortcuts/send-to-triage.json")).unwrap();
+    let posts: Vec<&serde_json::Value> = shortcut["WFWorkflowActions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|action| action["WFWorkflowActionIdentifier"] == "is.workflow.actions.downloadurl")
+        .collect();
+    assert_eq!(posts.len(), 2);
+    let mut images = 0;
+    for action in posts {
+        let post = &action["WFWorkflowActionParameters"];
+        assert_eq!(post["WFHTTPMethod"], "POST");
+        assert_eq!(post["WFHTTPBodyType"], "JSON");
+        assert_eq!(post["WFURL"]["Value"]["string"], "\u{fffc}/v1/sessions");
+        let request: super::SessionRequest =
+            serde_json::from_value(shortcut_dictionary(&post["WFJSONValues"])).unwrap();
+        assert!(!request.prompt.trim().is_empty());
+        assert!(request.note.is_some());
+        if let Some(image) = request.image {
+            assert_eq!(image.media_type, "image/jpeg");
+            images += 1;
+        }
+    }
+    assert_eq!(images, 1);
+}
+
+/// The JSON a Shortcuts dictionary sends. Each variable becomes `x`.
+fn shortcut_dictionary(dictionary: &serde_json::Value) -> serde_json::Value {
+    dictionary["Value"]["WFDictionaryFieldValueItems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let key = item["WFKey"]["Value"]["string"].as_str().unwrap().to_owned();
+            let value: serde_json::Value = match item["WFItemType"].as_u64() {
+                Some(0) => item["WFValue"]["Value"]["string"]
+                    .as_str()
+                    .unwrap()
+                    .replace('\u{fffc}', "x")
+                    .into(),
+                Some(1) => shortcut_dictionary(&item["WFValue"]["Value"]),
+                other => panic!("unexpected dictionary item type {other:?}"),
+            };
+            (key, value)
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 #[tokio::test]
 async fn models_refuse_the_retired_dsh_engine() {
     let directory = TestDir::new("triage-models-dsh");
