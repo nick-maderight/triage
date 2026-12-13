@@ -246,8 +246,8 @@ On iPhone and iPad, connect the Tailscale app before opening the inbox. A `ts.ne
 Build and sign the shortcut on a Mac signed in to iCloud, then open the signed file to add it:
 
 ```sh
-plutil -convert binary1 -o /tmp/send-to-triage.plist shortcuts/send-to-triage.json
-shortcuts sign --mode anyone --input /tmp/send-to-triage.plist --output '/tmp/Send to Triage.shortcut'
+plutil -convert binary1 -o /tmp/send-to-triage.shortcut shortcuts/send-to-triage.json
+shortcuts sign --mode anyone --input /tmp/send-to-triage.shortcut --output '/tmp/Send to Triage.shortcut'
 open '/tmp/Send to Triage.shortcut'
 ```
 

@@ -764,6 +764,58 @@ fn the_share_shortcut_posts_session_requests_the_daemon_accepts() {
     assert_eq!(images, 1);
 }
 
+/// Shortcuts answers Get Images for shared text with a rendered page. The image request must run
+/// only when the shared item's own type matches the type of the image Get Images returned.
+#[test]
+fn the_share_shortcut_sends_an_image_only_when_the_shared_item_is_an_image() {
+    let shortcut: serde_json::Value =
+        serde_json::from_str(include_str!("../../shortcuts/send-to-triage.json")).unwrap();
+    let actions = shortcut["WFWorkflowActions"].as_array().unwrap();
+    let id = |action: &serde_json::Value| {
+        action["WFWorkflowActionIdentifier"].as_str().unwrap().to_owned()
+    };
+    let parameters =
+        |action: &serde_json::Value| action["WFWorkflowActionParameters"].clone();
+    let by_uuid = |uuid: &serde_json::Value| {
+        actions
+            .iter()
+            .find(|action| parameters(action)["UUID"] == *uuid)
+            .unwrap()
+    };
+    let image_post = actions
+        .iter()
+        .position(|action| {
+            id(action) == "is.workflow.actions.downloadurl"
+                && shortcut_dictionary(&parameters(action)["WFJSONValues"])
+                    .get("image")
+                    .is_some()
+        })
+        .unwrap();
+    let gate = actions[..image_post]
+        .iter()
+        .rev()
+        .find(|action| {
+            id(action) == "is.workflow.actions.conditional"
+                && parameters(action)["WFControlFlowMode"] == 0
+        })
+        .map(parameters)
+        .unwrap();
+    assert_eq!(gate["WFCondition"], 4, "the gate compares two values");
+    let shared_type = by_uuid(&gate["WFInput"]["Variable"]["Value"]["OutputUUID"]);
+    assert_eq!(id(shared_type), "is.workflow.actions.getitemtype");
+    assert_eq!(
+        parameters(shared_type)["WFInput"]["Value"]["Type"],
+        "ExtensionInput"
+    );
+    let image_type = by_uuid(
+        &gate["WFConditionalActionString"]["Value"]["attachmentsByRange"]["{0, 1}"]["OutputUUID"],
+    );
+    assert_eq!(id(image_type), "is.workflow.actions.getitemtype");
+    let image = by_uuid(&parameters(image_type)["WFInput"]["Value"]["OutputUUID"]);
+    let images = by_uuid(&parameters(image)["WFInput"]["Value"]["OutputUUID"]);
+    assert_eq!(id(images), "is.workflow.actions.detect.images");
+}
+
 /// The JSON a Shortcuts dictionary sends. Each variable becomes `x`.
 fn shortcut_dictionary(dictionary: &serde_json::Value) -> serde_json::Value {
     dictionary["Value"]["WFDictionaryFieldValueItems"]

@@ -51,13 +51,23 @@
     {
       "WFWorkflowActionIdentifier": "is.workflow.actions.comment",
       "WFWorkflowActionParameters": {
-        "WFCommentActionText": "Links go as text. The shortcut looks for them in the shared text first. A shared link is never fetched for its images."
+        "WFCommentActionText": "Links go as text. The shortcut looks for them in the shared text first and never fetches a shared link for its images. Shortcuts turns shared text into a picture of the text when asked for images. The image goes only when the shared item has the same type as the image found."
       }
     },
     {
       "WFWorkflowActionIdentifier": "is.workflow.actions.detect.text",
       "WFWorkflowActionParameters": {
         "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E12",
+        "WFInput": {
+          "Value": { "Type": "ExtensionInput" },
+          "WFSerializationType": "WFTextTokenAttachment"
+        }
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.getitemtype",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E13",
         "WFInput": {
           "Value": { "Type": "ExtensionInput" },
           "WFSerializationType": "WFTextTokenAttachment"
@@ -111,6 +121,16 @@
       }
     },
     {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.getitemtype",
+      "WFWorkflowActionParameters": {
+        "UUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E14",
+        "WFInput": {
+          "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E06", "OutputName": "Item from List" },
+          "WFSerializationType": "WFTextTokenAttachment"
+        }
+      }
+    },
+    {
       "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
       "WFWorkflowActionParameters": {
         "GroupingIdentifier": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E04",
@@ -123,13 +143,22 @@
       "WFWorkflowActionParameters": {
         "GroupingIdentifier": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E08",
         "WFControlFlowMode": 0,
-        "WFCondition": 100,
+        "WFCondition": 4,
         "WFInput": {
           "Type": "Variable",
           "Variable": {
-            "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E06", "OutputName": "Item from List" },
+            "Value": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E13", "OutputName": "Type" },
             "WFSerializationType": "WFTextTokenAttachment"
           }
+        },
+        "WFConditionalActionString": {
+          "Value": {
+            "string": "￼",
+            "attachmentsByRange": {
+              "{0, 1}": { "Type": "ActionOutput", "OutputUUID": "5C4E2A10-8B6F-4D3A-9E21-7A0B3C5D6E14", "OutputName": "Type" }
+            }
+          },
+          "WFSerializationType": "WFTextTokenString"
         }
       }
     },
