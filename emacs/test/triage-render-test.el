@@ -104,6 +104,29 @@
       (should (eq (triage-render-markdown text) text))
       (should-not (gethash text triage-render--markdown-cache)))))
 
+(ert-deftest triage-render-test-saved-edit-shows-under-its-option ()
+  "A card whose option carries a draft offers E, and a saved edit shows under it."
+  (let ((card '((id . "lf-1.v1") (kind . "finding") (record_only . t) (title . "Pat")
+                (options . (((label . "Send") (recommended . t) (draft . "Hi Pat."))
+                            ((label . "Skip"))))))
+        (draft (triage-draft--make)))
+    (with-temp-buffer
+      (magit-section-mode)
+      (let ((inhibit-read-only t))
+        (triage-render-card card draft (lambda (_id) #'ignore)))
+      (should (string-search "E Edit draft" (buffer-string)))
+      (should-not (string-search "Your edit" (buffer-string))))
+    (setf (triage-draft-edit draft) "Hello Pat,\n\nEdited by Nick.")
+    (with-temp-buffer
+      (magit-section-mode)
+      (let ((inhibit-read-only t))
+        (triage-render-card card draft (lambda (_id) #'ignore)))
+      (let ((text (buffer-string)))
+        (should (< (string-search "1 Send" text)
+                   (string-search "Your edit" text)
+                   (string-search "Edited by Nick." text)
+                   (string-search "2 Skip" text)))))))
+
 (ert-deftest triage-render-test-size-hook-skips-a-window-that-left ()
   "A window that changed buffer keeps the margins of its next buffer.
 Emacs 31 also runs the buffer-local size hook when a window changes

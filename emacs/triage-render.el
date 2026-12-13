@@ -327,11 +327,12 @@ STAR is the star in effect: the current question's, else the card's."
                           (nth (alist-get 'option slot) (alist-get 'options question)))
                "Unanswered"))))
 
-(defun triage-render--option-rows (card options step with-direction actions-fn)
+(defun triage-render--option-rows (card options step with-direction actions-fn &optional edit)
   "Insert OPTIONS as buttons, recommended options first.
 CARD is the card, STEP the question step or 0, and WITH-DIRECTION adds each
 option's direction line.  ACTIONS-FN is called with (pick . INDEX).  The row
-that RET picks ends with a RET hint when the card has no lead.  A blank
+that RET picks ends with a RET hint when the card has no lead.  EDIT is the
+saved edit that the option carrying a draft sends, shown under it.  A blank
 line separates the options when any of them has a line under it."
   (let* ((rec (triage-card-rec-index options))
          (hint (not (triage-card-lead card step)))
@@ -354,6 +355,10 @@ line separates the options when any of them has a line under it."
         (insert "\n")
         (dolist (line (funcall lines option))
           (insert (triage-render--face (concat under line) 'triage-muted) "\n"))
+        (when (and edit (alist-get 'draft option))
+          (insert under (triage-render--face "Your edit" 'triage-muted) "\n")
+          (dolist (line (split-string edit "\n"))
+            (insert under line "\n")))
         (when spaced (triage-render--gap))))))
 
 (defun triage-render--other-row (count draft actions-fn)
@@ -388,11 +393,16 @@ DRAFT supplies the text and ACTIONS-FN supplies the `other' action."
 
 (defun triage-render--plain-options (card draft actions-fn)
   "Insert option buttons for CARD without questions.
-Add Other when allowed.  DRAFT and ACTIONS-FN follow the card renderer API."
+Add Other when allowed, and the draft editor when an option carries a
+draft.  DRAFT and ACTIONS-FN follow the card renderer API."
   (let ((options (alist-get 'options card)))
-    (triage-render--option-rows card options 0 t actions-fn)
+    (triage-render--option-rows card options 0 t actions-fn (triage-draft-edit draft))
     (when (triage-card-other-allowed-p card 0)
       (triage-render--other-row (length options) draft actions-fn))
+    (when (triage-card-draft-index card)
+      (insert triage-render--indent)
+      (triage-render-button "Edit draft" "E" nil (funcall actions-fn 'edit-draft))
+      (insert "\n"))
     (triage-render--gap)))
 
 (defun triage-render--question-step (card draft actions-fn)
