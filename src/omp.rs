@@ -1263,9 +1263,8 @@ pub fn last_assistant_text(transcript: &std::path::Path) -> std::io::Result<Opti
 pub enum TurnEnd {
     /// `stopReason` `stop` or `length` with non-blank text. `report` is the latest
     /// earlier assistant text since the last user message whose first line is a
-    /// status line, set only when `text` has none. `owed` is true while no reply since
-    /// the session's latest brief, or since its start when it had none, has opened with a
-    /// status line and carried a report.
+    /// status line, set only when `text` has none. `owed` means the latest brief
+    /// has not received a report with a body.
     Reply { entry_id: String, text: String, report: Option<String>, owed: bool },
     /// `stopReason` `error`. `message` is `errorMessage`, empty when absent.
     Error { entry_id: String, message: String },
@@ -1287,7 +1286,7 @@ pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
     type Last = (String, Option<String>, Option<String>, Option<String>);
     let mut last: Option<Last> = None;
     let mut report: Option<String> = None;
-    let mut reported = false;
+    let mut owed = false;
     let mut woken = false;
     scan_jsonl(transcript, |value| {
         if value.get("type").and_then(Value::as_str) == Some("custom_message") {
@@ -1303,7 +1302,7 @@ pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
             return true;
         };
         if hands_over_brief(message) {
-            reported = false;
+            owed = true;
         }
         match message.get("role").and_then(Value::as_str) {
             Some("user") => {
@@ -1319,7 +1318,9 @@ pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
                     && let Some((_, body)) = final_report(text)
                 {
                     report = Some(text.to_owned());
-                    reported |= !body.is_empty();
+                    if !body.is_empty() {
+                        owed = false;
+                    }
                 }
                 let field = |key| message.get(key).and_then(Value::as_str).map(str::to_owned);
                 last = Some((id.to_owned(), field("stopReason"), field("errorMessage"), text));
@@ -1340,7 +1341,7 @@ pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
                 report: report.filter(|_| final_report(&text).is_none()),
                 entry_id,
                 text,
-                owed: !reported,
+                owed,
             },
             (Some("error"), _) => TurnEnd::Error {
                 entry_id,
@@ -2337,7 +2338,7 @@ mod tests {
         );
         assert_eq!(
             turn_end_of(&[user, length]),
-            Some(TurnEnd::Reply { entry_id: "l1".into(), text: "Cut off".into(), report: None, owed: true })
+            Some(TurnEnd::Reply { entry_id: "l1".into(), text: "Cut off".into(), report: None, owed: false })
         );
         assert_eq!(
             turn_end_of(&[user, tool_use, error]),
@@ -2349,10 +2350,6 @@ mod tests {
         assert_eq!(turn_end_of(&[user, no_reason]), Some(TurnEnd::Running));
     }
 
-    // On 2026-11-16 a session the user drove by hand reported its work. Triage then asked it
-    // for another final report after four of the questions he typed. A session owes one
-    // report per brief, or one in total when it had no brief. A later reply to a typed
-    // message owes none.
     #[test]
     fn a_reply_owes_a_report_until_one_follows_the_latest_brief() {
         let entry = |id: &str, role: &str, text: &str| {
@@ -2377,13 +2374,14 @@ mod tests {
             }
         };
 
-        assert!(owed(&[&typed, &reply]), "a session that never reported owes its first report");
+        assert!(!owed(&[&typed, &reply]), "a typed message owes no report");
         assert!(owed(&[&brief, &reply]), "a brief owes a report");
         assert!(!owed(&[&typed, &report, &typed, &reply]), "a typed message after the report owes none");
         assert!(!owed(&[&brief, &report, &typed, &reply]), "a typed message after a brief's report owes none");
         assert!(owed(&[&typed, &report, &brief, &reply]), "a new brief owes a report of its own");
         assert!(owed(&[&typed, &report, &approved, &reply]), "an approved plan owes a report of its own");
-        assert!(owed(&[&typed, &status_only, &typed, &reply]), "a status line without a report pays nothing");
+        assert!(owed(&[&brief, &status_only, &typed, &reply]), "a status line without a body leaves the brief open");
+        assert!(!owed(&[&brief, &status_only, &report]), "a report with a body satisfies the brief");
     }
 
     #[test]

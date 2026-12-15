@@ -48,10 +48,6 @@ pub struct Tracker {
     /// Launch commands already relaunched once after a no-model start. A repeat start of the same
     /// command raises a card instead (see `recover_no_model_launch`).
     relaunched: HashSet<String>,
-    /// Sessions with missing replies, keyed by pane id.
-    /// One taken request per cooldown window prevents report prompts from looping.
-    /// One request per session per daemon run prevents report prompts from looping.
-    chased: HashMap<String, Chase>,
     /// Launches seen running omp with no session yet, keyed by their shell command (see
     /// `watch_startup`). A window that dies inside `STARTUP_WINDOW` with omp's SQLITE_BUSY
     /// startup crash is relaunched after a backoff (see `recover_dead_startup`).
@@ -62,11 +58,6 @@ pub struct Tracker {
     pending_ask_reads: usize,
     #[cfg(test)]
     proposal_reads: usize,
-}
-#[derive(Default, Clone, Copy)]
-struct Chase {
-    probed_ms: i64,
-    taken_ms: Option<i64>,
 }
 struct CachedAsk {
     path: PathBuf,
@@ -146,7 +137,6 @@ impl Tracker {
             seen: HashMap::new(),
             audit_pending: HashSet::new(),
             relaunched: HashSet::new(),
-            chased: HashMap::new(),
             startup: HashMap::new(),
             startup_panes: HashMap::new(),
             #[cfg(test)]
@@ -154,60 +144,6 @@ impl Tracker {
             #[cfg(test)]
             proposal_reads: 0,
         })
-    }
-
-    /// Ask a session for the report its reply still owes. A session owes one per brief, or one
-    /// in total when it had no brief. A later reply to a message the user typed owes none and
-    /// reads `Reply`, which this never asks. Definite refusals retry after a cooldown. The card
-    /// stays queued until a report replaces it.
-    pub fn chase_missing_reports(&mut self, db: &Db) -> TickReport {
-        self.chase_missing_reports_at(db, crate::events::now_ms())
-    }
-
-    /// Retry report requests after a definite refusal, using caller time for deterministic tests.
-    pub(super) fn chase_missing_reports_at(&mut self, db: &Db, now: i64) -> TickReport {
-        let Ok(cards) = db.queue(now) else {
-            return TickReport { written: 0 };
-        };
-        for card in cards {
-            if !card.report_due || card.kind != Kind::Info {
-                continue;
-            }
-            if !matches!(
-                card.status,
-                Some(events::CardStatus::NoFinalReport | events::CardStatus::NoStatus)
-            ) {
-                continue;
-            }
-            if now.saturating_sub(card.created_ms) > CHASE_WINDOW_MS {
-                continue;
-            }
-            let Some(key) = ask_key(&card) else {
-                continue;
-            };
-            let chase = self.chased.get(&key).copied().unwrap_or_default();
-            if (chase.probed_ms != 0 && now.saturating_sub(chase.probed_ms) < CHASE_PROBE_MS)
-                || chase.taken_ms.is_some_and(|taken| now.saturating_sub(taken) < CHASE_WINDOW_MS)
-            {
-                continue;
-            }
-            let result = ask_for_report(db, &card);
-            let retry = self.chased.entry(key).or_default();
-            let first_probe = retry.probed_ms == 0;
-            retry.probed_ms = now;
-            match result {
-                Ok(()) => retry.taken_ms = Some(now),
-                Err(error) => {
-                    if first_probe {
-                        eprintln!("triage: no final report for {}: {error}", card.id);
-                    }
-                    if !retryable_report_error(&error) {
-                        retry.taken_ms = Some(now);
-                    }
-                }
-            }
-        }
-        TickReport { written: 0 }
     }
 
     fn refresh_ask_cache(&mut self, pane: &tmux::Pane) {
@@ -1216,18 +1152,6 @@ pub fn open_cli(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
     ompsdk_track::open_cli(db, card, sid, launch)
 }
 
-/// How long after its card appears a session can still be asked for the status line it left
-/// out. An older card belongs to a session that has long since stopped.
-const CHASE_WINDOW_MS: i64 = 10 * 60 * 1000;
-
-/// Minimum delay between report probes.
-const CHASE_PROBE_MS: i64 = 30_000;
-
-
-/// The tmux pane a card's session can be asked for its final report in.
-fn ask_key(card: &Card) -> Option<String> {
-    card.source.pane.clone()
-}
 /// Ask the card's session for the final report without changing the card. An omp pane must be
 /// waiting. Anything else refuses and sends nothing.
 fn ask_for_report(db: &Db, card: &Card) -> Result<(), String> {
@@ -1238,17 +1162,6 @@ fn ask_for_report(db: &Db, card: &Card) -> Result<(), String> {
         return Err("pane is not waiting".to_owned());
     }
     send(pane, &request)
-}
-
-fn retryable_report_error(error: &str) -> bool {
-    error.starts_with("report state: ")
-        || matches!(
-            error,
-            "pane is not waiting"
-                | "editor is not empty"
-                | "session is busy"
-                | "report prompt: session is busy"
-        )
 }
 
 /// Open a new window that resumes an ended session with `omp --restore`. A crashed or
@@ -2081,8 +1994,7 @@ fn turn_card(id: String, source: Source, refs: Vec<String>, trail: Star, turn: T
 }
 
 /// The card parts for a reply. `report` is the latest status-line report earlier in the run,
-/// which a closing reply follows. `owed` is true while no report has followed the session's
-/// latest brief, or its start when it had no brief.
+/// which a closing reply follows. `owed` means the session still owes a report.
 fn reply_turn(
     text: String,
     report: Option<String>,
@@ -2165,9 +2077,7 @@ fn reply_turn(
         Some(_) => "warn",
     };
     // The same reading fills the status line above the title. A report then states its outcome
-    // even when its title carries no prefix. A reply that opens with no status line is not a
-    // final report. While the session owes one, its card says so and the session gets asked.
-    // After the session has reported, the reply answers a message the user typed.
+    // even when its title carries no prefix.
     let status = match reported {
         None if owed => events::CardStatus::NoFinalReport,
         None => events::CardStatus::Reply,

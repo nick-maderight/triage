@@ -1788,8 +1788,7 @@ pub async fn serve(
             let result = tokio::task::spawn_blocking(move || {
                 let before = state.db.queue(last_poll_ms)?;
                 let mut tracker = state.tracker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let written = tracker.tick(&state.db).written
-                    + tracker.chase_missing_reports(&state.db).written;
+                let written = tracker.tick(&state.db).written;
                 drop(tracker);
                 let after = state.db.queue(now_ms)?;
                 let previous: std::collections::HashSet<_> = before.iter().map(|card| card.id.as_str()).collect();
