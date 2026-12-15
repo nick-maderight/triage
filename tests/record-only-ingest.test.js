@@ -69,6 +69,8 @@ test('ingest rejects malformed finding questions and a record-only finding with 
   const bin = path.join(scratch, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'tmux'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  // The installed omp would log into the scratch HOME after the daemon stops and recreate it.
+  fs.writeFileSync(path.join(bin, 'omp'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
 
   const child = spawn(
     triage,

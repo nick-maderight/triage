@@ -86,6 +86,8 @@ function element(tag, props = {}, ...children) {
 
 test('a deferred deep link stays deferred, then opens when a queue refresh activates it', async () => {
   const scratch = fs.mkdtempSync(path.join(__dirname, '..', 'target', 'deferred-deep-link-'));
+  // The installed omp would log into the scratch HOME after the daemon stops and block its removal.
+  fs.writeFileSync(path.join(scratch, 'omp'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   let child;
   try {
     const dbPath = path.join(scratch, 'triage.db');
@@ -96,6 +98,7 @@ test('a deferred deep link stays deferred, then opens when a queue refresh activ
       env: {
         ...process.env,
         HOME: scratch,
+        PATH: `${scratch}:${process.env.PATH || '/usr/bin:/bin'}`,
         TMPDIR: scratch,
         XDG_CONFIG_HOME: path.join(scratch, 'config'),
         XDG_DATA_HOME: path.join(scratch, 'data'),
