@@ -84,9 +84,7 @@ pub enum CardStatus {
     /// Stored by cards written before a reply without a status line was read as no final
     /// report. Nothing writes it now. The inbox shows it the same way.
     NoStatus,
-    /// A reply without a status line from a session that owes no report. The session has
-    /// reported since its latest brief, which makes the reply an answer to a message the
-    /// user typed.
+    /// A reply without a status line from a session that owes no report.
     Reply,
     /// A plan waiting on review.
     PlanReady,
