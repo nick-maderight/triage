@@ -122,11 +122,13 @@ list-panes)
     if [ -f "$HOME/tmux-tty" ]; then
         IFS= read -r tty < "$HOME/tmux-tty"
     fi
+    pid=0
+    if [ -f "$HOME/tmux-pid" ]; then IFS= read -r pid < "$HOME/tmux-pid"; fi
     tag_file="$HOME/tmux-tag-$pane"
     tag=''
     if [ -f "$tag_file" ]; then IFS= read -r tag < "$tag_file"; fi
     if [ ! -f "$HOME/tmux-pane-12-gone" ]; then
-        printf '%s\t%s\t%s\t%s\tsession:1.0\t%s\tsession\t80\t24\t0\t%s\n' "$pane" "$title" "$command" "$tty" "$HOME" "$tag"
+        printf '%s\t%s\t%s\t%s\tsession:1.0\t%s\tsession\t80\t24\t%s\t%s\n' "$pane" "$title" "$command" "$tty" "$HOME" "$pid" "$tag"
     fi
     if [ -f "$HOME/tmux-second-pane" ]; then
         tag13=''
@@ -334,6 +336,21 @@ fn fake_tmux_tty(root: &Path, tty: &str) -> String {
 fn write_transcript(root: &Path, tty: &str, transcript: &Path, lines: &[String]) {
     map_transcript(root, tty, transcript);
     fs::write(transcript, format!("{}\n", lines.join("\n"))).unwrap();
+}
+
+/// Makes this child test the fake pane's foreground process, as omp is in a real pane. The
+/// child leads a new session on the pane's pty, and the fake tmux reports its pid as the
+/// pane's. The returned handle holds `transcript` open for writing, as a running omp holds
+/// its session file.
+#[cfg(unix)]
+fn run_in_fake_pane(root: &Path, transcript: &Path) -> fs::File {
+    let tty = fs::read_to_string(root.join("tmux-tty")).unwrap();
+    assert_ne!(unsafe { libc::setsid() }, -1, "setsid failed");
+    // The first terminal a session leader opens becomes its controlling terminal, and stays
+    // so only while it is open.
+    std::mem::forget(fs::File::open(tty.trim()).unwrap());
+    fs::write(root.join("tmux-pid"), format!("{}\n", std::process::id())).unwrap();
+    fs::File::options().append(true).create(true).open(transcript).unwrap()
 }
 
 fn ensure_directory_length(path: &Path, minimum: usize) -> u64 {
@@ -3436,12 +3453,14 @@ fn pane_closed_from_its_card_is_not_audited() {
                 assistant_text_line("a1", "Weekly audit is live, details follow."),
             ],
         );
+        let _omp = run_in_fake_pane(&root, &transcript);
         fs::write(root.join("tmux-waiting"), b"").unwrap();
         let db = Db::open(&root.join("triage.db")).unwrap();
         let mut tracker = Tracker::default();
         tracker.tick(&db);
         let (card, _) = db.card("done:%12:a1").unwrap().unwrap();
         let closed = close(&db, &card, None);
+        assert_eq!(current_swipe(&db, &card.id).reason.as_deref(), Some("closed %12"));
         fs::write(root.join("tmux-missing-pane"), b"").unwrap();
         tracker.tick(&db);
         let queue = db.queue(events::now_ms()).unwrap();
@@ -5843,8 +5862,13 @@ fn plan_approval_selects_execution_model_before_enter() {
 fn close_kills_source_pane_and_failed_kill_keeps_card_queued() {
     if let Some(root) = child_root("close_kills_source_pane_and_failed_kill_keeps_card_queued") {
         let db = Db::open(&root.join("triage.db")).unwrap();
-        let kept = info_card("done:%12:kept", "%12");
-        let closed = info_card("done:%12:closed", "%12");
+        let transcript = root.join("transcript.jsonl");
+        map_transcript(&root, "/dev/pts/12", &transcript);
+        let _omp = run_in_fake_pane(&root, &transcript);
+        let mut kept = info_card("done:%12:kept", "%12");
+        let mut closed = info_card("done:%12:closed", "%12");
+        kept.refs = vec![transcript.display().to_string()];
+        closed.refs = kept.refs.clone();
         db.insert_card(&kept).unwrap();
         db.insert_card(&closed).unwrap();
         fs::write(root.join("tmux-fail-kill"), "").unwrap();
@@ -6001,7 +6025,11 @@ fn pane_actions_wait_for_the_action_in_flight() {
 fn close_acknowledges_when_pane_is_already_gone() {
     if let Some(root) = child_root("close_acknowledges_when_pane_is_already_gone") {
         let db = Db::open(&root.join("triage.db")).unwrap();
-        let gone = info_card("done:%12:gone", "%12");
+        let transcript = root.join("transcript.jsonl");
+        map_transcript(&root, "/dev/pts/12", &transcript);
+        let _omp = run_in_fake_pane(&root, &transcript);
+        let mut gone = info_card("done:%12:gone", "%12");
+        gone.refs = vec![transcript.display().to_string()];
         let mut paneless = info_card("done:%12:paneless", "%12");
         paneless.source.pane = None;
         db.insert_card(&gone).unwrap();
@@ -6012,7 +6040,9 @@ fn close_acknowledges_when_pane_is_already_gone() {
         let gone_swipe = current_swipe(&db, &gone.id);
         let paneless_swipe = current_swipe(&db, &paneless.id);
         let queue = db.queue(events::now_ms()).unwrap();
+        let log = fs::read_to_string(root.join("tmux.log")).unwrap();
         assert!(gone_result.is_ok() && paneless_result.is_ok() && queue.is_empty());
+        assert_eq!(log.lines().filter(|line| *line == "kill-pane -t %12").count(), 1);
         assert_eq!(gone_swipe.action, "done");
         assert_eq!(gone_swipe.option, None);
         assert_eq!(gone_swipe.text, None);
@@ -7596,6 +7626,7 @@ fn new_pty() -> (fs::File, String) {
     let mut number: RawFd = 0;
     let result = unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGPTN, &mut number) };
     assert_eq!(result, 0, "TIOCGPTN failed");
+    assert_eq!(unsafe { libc::unlockpt(master.as_raw_fd()) }, 0, "unlockpt failed");
     (master, format!("/dev/pts/{number}"))
 }
 

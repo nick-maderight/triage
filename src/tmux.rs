@@ -1,6 +1,7 @@
 //! Shelling out to tmux. Owner: tmux worker. Pure wrappers, no policy here.
 use std::fs;
 use std::io;
+use std::path::Path;
 use std::process::{Command, Output};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,11 +43,15 @@ impl Pane {
         }
     }
 
-    /// The argv of the pane's foreground process, or `None` when it cannot be
+    /// The leader of the pane's foreground process group, or `None` when it cannot be
     /// read. The kernel reports the foreground process group through the pty.
+    fn foreground_pid(&self) -> Option<u32> {
+        foreground_group(&fs::read_to_string(format!("/proc/{}/stat", self.pid)).ok()?)
+    }
+
+    /// The argv of the pane's foreground process, or `None` when it cannot be read.
     pub fn foreground_argv(&self) -> Option<Vec<String>> {
-        let stat = fs::read_to_string(format!("/proc/{}/stat", self.pid)).ok()?;
-        let group = foreground_group(&stat)?;
+        let group = self.foreground_pid()?;
         let cmdline = fs::read_to_string(format!("/proc/{group}/cmdline")).ok()?;
         Some(
             cmdline
@@ -55,6 +60,43 @@ impl Pane {
                 .map(str::to_owned)
                 .collect(),
         )
+    }
+
+    /// Whether the pane's foreground process holds `path` open for writing. omp keeps its
+    /// session transcript open that way for as long as it runs, which tells which session a
+    /// pane runs now. False whenever procfs cannot prove it.
+    pub fn foreground_writes(&self, path: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let Some(pid) = self.foreground_pid() else {
+                return false;
+            };
+            let Ok(file) = fs::metadata(path) else {
+                return false;
+            };
+            let Ok(descriptors) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+                return false;
+            };
+            let writes = |descriptor: fs::DirEntry| {
+                fs::metadata(descriptor.path()).is_ok_and(|open| open.dev() == file.dev() && open.ino() == file.ino())
+                    && fs::read_to_string(format!("/proc/{pid}/fdinfo/{}", descriptor.file_name().to_string_lossy()))
+                        .ok()
+                        .and_then(|info| {
+                            let flags = info.lines().find_map(|line| line.strip_prefix("flags:"))?;
+                            i32::from_str_radix(flags.trim(), 8).ok()
+                        })
+                        .is_some_and(|flags| matches!(flags & libc::O_ACCMODE, libc::O_WRONLY | libc::O_RDWR))
+            };
+            // Reading the pid again last stops a process that took the pane over during the
+            // scan from passing on the old one's descriptors.
+            file.is_file() && descriptors.flatten().any(writes) && self.foreground_pid() == Some(pid)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = path;
+            false
+        }
     }
 }
 

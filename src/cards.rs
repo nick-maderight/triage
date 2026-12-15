@@ -504,8 +504,8 @@ impl Tracker {
                 let handled = self
                     .proposal_cache
                     .get(&pane.id)
-                    .and_then(|cached| cached.proposals.last())
-                    .is_some_and(|proposal| add_plan_card(db, pane, proposal, &mut written));
+                    .and_then(|cached| Some((&cached.path, cached.proposals.last()?)))
+                    .is_some_and(|(path, proposal)| add_plan_card(db, pane, path, proposal, &mut written));
                 if handled {
                     self.pending_proposals.remove(&pane.id);
                 } else {
@@ -1098,8 +1098,9 @@ pub fn dispatch(
 
 /// Acknowledge a card and close the tmux pane it came from, which exits the harness in it and
 /// closes the window when the pane was its only one. The pane goes first, so a failed kill
-/// leaves the card queued. Reason `closed %N`. A card with no pane, or whose pane tmux no
-/// longer finds, is acknowledged exactly like a plain ack, because there is nothing to close.
+/// leaves the card queued. Reason `closed %N`. A card with no pane, whose pane tmux no longer
+/// finds, or whose pane no longer runs the card's session is acknowledged exactly like a plain
+/// ack, because nothing of the card's is left to close.
 pub fn close(db: &Db, card: &Card, note: Option<&str>) -> Result<(), String> {
     let target_mutex = target_lock(db, card);
     let _target_guard = target_mutex.as_ref().map(|mutex| mutex.lock().unwrap());
@@ -1116,12 +1117,12 @@ pub fn close(db: &Db, card: &Card, note: Option<&str>) -> Result<(), String> {
         return ompsdk_track::close(db, card, sid, note);
     }
     let reason = match card.source.pane.as_deref() {
-        None => None,
-        Some(pane) => match tmux::kill_pane(pane) {
+        Some(pane) if pane_runs_session(card, pane)? => match tmux::kill_pane(pane) {
             Ok(()) => Some(format!("closed {pane}")),
             Err(error) if tmux::pane_gone(&error) => None,
             Err(error) => return Err(error.to_string()),
         },
+        _ => None,
     };
     if record_swipe(
         db,
@@ -1136,6 +1137,21 @@ pub fn close(db: &Db, card: &Card, note: Option<&str>) -> Result<(), String> {
     } else {
         Err("could not record swipe".to_owned())
     }
+}
+
+/// Whether tmux pane `id` still runs the omp session `card` came from. The pane's breadcrumb
+/// must name a transcript among the card's refs, and the pane's foreground process must hold
+/// that file open for writing. A pane id outlives its session. An omp started from the same
+/// shell keeps the id, the tty and the cwd, and the breadcrumb still names the old session
+/// while the new one starts. Only the open transcript tells the two apart.
+fn pane_runs_session(card: &Card, id: &str) -> Result<bool, String> {
+    let panes = tmux::list_panes().map_err(|error| error.to_string())?;
+    Ok(panes.iter().find(|pane| pane.id == id).is_some_and(|pane| {
+        pane.command == "omp"
+            && omp::transcript_path(pane).is_some_and(|path| {
+                card.refs.iter().any(|reference| Path::new(reference) == path) && pane.foreground_writes(&path)
+            })
+    }))
 }
 
 /// Opens the format file a report request names. The file says who is asking, because a
@@ -1674,7 +1690,7 @@ fn add_ask_card(
             false => Vec::new(),
         },
         body: None,
-        refs: Vec::new(),
+        refs: vec![path.display().to_string()],
         level: None,
         tool_call_id: Some(call.tool_call_id.clone()),
         record_only: false,
@@ -2414,7 +2430,8 @@ fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize
         return;
     }
     eprintln!("triage: plan review on {} did not become a card", pane.id);
-    let plan = omp::transcript_path(pane).and_then(|transcript| newest_plan_file(&transcript));
+    let transcript = omp::transcript_path(pane);
+    let plan = transcript.as_deref().and_then(newest_plan_file);
     let card = Card {
         id: format!("plan-unreadable:{}:{}", pane.id, events::now_ms()),
         kind: Kind::Info,
@@ -2441,7 +2458,7 @@ fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize
                 .map(|path| format!("\n\nPlan file: {}", path.display()))
                 .unwrap_or_default()
         )),
-        refs: plan.iter().map(|path| path.display().to_string()).collect(),
+        refs: plan.iter().chain(&transcript).map(|path| path.display().to_string()).collect(),
         level: Some("warn".to_owned()),
         tool_call_id: None,
         record_only: false,
@@ -2457,6 +2474,7 @@ fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize
 fn add_plan_card(
     db: &Db,
     pane: &tmux::Pane,
+    path: &Path,
     proposal: &omp::Propose,
     written: &mut usize,
 ) -> bool {
@@ -2500,7 +2518,7 @@ fn add_plan_card(
         allow_other: true,
         questions: Vec::new(),
         body: Some(body),
-        refs: Vec::new(),
+        refs: vec![path.display().to_string()],
         level: None,
         tool_call_id: None,
         record_only: false,
