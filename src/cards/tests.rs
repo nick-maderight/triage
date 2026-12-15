@@ -5996,6 +5996,62 @@ fn close_acknowledges_when_pane_is_already_gone() {
 
 #[cfg(unix)]
 #[test]
+fn close_acknowledges_a_stale_card_without_killing_the_replacement_omp() {
+    let name = "close_acknowledges_a_stale_card_without_killing_the_replacement_omp";
+    if let Some(root) = child_root(name) {
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let earlier = root.join("earlier.jsonl");
+        let current = root.join("current.jsonl");
+        fs::write(&earlier, "").unwrap();
+        // The replacement omp has started, and the breadcrumb still names the earlier session.
+        map_transcript(&root, "/dev/pts/12", &earlier);
+        let _omp = run_in_fake_pane(&root, &current);
+        let _reader = fs::File::open(&earlier).unwrap();
+        let mut stale = info_card("done:%12:earlier", "%12");
+        stale.refs = vec![earlier.display().to_string()];
+        let mut reloaded = info_card("reload:done:%12:earlier:copy", "%12");
+        reloaded.refs = stale.refs.clone();
+        let unbound = info_card("done:%12:unbound", "%12");
+        let mut own = info_card("done:%12:current", "%12");
+        own.refs = vec![current.display().to_string()];
+        for card in [&stale, &reloaded, &unbound, &own] {
+            db.insert_card(card).unwrap();
+        }
+        let kills = || {
+            fs::read_to_string(root.join("tmux.log"))
+                .unwrap()
+                .lines()
+                .filter(|line| *line == "kill-pane -t %12")
+                .count()
+        };
+
+        assert_eq!(close(&db, &stale, Some("noted")), Ok(()));
+        // The breadcrumb now names the session that runs in the pane.
+        map_transcript(&root, "/dev/pts/12", &current);
+        assert_eq!(close(&db, &reloaded, None), Ok(()));
+        assert_eq!(close(&db, &unbound, None), Ok(()));
+        assert_eq!(kills(), 0, "a card of another session killed the pane");
+        for card in [&stale, &reloaded, &unbound] {
+            let swipe = current_swipe(&db, &card.id);
+            assert_eq!(swipe.action, "done");
+            assert_eq!((swipe.text, swipe.reason), (None, None), "{}", card.id);
+        }
+        assert_eq!(current_swipe(&db, &stale.id).note.as_deref(), Some("noted"));
+
+        assert_eq!(close(&db, &own, None), Ok(()));
+        assert_eq!(kills(), 1);
+        assert_eq!(current_swipe(&db, &own.id).reason.as_deref(), Some("closed %12"));
+        assert!(db.queue(events::now_ms()).unwrap().is_empty());
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(name, scratch.path(), Some(scratch.path()), Some(&bin));
+}
+
+#[cfg(unix)]
+#[test]
 fn start_session_rejects_blank_prompt_and_launches_brief() {
     if let Some(root) = child_root("start_session_rejects_blank_prompt_and_launches_brief") {
         let db = Db::open(&root.join("triage.db")).unwrap();
