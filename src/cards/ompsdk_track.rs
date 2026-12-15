@@ -248,7 +248,7 @@ fn socket(launch: &Launch) -> Result<&Path, String> {
 }
 
 /// The transcript omp keeps for session `sid`, which sits at `sessions/<cwd>/<stamp>_<sid>.jsonl`.
-fn transcript_of(sid: &str) -> Option<PathBuf> {
+pub(super) fn transcript_of(sid: &str) -> Option<PathBuf> {
     let root = PathBuf::from(std::env::var_os("HOME")?).join(".omp/agent/sessions");
     let suffix = format!("_{sid}.jsonl");
     fs::read_dir(root).ok()?.flatten().find_map(|dir| {
@@ -361,7 +361,7 @@ fn question_rank(key: &str) -> u32 {
 }
 
 /// Whether an elicitation is a plan review, the select that offers Approve and execute.
-fn is_plan_review(schema: &Value) -> bool {
+pub(super) fn is_plan_review(schema: &Value) -> bool {
     schema["properties"]["value"]["enum"]
         .as_array()
         .is_some_and(|choices| choices.iter().any(|choice| choice == PLAN_APPROVE))
@@ -1145,7 +1145,7 @@ fn publish(memo: &mut Memo, db: &Db, entry: &Entry, card: Card) -> usize {
 }
 
 /// Set the executor model and effort, then accept a plan review with Approve and execute.
-fn approve(
+pub(super) fn approve(
     client: &Client,
     sid: &str,
     elicitation: &Elicitation,
@@ -1268,7 +1268,7 @@ pub(super) fn launch_new(
 /// Start a turn on the launch's model and thinking, in plan mode for a plan. A brief into a
 /// session that already ran starts its turn here too. Otherwise it would plan or work on the
 /// model its last turn ended on, which after a plan-into run is the execution model.
-fn begin(
+pub(super) fn begin(
     client: &Client,
     sid: &str,
     launch: &Launch,

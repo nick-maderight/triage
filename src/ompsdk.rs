@@ -66,6 +66,7 @@ pub struct Client {
 /// State shared with the reader thread.
 struct Link {
     writer: Mutex<UnixStream>,
+    draft: bool,
     prefix: String,
     next: AtomicU64,
     open: AtomicBool,
@@ -144,9 +145,18 @@ impl Client {
     fn connect(socket: &Path) -> Result<Self, String> {
         let stream = UnixStream::connect(socket)
             .map_err(|error| format!("could not reach ompsdk at {}: {error}", socket.display()))?;
+        Self::initialize(stream, POOL, false)
+    }
+
+    pub(crate) fn draft(stream: UnixStream) -> Result<Self, String> {
+        Self::initialize(stream, "triage-draft", true)
+    }
+
+    fn initialize(stream: UnixStream, pool: &str, draft: bool) -> Result<Self, String> {
         let reader = stream.try_clone().map_err(|error| error.to_string())?;
         let link = Arc::new(Link {
             writer: Mutex::new(stream),
+            draft,
             prefix: format!("t{:08x}", boot_id()),
             next: AtomicU64::new(0),
             open: AtomicBool::new(true),
@@ -159,15 +169,18 @@ impl Client {
             id: CLIENTS_MADE.fetch_add(1, Ordering::SeqCst),
             link,
         };
-        client.call(
+        let init = client.call(
             "initialize",
             json!({
                 "protocolVersion": 1,
                 "clientCapabilities": {"elicitation": {"form": {}}},
                 "clientInfo": {"name": "triage", "version": env!("CARGO_PKG_VERSION")},
-                "_meta": {"ompsdk": {"pool": POOL, "lifetime": "durable"}},
+                "_meta": {"ompsdk": {"pool": pool, "lifetime": if draft { "attached" } else { "durable" }}},
             }),
         )?;
+        if draft && init["_meta"]["ompsdk"]["pool"] != pool {
+            return Err("draft pool mismatch".into());
+        }
         Ok(client)
     }
 
@@ -319,6 +332,18 @@ impl Client {
         }
     }
 
+    pub(crate) fn connected(&self) -> bool {
+        self.link.open.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn draft_child(&self, sid: &str) -> Result<u64, String> {
+        let status = self.call("_ompsdk/status", Value::Null)?;
+        status["pools"].as_array().into_iter().flatten()
+            .find(|p| p["name"] == "triage-draft" && p["sessions"].as_array().is_some_and(|sessions|
+                sessions.iter().any(|s| s["id"] == sid && s["lifetime"] == "attached" && s["owner"] == true)))
+            .and_then(|p| p["pid"].as_u64()).ok_or_else(|| "cannot verify draft pool child".into())
+    }
+
     fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         if !self.link.open.load(Ordering::SeqCst) {
             return Err("ompsdk connection closed".to_owned());
@@ -397,6 +422,7 @@ impl Link {
 
     fn agent_request(&self, method: &str, id: &Value, params: &Value) {
         let reply = match method {
+            "session/request_permission" if self.draft => json!({"outcome": {"outcome": "cancelled"}}),
             "session/request_permission" => json!({
                 "outcome": {"outcome": "selected", "optionId": permission_option(params)},
             }),
@@ -684,6 +710,7 @@ mod tests {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let link = Link {
             writer: Mutex::new(ours),
+            draft: false,
             prefix: "t".to_owned(),
             next: AtomicU64::new(0),
             open: AtomicBool::new(true),

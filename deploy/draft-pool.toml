@@ -1,0 +1,5 @@
+[pools.triage-draft]
+command = ["~/.local/bin/omp", "acp", "--tools", "write", "--no-extensions", "--trusted-extension", "~/.config/triage/draft_guard.js", "--no-skills", "--no-context-files", "--no-rules", "--no-title"]
+lifetime = "attached"
+elicitation = true
+idle_minutes = 2

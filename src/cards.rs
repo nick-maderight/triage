@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub(crate) mod draft;
 mod ompsdk_track;
 
 pub use ompsdk_track::Memo as OmpsdkMemo;

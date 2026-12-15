@@ -1,0 +1,14 @@
+[Unit]
+Description=Triage draft-only ompsdk pool
+
+[Service]
+ExecStart=%h/.local/bin/ompsdk serve --config %h/.config/triage/draft-pool.toml --socket %t/triage-draft/sock
+Environment=PATH=%h/.local/bin:%h/.bun/bin:/usr/local/bin:/usr/bin
+RuntimeDirectory=triage-draft
+RuntimeDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

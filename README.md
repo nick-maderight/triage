@@ -95,6 +95,8 @@ Plan and Plan into launches pass the brief's first non-empty line before the `@f
 
 Plan into works like envoy's OMP Plan into. A Plan into launch opens a new window running `omp --plan-yolo` with the brief as its prompt. The planner explores read-only and proposes a plan, omp approves that first proposal on its own, and the same session switches to the execution model to carry the plan out. No Plan Review overlay opens and no plan card reaches the inbox, so nobody reviews the plan before it runs; choose Plan when a plan needs a look first. The planner is the model the sheet or the dispatch names, else the daemon's `--model`, else omp's own default. The execution model goes to `--plan-yolo-into`. When the launch names none, it is the daemon's `--executor`, else omp's `smol` role. Its effort is the Execution effort the launch names. Without one, a selector that ends in `:<level>`, such as `provider/model:low`, keeps that level, a role takes the level its `modelRoles` entry names, and any other model runs at `high`. Triage appends the effort to the execution model's selector as `:<level>`, which is `@smol:<level>` when neither the launch nor the daemon names a model. A Plan into dispatch opens a new window even when the card's source pane is waiting, because only launch flags turn plan-yolo on. Its brief asks the planner to end the plan with the status contract, and the execution model's final report earns the normal Done card. The planner and execution fields also offer the configured omp roles as `@role` selectors, so a launch can plan on `@sol` and execute on `@smol`.
 
+For a draft without an inbox card, pipe the brief to `triage draft`. It prints the executor's answer. Triage tries ompsdk first. If that engine is unavailable before work starts, Triage uses omp for the same Plan into workflow. A failed turn after startup does not start the brief again.
+
 ### ompsdk sessions
 
 An omp session in a tmux window is an omp process of its own that holds a few hundred megabytes for as long as it runs. The ompsdk engine runs sessions inside the ompsdk daemon instead. Every triage session on that engine shares one `omp acp` process in the daemon's `triage` pool. Autorules rules run with `AUTORULES_OMP_ENGINE=ompsdk` share a second process in the `autorules` pool. The ompsdk README in `~/Documents/projects/ompsdk` explains the pools.
@@ -207,6 +209,16 @@ systemctl --user enable --now triage.service
 ```
 
 Then open <http://127.0.0.1:7340/>. The unit runs `triage serve` with the defaults under Configuration. Edit its `ExecStart`, then run `systemctl --user restart triage.service`, to change them.
+
+Install the separate draft pool to run `triage draft` on ompsdk. This keeps inbox sessions on their existing daemon. The draft pool can write its plan and request approval. It cannot run shell commands or edit project files.
+
+```sh
+install -Dm644 deploy/draft-pool.toml ~/.config/triage/draft-pool.toml
+install -Dm644 src/draft_guard.js ~/.config/triage/draft_guard.js
+install -Dm644 deploy/triage-draft.service ~/.config/systemd/user/triage-draft.service
+systemctl --user daemon-reload
+systemctl --user enable --now triage-draft.service
+```
 
 ## Configuration
 
