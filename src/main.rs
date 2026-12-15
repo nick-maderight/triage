@@ -23,6 +23,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Run Plan into on a brief from stdin. Print the executor's reply without opening a card.
+    Draft(cards::draft::Args),
     Serve {
         #[arg(long, default_value = "127.0.0.1:7340")]
         listen: std::net::SocketAddr,
@@ -93,6 +95,7 @@ fn main() {
 #[tokio::main]
 async fn run() -> Result<(), String> {
     match Cli::parse().command {
+        Commands::Draft(args) => cards::draft::run(args),
         Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, ompsdk_socket } => {
             // Validate before opening the DB so a bad flag exits 1 before anything is created.
             cards::launch_flags(model.as_deref(), thinking.as_deref())?;

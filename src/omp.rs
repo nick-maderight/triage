@@ -2074,7 +2074,7 @@ fn message(value: &Value) -> Option<&Value> {
     value.get("message")
 }
 
-fn text_blocks(message: &Value) -> Option<String> {
+pub(crate) fn text_blocks(message: &Value) -> Option<String> {
     let blocks = message.get("content")?.as_array()?;
     let texts = blocks
         .iter()
