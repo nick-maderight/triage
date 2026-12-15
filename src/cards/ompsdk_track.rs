@@ -122,6 +122,8 @@ struct Entry {
     /// Revives in a row with less than `CUT_RESET_MS` of work between them, and when the last one was sent.
     cuts: u32,
     revived_ms: i64,
+    /// The transcript's length in bytes just before the last revive prompt went out.
+    revived_len: u64,
     /// Whether the daemon must still let the session go, and whether triage then forgets it.
     closing: bool,
     forget: bool,
@@ -260,6 +262,11 @@ fn transcript_of(sid: &str) -> Option<PathBuf> {
                     .is_some_and(|name| name.ends_with(&suffix))
             })
     })
+}
+
+/// The length in bytes of the session's transcript.
+fn transcript_len(sid: &str) -> Option<u64> {
+    Some(fs::metadata(transcript_of(sid)?).ok()?.len())
 }
 
 fn transcript_refs(sid: &str) -> Vec<String> {
@@ -730,7 +737,7 @@ fn cut(memo: &mut Memo, db: &Db, entry: &Entry, now: i64, loaded: bool) -> usize
     let cuts = if now - entry.revived_ms > CUT_RESET_MS { 0 } else { entry.cuts };
     if cuts >= MAX_CUTS {
         let reason = format!("its turn was cut {} times in a row", cuts + 1);
-        return give_up(memo, db, entry, loaded, &reason);
+        return give_up(memo, db, entry, loaded, loaded, &reason);
     }
     let parked = has_question(db, entry);
     let _ = update(db, sid, |entry| {
@@ -757,8 +764,9 @@ fn has_question(db: &Db, entry: &Entry) -> bool {
 }
 
 /// Stop reviving a session and tell the user why. The session stays tracked and parked, and
-/// a brief dispatched to the card continues it.
-fn give_up(memo: &mut Memo, db: &Db, entry: &Entry, loaded: bool, reason: &str) -> usize {
+/// a brief dispatched to the card continues it. A `release` session is closed in the daemon
+/// first, and an unreleased one stays open in the pool.
+fn give_up(memo: &mut Memo, db: &Db, entry: &Entry, loaded: bool, release: bool, reason: &str) -> usize {
     let sid = entry.sid.as_str();
     memo.waits.remove(sid);
     eprintln!("triage: ompsdk: stopped {sid}: {reason}");
@@ -771,7 +779,7 @@ fn give_up(memo: &mut Memo, db: &Db, entry: &Entry, loaded: bool, reason: &str) 
         entry.parked = true;
         entry.cuts = 0;
         entry.loaded = loaded;
-        entry.closing = loaded;
+        entry.closing = release;
         entry.forget = false;
     });
     written
@@ -790,7 +798,7 @@ fn reopen(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
         }
         Err(error) => {
             let reason = format!("the session could not be reopened ({error})");
-            return give_up(memo, db, entry, false, &reason);
+            return give_up(memo, db, entry, false, false, &reason);
         }
     };
     if !entry.cut {
@@ -802,13 +810,15 @@ fn reopen(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
         return cut(memo, db, entry, now, true);
     }
     let nudged = !resumed.running && !turn_over(sid);
+    // Measured before the prompt goes out, so a transcript that takes the prompt grows past it.
+    let saved = if nudged { transcript_len(sid).unwrap_or(0) } else { 0 };
     if nudged && let Err(error) = nudge(client, entry) {
         if ompsdk::transient(&error) {
             retry_later(memo, sid, now, "continue", &error);
             return 0;
         }
         let reason = format!("the session could not be continued ({error})");
-        return give_up(memo, db, entry, true, &reason);
+        return give_up(memo, db, entry, true, true, &reason);
     }
     memo.waits.remove(sid);
     memo.running.remove(sid);
@@ -818,6 +828,7 @@ fn reopen(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
         if nudged {
             entry.cuts += 1;
             entry.revived_ms = now;
+            entry.revived_len = saved;
             // The cut prompt carried every answer in words.
             for said in &mut entry.answers {
                 said.queued = None;
@@ -897,6 +908,12 @@ fn stalled(memo: &mut Memo, db: &Db, entry: &Entry, now: i64) -> usize {
     *ticks += 1;
     if *ticks < RUNNING_TICKS {
         return 0;
+    }
+    // A transcript that never took the last revive prompt is one omp stopped saving. Another
+    // revive cannot help, and a close would drop the work only the pool still holds.
+    if entry.revived_len > 0 && transcript_len(&entry.sid) == Some(entry.revived_len) {
+        memo.running.remove(&entry.sid);
+        return give_up(memo, db, entry, true, false, "omp stopped saving its transcript, and the session stays open in the pool with its unsaved work");
     }
     cut(memo, db, entry, now, true)
 }

@@ -9662,6 +9662,61 @@ fn ompsdk_cut_loop_child() {
     assert_eq!(entry["parked"], true, "{entry}");
     assert_eq!(entry["loaded"], false, "{entry}");
 }
+#[test]
+fn ompsdk_revive_that_never_reaches_the_transcript_stops_without_closing() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_frozen_transcript_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_frozen_transcript_child() {
+    let Some(root) = child_root("ompsdk_frozen_transcript_child") else {
+        return;
+    };
+    // A turn the daemon still runs leaves a tool-use entry last. The fake writes nothing more.
+    // A revive prompt never reaches the transcript.
+    let user = json!({"type": "message", "id": "u1", "message": {"role": "user", "content": [{"type": "text", "text": "go"}]}});
+    let running = json!({"type": "message", "id": "t1", "message": {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "text", "text": "Running the checks."}]}});
+    write_ompsdk_transcript(&root.join("home"), &[user, running]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO plain");
+    ompsdk_track::launch_new(
+        &db,
+        &launch,
+        "/work/project",
+        &brief,
+        Start::Goal,
+        None,
+        "Restart it",
+    )
+    .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    // A 30-second poll keeps the 31 polls before a cut under the work that clears the count of
+    // cuts in a row. The revives then add up.
+    ompsdk_tick_until(&mut memo, &db, &launch, 30_000, || stopped_card(&db).is_some());
+    assert_eq!(cut_prompts(&fake).len(), 1);
+    assert_eq!(fake.count("session/close"), 0);
+    let card = stopped_card(&db).unwrap();
+    assert!(
+        card.body
+            .as_deref()
+            .unwrap_or("")
+            .contains("omp stopped saving its transcript"),
+        "stopped card does not name the frozen transcript: {card:?}"
+    );
+    let entry = ompsdk_tracked(&root);
+    assert_eq!(entry["loaded"], true, "{entry}");
+    assert_eq!(entry["parked"], true, "{entry}");
+    assert_eq!(entry["closing"], false, "{entry}");
+}
 
 fn wait_until(what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
