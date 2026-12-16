@@ -1063,6 +1063,10 @@ fn fifo_arrivals(path: &Path) -> tokio::sync::mpsc::UnboundedReceiver<()> {
     receiver
 }
 
+/// How long a test request may take before it counts as hung. A plan dispatch waits about
+/// 2 s for the pane by design, and a loaded host more than doubles that.
+const HTTP_GUARD: Duration = Duration::from_secs(30);
+
 async fn http_request(
     address: std::net::SocketAddr,
     method: &str,
@@ -1100,7 +1104,7 @@ async fn http_request_with_headers(
         "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{content_type}{origin}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
-    let response = tokio::time::timeout(Duration::from_secs(5), async {
+    let response = tokio::time::timeout(HTTP_GUARD, async {
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
         tokio::io::AsyncWriteExt::write_all(&mut stream, request.as_bytes())
             .await
@@ -1117,7 +1121,7 @@ async fn http_request_with_headers(
 }
 
 async fn send_raw(address: std::net::SocketAddr, request: String) -> HttpResponse {
-    let response = tokio::time::timeout(Duration::from_secs(5), async {
+    let response = tokio::time::timeout(HTTP_GUARD, async {
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
         tokio::io::AsyncWriteExt::write_all(&mut stream, request.as_bytes())
             .await

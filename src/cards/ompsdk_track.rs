@@ -52,8 +52,8 @@ const PLAN_APPROVE: &str = "Approve and execute";
 const PLAN_REFINE: &str = "Refine plan";
 /// The prompt that resumes a session cut mid-turn.
 const CUT_PROMPT: &str = "Continue where you stopped.";
-/// What the next prompt opens with in a session reopened without the work its transcript lacks.
-const UNSAVED_PROMPT: &str = "This session was reopened from its saved transcript. omp had stopped saving it, and the work you did after that is gone from your memory. Check what is already done before you repeat a step.\n\n";
+/// What the next prompt opens with in a session reopened from a transcript omp had stopped saving.
+const UNSAVED_PROMPT: &str = "This session was reopened from its saved transcript. omp had stopped saving it, and work you did after that may be gone from your memory. Check what is already done before you repeat a step.\n\n";
 
 /// The wait before try `tries` of a step that failed, in ms. It doubles from the first wait up
 /// to the longest. Up to a quarter more is added at random, which keeps sessions that failed
@@ -916,11 +916,11 @@ fn stalled(memo: &mut Memo, db: &Db, entry: &Entry, now: i64) -> usize {
     if *ticks < RUNNING_TICKS {
         return 0;
     }
-    // Another revive cannot help a session omp stopped saving, and a close would drop the
+    // Another revive cannot help a session omp stopped saving, and a close can drop the
     // work only the pool still holds. The user decides, and `reopened` acts on a brief.
     if unsaved(entry) {
         memo.running.remove(&entry.sid);
-        return give_up(memo, db, entry, true, false, "omp stopped saving its transcript, and the session stays open in the pool with its unsaved work. A brief reopens the session from the transcript and drops that work");
+        return give_up(memo, db, entry, true, false, "omp stopped saving its transcript, and the session stays open in the pool with its unsaved work. A brief reopens the session from the transcript and drops any work omp still cannot save");
     }
     cut(memo, db, entry, now, true)
 }
@@ -1349,8 +1349,8 @@ fn bind(db: &Db, client: &Client, entry: &Entry) -> Result<bool, String> {
 
 /// Reopen an idle session from its transcript when omp stopped saving it, and return what
 /// its next prompt opens with. The copy the pool holds can still take a prompt, but its
-/// reply never reaches the transcript triage reads. The close drops what that copy did
-/// after the transcript's last entry.
+/// reply never reaches the transcript triage reads. The close drops whatever that copy
+/// still cannot save.
 fn reopened(client: &Client, entry: &Entry) -> Result<&'static str, String> {
     if !(entry.loaded && unsaved(entry)) {
         return Ok("");
