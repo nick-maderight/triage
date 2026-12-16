@@ -9692,20 +9692,17 @@ fn ompsdk_revive_that_never_reaches_the_transcript_stops_without_closing() {
     );
 }
 
-#[test]
-fn ompsdk_frozen_transcript_child() {
-    let Some(root) = child_root("ompsdk_frozen_transcript_child") else {
-        return;
-    };
+/// Run the fake's session until triage stops it, because its transcript took no revive prompt.
+fn ompsdk_frozen_session(root: &Path) -> (Db, FakeOmpsdk, Launch) {
     // A turn the daemon still runs leaves a tool-use entry last. The fake writes nothing more.
     // A revive prompt never reaches the transcript.
     let user = json!({"type": "message", "id": "u1", "message": {"role": "user", "content": [{"type": "text", "text": "go"}]}});
     let running = json!({"type": "message", "id": "t1", "message": {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "text", "text": "Running the checks."}]}});
     write_ompsdk_transcript(&root.join("home"), &[user, running]);
     let db = Db::open(&root.join("triage.db")).unwrap();
-    let fake = FakeOmpsdk::start(&root);
+    let fake = FakeOmpsdk::start(root);
     let launch = ompsdk_launch(&fake);
-    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO plain");
+    let brief = ompsdk_brief(root, "brief.md", "SCENARIO plain");
     ompsdk_track::launch_new(
         &db,
         &launch,
@@ -9720,6 +9717,15 @@ fn ompsdk_frozen_transcript_child() {
     // A 30-second poll keeps the 31 polls before a cut under the work that clears the count of
     // cuts in a row. The revives then add up.
     ompsdk_tick_until(&mut memo, &db, &launch, 30_000, || stopped_card(&db).is_some());
+    (db, fake, launch)
+}
+
+#[test]
+fn ompsdk_frozen_transcript_child() {
+    let Some(root) = child_root("ompsdk_frozen_transcript_child") else {
+        return;
+    };
+    let (db, fake, _launch) = ompsdk_frozen_session(&root);
     assert_eq!(cut_prompts(&fake).len(), 1);
     assert_eq!(fake.count("session/close"), 0);
     let card = stopped_card(&db).unwrap();
@@ -9734,6 +9740,95 @@ fn ompsdk_frozen_transcript_child() {
     assert_eq!(entry["loaded"], true, "{entry}");
     assert_eq!(entry["parked"], true, "{entry}");
     assert_eq!(entry["closing"], false, "{entry}");
+}
+
+/// Check that the prompt naming `mark` followed a close and a resume of the fake's session,
+/// and that it tells the session its transcript lacks work.
+fn assert_reopened_before_prompt(fake: &FakeOmpsdk, mark: &str) {
+    let prompt = wait_for(fake, |m| {
+        m["method"] == "session/prompt"
+            && m["params"]["prompt"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(mark))
+    });
+    let sent = fake.sent();
+    let calls: Vec<&str> = sent
+        .iter()
+        .filter_map(|m| m["method"].as_str())
+        .filter(|method| matches!(*method, "session/close" | "session/resume" | "session/prompt"))
+        .collect();
+    assert_eq!(
+        calls[calls.len() - 3..],
+        ["session/close", "session/resume", "session/prompt"],
+        "{calls:?}"
+    );
+    let text = prompt["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("This session was reopened from its saved transcript."),
+        "{text}"
+    );
+}
+
+#[test]
+fn ompsdk_brief_to_a_session_that_stopped_saving_reopens_it_from_its_transcript() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_frozen_brief_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_frozen_brief_child() {
+    let Some(root) = child_root("ompsdk_frozen_brief_child") else {
+        return;
+    };
+    let (db, fake, launch) = ompsdk_frozen_session(&root);
+    let card = stopped_card(&db).unwrap();
+    let next = ompsdk_brief(&root, "next.md", "SCENARIO plain");
+    assert_eq!(
+        ompsdk_track::launch_brief(&db, &card, &launch, &next, Start::Goal, None).unwrap(),
+        "ompsdk:sid-1"
+    );
+    assert_reopened_before_prompt(&fake, "next.md");
+    // The reopened copy saves its turn, and the report reaches a card.
+    write_ompsdk_transcript(
+        &root.join("home"),
+        &[ompsdk_entry("e2", "ENVOY_STATUS: complete\n\nDone.")],
+    );
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("done:ompsdk:sid-1:e2").unwrap().is_some()
+    });
+}
+
+#[test]
+fn ompsdk_report_request_to_a_session_that_stopped_saving_reopens_it_from_its_transcript() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_frozen_report_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_frozen_report_child() {
+    let Some(root) = child_root("ompsdk_frozen_report_child") else {
+        return;
+    };
+    let (db, fake, launch) = ompsdk_frozen_session(&root);
+    let card = Card {
+        report_due: true,
+        ..ompsdk_card(&db, "done:ompsdk:sid-1:e1", Kind::Info)
+    };
+    assert_eq!(request_report(&db, &card, &launch), Ok(()));
+    assert_reopened_before_prompt(&fake, "report-format.md");
 }
 
 fn wait_until(what: &str, done: impl Fn() -> bool) {
