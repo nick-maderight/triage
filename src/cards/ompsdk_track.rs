@@ -52,6 +52,15 @@ const PLAN_APPROVE: &str = "Approve and execute";
 const PLAN_REFINE: &str = "Refine plan";
 /// The prompt that resumes a session cut mid-turn.
 const CUT_PROMPT: &str = "Continue where you stopped.";
+
+/// What a session hears once its plan is approved. omp's ACP approval only says that the plan
+/// is approved. A session that carries the planner's turns can read its own plan as the
+/// result. It then hands the work back instead of doing it.
+const PLAN_HANDOFF: &str = "Triage approved the plan. You carry it out yourself, in this session, and no other model or session picks the work up. Read the plan file and do every step in order, with the choices it already made. Do not plan again and do not ask for approval. Read the plan once more before your final report and confirm that each step is done or blocked.";
+
+/// What a session hears when its report leaves a step open. That step gets one more turn
+/// before Triage shows the card.
+const RECHECK_PROMPT: &str = "Triage held your report back because it leaves a step open. Nick has not seen it. You are the session that carries out this brief, and no other model or session picks the work up.\n\nGo through every `Remaining:` line and the `Recommended action:` line.\n\n- If your brief and instructions allow the step, do it now. An approved plan is such a step. If you have not proposed your plan yet, propose it.\n- If the requested outcome does not need the step, such as an extra check or an improvement, take it off those lines and name it in the summary only.\n- If something outside this session blocks the step, such as an approval Nick owns or access the session lacks, keep the line and say what blocks it. Never work around a blocker.\n- A check that waits on a later event belongs on `Pending verification:`.\n\nThen send the whole final report again, in the same format, starting with the ENVOY_STATUS line.";
 /// What the next prompt opens with in a session reopened from a transcript omp had stopped saving.
 const UNSAVED_PROMPT: &str = "This session was reopened from its saved transcript. omp had stopped saving it, and work you did after that may be gone from your memory. Check what is already done before you repeat a step.\n\n";
 
@@ -107,6 +116,9 @@ struct Entry {
     plan_into: Option<PlanInto>,
     /// Continuation prompts sent since the session last got a brief.
     continues: u32,
+    /// Whether a report with a step left open already went back to the session once. The flag
+    /// survives a restart, and a new brief clears it.
+    rechecked: bool,
     /// Whether the daemon holds the session for triage.
     loaded: bool,
     /// Whether the session's turn was cut. The poll reopens the session and sends the cut prompt.
@@ -985,7 +997,7 @@ fn deliver(client: &Client, entry: &Entry, elicitation: &Elicitation, queued: &Q
         }
         Queued::Approve => {
             let executor = entry.executor.as_ref();
-            approve(
+            approve_and_hand_off(
                 client,
                 sid,
                 elicitation,
@@ -1023,7 +1035,7 @@ fn answer_or_card(
         *called = true;
         let run = entry.executor.as_ref().unwrap_or(plan_into);
         let executor = run.model.as_deref().unwrap_or("@smol");
-        let approved = approve(client, &entry.sid, elicitation, Some(executor), run.thinking.as_deref());
+        let approved = approve_and_hand_off(client, &entry.sid, elicitation, Some(executor), run.thinking.as_deref());
         match approved {
             Ok(()) => {
                 memo.approve_tries.remove(&id);
@@ -1125,9 +1137,32 @@ fn settle(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
                 return 0;
             }
             let card = report_card(db, entry, &entry_id, &transcript, text, report, false);
+            // A report that leaves a step open goes back to its session once. The session then
+            // finishes what it can before Nick reads a card about unfinished work.
+            if recheck_due(db, entry, &card) {
+                memo.running.remove(sid);
+                match client.prompt(sid, prompt_blocks(RECHECK_PROMPT, None)) {
+                    Ok(()) => {
+                        let _ = update(db, sid, |entry| entry.rechecked = true);
+                        return 0;
+                    }
+                    // A session that takes no prompt still owes Nick its report.
+                    Err(error) => eprintln!("triage: ompsdk: recheck {sid}: {error}"),
+                }
+            }
             publish(memo, db, entry, card)
         }
     }
+}
+
+/// Whether a report goes back to its session once before Nick sees its card. Only a plan-into
+/// launch sent to carry work out qualifies, and only while its report leaves a step open. An
+/// investigation carries its own recommendation, which the report must keep.
+fn recheck_due(db: &Db, entry: &Entry, card: &Card) -> bool {
+    entry.plan_into.is_some()
+        && !entry.rechecked
+        && card.status == Some(CardStatus::StepOpen)
+        && !trail(db, &format!("ompsdk:{}", entry.sid), 0).1
 }
 
 /// Write a turn's card, supersede the session's older info cards, and mark the session for
@@ -1173,6 +1208,34 @@ pub(super) fn approve(
         client.respond(sid, &review.rpc_id, accept.clone())?;
     }
     client.respond(sid, &elicitation.rpc_id, accept)
+}
+
+/// Tell a session whose plan was just approved to carry the plan out.
+fn hand_off(client: &Client, sid: &str) {
+    // The message joins the turn that is still proposing, as the steering `refine` sends.
+    // It becomes a prompt when no turn takes it.
+    let sent = match client.steer(sid, PLAN_HANDOFF) {
+        Ok(outcome) if outcome == "injected" => Ok(()),
+        _ => client.prompt(sid, prompt_blocks(PLAN_HANDOFF, None)),
+    };
+    // A handoff that fails leaves the approval standing, because the plan is approved either
+    // way.
+    if let Err(error) = sent {
+        eprintln!("triage: ompsdk: plan handoff {sid}: {error}");
+    }
+}
+
+/// Accept a plan review, then tell the session to carry the plan out.
+fn approve_and_hand_off(
+    client: &Client,
+    sid: &str,
+    elicitation: &Elicitation,
+    executor: Option<&str>,
+    effort: Option<&str>,
+) -> Result<(), String> {
+    approve(client, sid, elicitation, executor, effort)?;
+    hand_off(client, sid);
+    Ok(())
 }
 
 /// Set the model a selector names, then the thinking level. A selector-less launch sets only the level.
@@ -1321,6 +1384,7 @@ pub(super) fn launch_brief(
         entry.parked = false;
         entry.closing = false;
         entry.continues = 0;
+        entry.rechecked = false;
         entry.cuts = 0;
         entry.plan_into = plan_into;
         // A brief steered into a running turn leaves that turn's mode as it was.
@@ -1517,7 +1581,7 @@ pub(super) fn answer_plan(
         _ => Some(refinement.ok_or("Refine requires nonempty text")?),
     };
     let delivered = match (open_question(launch, sid, key), feedback) {
-        (Some((client, open)), None) => sent(approve(&client, sid, &open, executor, executor_effort))?,
+        (Some((client, open)), None) => sent(approve_and_hand_off(&client, sid, &open, executor, executor_effort))?,
         (Some((client, open)), Some(feedback)) => sent(refine(&client, sid, &open, feedback))?,
         (None, _) => false,
     };

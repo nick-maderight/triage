@@ -9139,7 +9139,14 @@ fn ompsdk_brief_into_a_session_that_ran_plans_on_the_launch_model() {
         ompsdk_track::launch_brief(&db, &card, &launch, &next, start, None).unwrap(),
         "ompsdk:sid-1"
     );
-    wait_until("the next brief's prompt", || fake.count("session/prompt") == 2);
+    // The handoff after the approval is a prompt of its own. The brief is matched by its text.
+    let briefed = |m: &Value| {
+        m["method"] == "session/prompt"
+            && m["params"]["prompt"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("next.md"))
+    };
+    wait_until("the next brief's prompt", || fake.sent().iter().any(briefed));
     let turn = fake.sent()[before..].to_vec();
     let at = |config: &str, value: &str| {
         turn.iter().position(|m| {
@@ -9150,7 +9157,7 @@ fn ompsdk_brief_into_a_session_that_ran_plans_on_the_launch_model() {
     };
     let prompt = turn
         .iter()
-        .position(|m| m["method"] == "session/prompt")
+        .position(|m| briefed(m))
         .expect("the next brief was never prompted");
     for (config, value) in [("mode", "plan"), ("model", "openai/gpt-x"), ("thinking", "high")] {
         assert!(
