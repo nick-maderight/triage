@@ -52,6 +52,8 @@ const PLAN_APPROVE: &str = "Approve and execute";
 const PLAN_REFINE: &str = "Refine plan";
 /// The prompt that resumes a session cut mid-turn.
 const CUT_PROMPT: &str = "Continue where you stopped.";
+/// What the next prompt opens with in a session reopened without the work its transcript lacks.
+const UNSAVED_PROMPT: &str = "This session was reopened from its saved transcript. omp had stopped saving it, and the work you did after that is gone from your memory. Check what is already done before you repeat a step.\n\n";
 
 /// The wait before try `tries` of a step that failed, in ms. It doubles from the first wait up
 /// to the longest. Up to a quarter more is added at random, which keeps sessions that failed
@@ -267,6 +269,11 @@ pub(super) fn transcript_of(sid: &str) -> Option<PathBuf> {
 /// The length in bytes of the session's transcript.
 fn transcript_len(sid: &str) -> Option<u64> {
     Some(fs::metadata(transcript_of(sid)?).ok()?.len())
+}
+
+/// Whether the transcript never took the last revive prompt, which means omp stopped saving the session.
+fn unsaved(entry: &Entry) -> bool {
+    entry.revived_len > 0 && transcript_len(&entry.sid) == Some(entry.revived_len)
 }
 
 fn transcript_refs(sid: &str) -> Vec<String> {
@@ -909,11 +916,11 @@ fn stalled(memo: &mut Memo, db: &Db, entry: &Entry, now: i64) -> usize {
     if *ticks < RUNNING_TICKS {
         return 0;
     }
-    // A transcript that never took the last revive prompt is one omp stopped saving. Another
-    // revive cannot help, and a close would drop the work only the pool still holds.
-    if entry.revived_len > 0 && transcript_len(&entry.sid) == Some(entry.revived_len) {
+    // Another revive cannot help a session omp stopped saving, and a close would drop the
+    // work only the pool still holds. The user decides, and `reopened` acts on a brief.
+    if unsaved(entry) {
         memo.running.remove(&entry.sid);
-        return give_up(memo, db, entry, true, false, "omp stopped saving its transcript, and the session stays open in the pool with its unsaved work");
+        return give_up(memo, db, entry, true, false, "omp stopped saving its transcript, and the session stays open in the pool with its unsaved work. A brief reopens the session from the transcript and drops that work");
     }
     cut(memo, db, entry, now, true)
 }
@@ -1303,7 +1310,8 @@ pub(super) fn launch_brief(
         if bind(db, &client, &entry)? && client.steer(sid, &text)? == "injected" {
             return Ok(true);
         }
-        begin(&client, sid, launch, start, &text, image)?;
+        let lost = reopened(&client, &entry)?;
+        begin(&client, sid, launch, start, &format!("{lost}{text}"), image)?;
         Ok(false)
     })?;
     let plan_into = plan_into_of(start);
@@ -1337,6 +1345,19 @@ fn bind(db: &Db, client: &Client, entry: &Entry) -> Result<bool, String> {
     // The daemon holds the session again. A later close must release it.
     update(db, sid, |entry| entry.loaded = true)?;
     Ok(resumed.running)
+}
+
+/// Reopen an idle session from its transcript when omp stopped saving it, and return what
+/// its next prompt opens with. The copy the pool holds can still take a prompt, but its
+/// reply never reaches the transcript triage reads. The close drops what that copy did
+/// after the transcript's last entry.
+fn reopened(client: &Client, entry: &Entry) -> Result<&'static str, String> {
+    if !(entry.loaded && unsaved(entry)) {
+        return Ok("");
+    }
+    client.close(&entry.sid)?;
+    client.resume(&entry.sid, &entry.cwd)?;
+    Ok(UNSAVED_PROMPT)
 }
 
 /// The question a card stands for, when this connection has it open.
@@ -1574,7 +1595,8 @@ pub(super) fn request_report(db: &Db, card: &Card, sid: &str, launch: &Launch) -
         if bind(db, &client, &entry)? || !client.elicitations(sid).is_empty() {
             return Err("session is busy".to_owned());
         }
-        client.prompt(sid, prompt_blocks(&request, None))
+        let lost = reopened(&client, &entry)?;
+        client.prompt(sid, prompt_blocks(&format!("{lost}{request}"), None))
     })?;
     update(db, sid, |entry| {
         entry.loaded = true;
