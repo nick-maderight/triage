@@ -2196,8 +2196,8 @@ fn report_trail_follows_this_panes_latest_launch_and_keeps_the_first_topic() {
     launch(&fix.id, "acting %12", born + 5, None, Some("Fix"), None);
     assert_eq!(trail(), (fix.title.clone(), "Fix".to_owned()));
     assert!(!investigation(), "a Fix launch owes no next step");
-    // Only a label that opens with Investigate is an investigation. Plan + Investigate and an
-    // old Investigate + fix label are not.
+    // A plan launch names its mode before its task. Plan + Investigate reads as an
+    // investigation. An old Investigate + fix label does not.
     launch(
         &fix.id,
         "acting %12",
@@ -2207,8 +2207,8 @@ fn report_trail_follows_this_panes_latest_launch_and_keeps_the_first_topic() {
         None,
     );
     assert!(
-        !investigation(),
-        "a Plan + Investigate launch owes no next step"
+        investigation(),
+        "a Plan + Investigate launch leaves its step awaiting approval"
     );
     launch(
         &fix.id,
@@ -8449,6 +8449,10 @@ fn fake_ompsdk_serve(stream: UnixStream, connection: usize, state: &FakeState) {
     };
     // The prompt id and the elicitation id that the turn waits on.
     let mut waiting: Option<(Value, String)> = None;
+    // The prompt of a `planrun` turn held open after its plan was approved, until a steer ends it.
+    let mut run_on: Option<Value> = None;
+    // Whether this connection's plan turn keeps running after the approval.
+    let mut planrun = false;
     // Whether the next model change fails once, and whether a turn runs with no reply.
     let (mut flaky, mut holding) = (false, false);
     for line in BufReader::new(stream).lines() {
@@ -8464,9 +8468,13 @@ fn fake_ompsdk_serve(stream: UnixStream, connection: usize, state: &FakeState) {
             // An answer to an elicitation releases the turn that asked it.
             match waiting.take() {
                 Some((prompt, key)) if id.as_str() == Some(key.as_str()) => {
-                    send(
-                        json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}}),
-                    );
+                    if planrun {
+                        run_on = Some(prompt);
+                    } else {
+                        send(
+                            json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}}),
+                        );
+                    }
                 }
                 other => waiting = other,
             }
@@ -8502,6 +8510,13 @@ fn fake_ompsdk_serve(stream: UnixStream, connection: usize, state: &FakeState) {
                 let text = message["params"]["prompt"][0]["text"]
                     .as_str()
                     .unwrap_or_default();
+                if text.starts_with("Triage held your report back") {
+                    // Leave the recheck turn open long enough to rewrite the transcript under it.
+                    thread::sleep(Duration::from_millis(300));
+                }
+                if fake_scenario(text) == "planrun" {
+                    planrun = true;
+                }
                 if fake_scenario(text) == "away" && connection == 1 {
                     // The daemon loses the client mid-turn, and the turn ends while the client is away.
                     state
@@ -8528,7 +8543,7 @@ fn fake_ompsdk_serve(stream: UnixStream, connection: usize, state: &FakeState) {
                         "Keep it?",
                         json!({"type": "object", "properties": {"value": {"type": "boolean"}}}),
                     )),
-                    "plan" | "planflaky" => Some((
+                    "plan" | "planflaky" | "planrun" => Some((
                         "plan-1",
                         "Approve plan and start implementation?",
                         plan_schema(),
@@ -8589,7 +8604,7 @@ fn fake_ompsdk_serve(stream: UnixStream, connection: usize, state: &FakeState) {
                 // A session the fake still holds replays the question its turn waits on.
                 let asking = state.asking.lock().unwrap().clone().filter(|_| held);
                 // A turn that waits on an elicitation is still running, as the daemon reports it.
-                let running = waiting.is_some() || holding || asking.is_some();
+                let running = waiting.is_some() || holding || asking.is_some() || run_on.is_some();
                 send(json!({"jsonrpc": "2.0", "id": id, "result":
                     {"configOptions": fake_options(), "_meta": {"ompsdk": {"running": running, "held": held}}}}));
                 if let Some(request) = asking {
@@ -8609,7 +8624,13 @@ fn fake_ompsdk_serve(stream: UnixStream, connection: usize, state: &FakeState) {
                 continue;
             }
             "session/set_config_option" => json!({"configOptions": fake_options()}),
-            "_session/steering" => json!({"outcome": "promptRequired", "queue": 0}),
+            "_session/steering" => match run_on.take() {
+                Some(prompt) => {
+                    send(json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}}));
+                    json!({"outcome": "injected", "queue": 0})
+                }
+                None => json!({"outcome": "promptRequired", "queue": 0}),
+            },
             _ => json!({}),
         };
         send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
@@ -9139,7 +9160,14 @@ fn ompsdk_brief_into_a_session_that_ran_plans_on_the_launch_model() {
         ompsdk_track::launch_brief(&db, &card, &launch, &next, start, None).unwrap(),
         "ompsdk:sid-1"
     );
-    wait_until("the next brief's prompt", || fake.count("session/prompt") == 2);
+    // The handoff after the approval is a prompt of its own. The brief is matched by its text.
+    let briefed = |m: &Value| {
+        m["method"] == "session/prompt"
+            && m["params"]["prompt"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("next.md"))
+    };
+    wait_until("the next brief's prompt", || fake.sent().iter().any(briefed));
     let turn = fake.sent()[before..].to_vec();
     let at = |config: &str, value: &str| {
         turn.iter().position(|m| {
@@ -9150,7 +9178,7 @@ fn ompsdk_brief_into_a_session_that_ran_plans_on_the_launch_model() {
     };
     let prompt = turn
         .iter()
-        .position(|m| m["method"] == "session/prompt")
+        .position(|m| briefed(m))
         .expect("the next brief was never prompted");
     for (config, value) in [("mode", "plan"), ("model", "openai/gpt-x"), ("thinking", "high")] {
         assert!(
@@ -10616,4 +10644,337 @@ fn ompsdk_waits_double_up_to_the_longest_with_at_most_a_quarter_added() {
             "try {tries} waited {waited}"
         );
     }
+}
+
+/// A report that states an open step.
+const OPEN_STEP_REPORT: &str = "ENVOY_STATUS: complete\n\nS: A brief test.\nT: Do the task.\nA: Did most of it.\nR: The first part is done.\n\nRemaining:\n- Create the file.\n";
+
+/// A report whose open step is optional and whose check is pending.
+const OPEN_WITH_PENDING_REPORT: &str = "ENVOY_STATUS: complete\n\nS: A brief test.\nT: Do the task.\nA: Did most of it.\nR: The first part is done.\n\nRemaining:\n- Improve the wording.\n\nPending verification:\n- The live page.\n";
+
+/// A report that states only a pending check.
+const PENDING_REPORT: &str = "ENVOY_STATUS: complete\n\nS: A brief test.\nT: Do the task.\nA: Did it all.\nR: The file is there.\n\nPending verification:\n- The live page.\n";
+
+/// The report of a finished task.
+const DONE_REPORT: &str = "ENVOY_STATUS: complete\n\nS: A brief test.\nT: Do the task.\nA: Did it all.\nR: The file is there.\n";
+
+/// A read-only report that recommends a step.
+const INVESTIGATION_REPORT: &str = "ENVOY_STATUS: complete\n\nS: A brief test.\nT: Look into it.\nA: Read the code.\nR: One cause is likely.\n\nRecommended action:\n- Check the thing.\n";
+
+/// Replace the fake session's transcript in one step, as a turn that keeps writing would.
+fn rewrite_ompsdk_transcript(home: &Path, lines: &[Value]) {
+    let dir = home.join(".omp/agent/sessions/-work-project");
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    fs::write(dir.join("next.jsonl"), text).unwrap();
+    fs::rename(dir.join("next.jsonl"), dir.join("2026-01-01T00-00-00Z_sid-1.jsonl")).unwrap();
+}
+
+/// Record that a card's answer launched `label` into the fake's session.
+fn ompsdk_launch_swipe(db: &Db, id: &str, label: &str, at_ms: i64) {
+    let card = ompsdk_card(db, id, Kind::Info);
+    db.swipe(&Swipe {
+        card: card.id,
+        action: "done".to_owned(),
+        option: None,
+        text: Some(label.to_owned()),
+        note: None,
+        draft: None,
+        until_ms: None,
+        reason: Some(format!("launched ompsdk:{OMPSDK_SID}")),
+        at_ms,
+    })
+    .unwrap();
+}
+
+/// The prompt texts the fake got that start with `prefix`.
+fn ompsdk_prompts(fake: &FakeOmpsdk, prefix: &str) -> Vec<String> {
+    fake.sent()
+        .iter()
+        .filter(|m| m["method"] == "session/prompt")
+        .filter_map(|m| m["params"]["prompt"][0]["text"].as_str().map(str::to_owned))
+        .filter(|text| text.starts_with(prefix))
+        .collect()
+}
+
+#[test]
+fn ompsdk_approval_tells_the_session_to_carry_out_its_plan() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(scratch.path(), "SCENARIO-planrun.md", "Plan the change");
+    let start = Start::PlanInto(Some("anthropic/claude-smol"), None);
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, start, None, "Plan into")
+        .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        fake.find(|m| {
+            m["method"] == "_session/steering"
+                && m["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("Triage approved the plan."))
+        })
+        .is_some()
+    });
+    assert!(
+        ompsdk_prompts(&fake, "Triage approved the plan.").is_empty(),
+        "the handoff was sent as a new prompt into a running turn"
+    );
+}
+
+#[test]
+fn ompsdk_handoff_becomes_a_prompt_when_no_turn_takes_it() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(scratch.path(), "SCENARIO-plan.md", "Plan the change");
+    let start = Start::PlanInto(Some("anthropic/claude-smol"), None);
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, start, None, "Plan into")
+        .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        !ompsdk_prompts(&fake, "Triage approved the plan.").is_empty()
+    });
+    let steers = fake
+        .sent()
+        .iter()
+        .filter(|m| {
+            m["method"] == "_session/steering"
+                && m["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("Triage approved the plan."))
+        })
+        .count();
+    assert_eq!(steers, 1);
+    assert_eq!(ompsdk_prompts(&fake, "Triage approved the plan.").len(), 1);
+}
+
+#[test]
+fn ompsdk_plan_into_report_with_an_open_step_goes_back_once_before_its_card() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_recheck_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_recheck_child() {
+    let Some(root) = child_root("ompsdk_recheck_child") else {
+        return;
+    };
+    let home = root.join("home");
+    write_ompsdk_transcript(&home, &[ompsdk_entry("e1", OPEN_STEP_REPORT)]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO plain");
+    let start = Start::PlanInto(Some("anthropic/claude-smol"), None);
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, start, None, "Plan into")
+        .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        ompsdk_tracked(&root)["rechecked"] == true
+    });
+    assert!(
+        db.card("done:ompsdk:sid-1:e1").unwrap().is_none(),
+        "the first report became the card before the recheck"
+    );
+    rewrite_ompsdk_transcript(&home, &[ompsdk_entry("e2", DONE_REPORT)]);
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("done:ompsdk:sid-1:e2").unwrap().is_some()
+    });
+    let (card, _) = db.card("done:ompsdk:sid-1:e2").unwrap().unwrap();
+    assert_eq!(card.status, Some(events::CardStatus::Complete));
+    assert_eq!(
+        ompsdk_prompts(&fake, "Triage held your report back").len(),
+        1,
+        "the recheck went out more than once"
+    );
+}
+
+#[test]
+fn ompsdk_plan_into_report_still_open_after_the_recheck_becomes_the_card() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_recheck_once_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_recheck_once_child() {
+    let Some(root) = child_root("ompsdk_recheck_once_child") else {
+        return;
+    };
+    let home = root.join("home");
+    write_ompsdk_transcript(&home, &[ompsdk_entry("e1", OPEN_STEP_REPORT)]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO plain");
+    let start = Start::PlanInto(Some("anthropic/claude-smol"), None);
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, start, None, "Plan into")
+        .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("done:ompsdk:sid-1:e1").unwrap().is_some()
+    });
+    let (card, _) = db.card("done:ompsdk:sid-1:e1").unwrap().unwrap();
+    assert_eq!(card.status, Some(events::CardStatus::StepOpen));
+    assert_eq!(
+        ompsdk_prompts(&fake, "Triage held your report back").len(),
+        1,
+        "the report went back more than once"
+    );
+}
+
+#[test]
+fn ompsdk_optional_step_on_remaining_is_rechecked_into_pending_verification() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_recheck_pending_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_recheck_pending_child() {
+    let Some(root) = child_root("ompsdk_recheck_pending_child") else {
+        return;
+    };
+    let home = root.join("home");
+    write_ompsdk_transcript(&home, &[ompsdk_entry("e1", OPEN_WITH_PENDING_REPORT)]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO plain");
+    let start = Start::PlanInto(Some("anthropic/claude-smol"), None);
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, start, None, "Plan into")
+        .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        ompsdk_tracked(&root)["rechecked"] == true
+    });
+    rewrite_ompsdk_transcript(&home, &[ompsdk_entry("e2", PENDING_REPORT)]);
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("done:ompsdk:sid-1:e2").unwrap().is_some()
+    });
+    let (card, _) = db.card("done:ompsdk:sid-1:e2").unwrap().unwrap();
+    assert_eq!(
+        card.status,
+        Some(events::CardStatus::CompletePendingVerification)
+    );
+}
+
+#[test]
+fn ompsdk_plan_into_investigation_keeps_its_recommendation_and_gets_no_recheck() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_plan_into_investigation_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_plan_into_investigation_child() {
+    let Some(root) = child_root("ompsdk_plan_into_investigation_child") else {
+        return;
+    };
+    let home = root.join("home");
+
+    // Control. A Goal run with an open step gets its card at once.
+    let goal = root.join("goal");
+    fs::create_dir_all(&goal).unwrap();
+    write_ompsdk_transcript(&home, &[ompsdk_entry("g1", OPEN_STEP_REPORT)]);
+    let db = Db::open(&goal.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&goal);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&goal, "brief.md", "SCENARIO plain");
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, Start::Goal, None, "Goal")
+        .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("done:ompsdk:sid-1:g1").unwrap().is_some()
+    });
+    let (card, _) = db.card("done:ompsdk:sid-1:g1").unwrap().unwrap();
+    assert_eq!(card.status, Some(events::CardStatus::StepOpen));
+    assert_eq!(fake.count("session/prompt"), 1, "a Goal run was sent back");
+
+    // A Plan into investigation keeps its recommended action and gets no recheck.
+    let into = root.join("into");
+    fs::create_dir_all(&into).unwrap();
+    write_ompsdk_transcript(&home, &[ompsdk_entry("e1", INVESTIGATION_REPORT)]);
+    let db = Db::open(&into.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&into);
+    let launch = ompsdk_launch(&fake);
+    ompsdk_launch_swipe(&db, "launch:1", "Plan into + Investigate first", 1);
+    let brief = ompsdk_brief(&into, "brief.md", "SCENARIO plain");
+    let start = Start::PlanInto(Some("anthropic/claude-smol"), None);
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, start, None, "Plan into")
+        .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("done:ompsdk:sid-1:e1").unwrap().is_some()
+    });
+    let (card, _) = db.card("done:ompsdk:sid-1:e1").unwrap().unwrap();
+    assert_eq!(card.status, Some(events::CardStatus::Complete));
+    assert!(card.star.action.contains("Check the thing"), "{:?}", card.star.action);
+    assert_eq!(
+        fake.count("session/prompt"),
+        1,
+        "an investigation was sent back"
+    );
+}
+
+#[test]
+fn a_plan_launch_reads_its_task_after_the_mode() {
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let key = format!("ompsdk:{OMPSDK_SID}");
+    let mut opened = |label: &str, at: i64| {
+        ompsdk_launch_swipe(&db, &format!("launch:{at}"), label, at);
+        trail(&db, &key, 0).1
+    };
+    assert!(opened("Plan into + Investigate first", 1));
+    assert!(opened("Investigate first", 2));
+    assert!(!opened("Plan into + Fix it", 3));
+    assert!(!opened("Plan + Act", 4));
+}
+
+#[test]
+fn plan_briefs_say_the_session_carries_out_its_own_plan() {
+    let mut plan = String::new();
+    push_instructions(&mut plan, Start::Plan);
+    let mut into = String::new();
+    push_instructions(
+        &mut into,
+        Start::PlanInto(Some("anthropic/claude-smol"), None),
+    );
+    for brief in [&plan, &into] {
+        assert!(
+            brief.contains("An approved plan is work to do, never a result to report."),
+            "{brief}"
+        );
+        assert!(brief.contains("may be you"), "{brief}");
+    }
+    assert!(
+        into.contains("The session then carries out the work"),
+        "{into}"
+    );
 }

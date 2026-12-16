@@ -2108,7 +2108,7 @@ fn pane_trail(db: &Db, pane: &tmux::Pane) -> (Star, bool) {
 }
 
 /// The launch trail of `key`, a pane id or an `ompsdk:<sid>` key, from launches at or after `since` ms.
-fn trail(db: &Db, key: &str, since: i64) -> (Star, bool) {
+pub(super) fn trail(db: &Db, key: &str, since: i64) -> (Star, bool) {
     let Some((origin, swipe)) = db.pane_launch_since(key, since).ok().flatten() else {
         return (Star::default(), false);
     };
@@ -2121,8 +2121,14 @@ fn trail(db: &Db, key: &str, since: i64) -> (Star, bool) {
     // A read-only launch asked the session for an answer, so its report's recommended
     // step is the one thing still waiting on the user. Any other launch sent the
     // session to carry the work out, so its report owes nothing.
-    let investigation =
-        choice.as_deref().is_some_and(|label| option_task(label) == Task::Investigate);
+    // A plan launch names its mode before its task, as `launch_label` writes it.
+    let investigation = choice.as_deref().is_some_and(|label| {
+        let task = label
+            .strip_prefix("Plan into + ")
+            .or_else(|| label.strip_prefix("Plan + "))
+            .unwrap_or(label);
+        option_task(task) == Task::Investigate
+    });
     let note = swipe
         .note
         .as_deref()
@@ -3787,6 +3793,7 @@ After `R:`, write one `Remaining:` line for each action item still open, then on
 - A check goes on `Pending verification:` when the work is finished and the check cannot run until a later event. It does not keep the step open.
 - Never put an open item or a pending check on an `R:` line.
 - Advice for future work, optional improvements, standing rules and finished steps are neither open items nor pending checks.
+- A step the requested outcome does not need is not an open item, even when only Nick could approve it, such as an extra check that would sign him out. Name it in the summary only.
 - Write `Remaining: none` and `Pending verification: none` lines when nothing belongs under them, as every `complete` report does.
 
 Then write one line that starts `Recommended action:`.
@@ -3834,11 +3841,11 @@ fn direction_of(note: Option<&str>, task: Task) -> String {
     }
 }
 const PLAN_INSTRUCTION: &str = "Start in plan mode. Explore read-only, draft a decision-complete plan, and propose it. The plan arrives in the triage inbox for approval. After approval, carry out the work end to end.";
-const PLAN_INTO_INSTRUCTION: &str = "Start in plan mode. Explore read-only, draft a decision-complete plan, and propose it. The harness approves the plan on its own and hands it to the execution model, which carries out the work end to end.";
-/// Plan approval hands the work to a model that may see only the plan. omp's default
-/// "Approve and execute" starts a fresh session, and Plan into switches to the execution
-/// model, so the plan has to carry the report section.
-const PLAN_REPORT_STEP: &str = "## Plan handoff\n\nApproval hands the plan to a model that may see only the plan. End the plan with a section headed \"Final report\" that repeats the Final report section above word for word.";
+const PLAN_INTO_INSTRUCTION: &str = "Start in plan mode. Explore read-only, draft a decision-complete plan, and propose it. The harness approves the plan on its own. The session then carries out the work end to end on the execution model, and nobody else picks the work up.";
+/// omp's default "Approve and execute" starts a fresh session, and Plan into switches to the
+/// execution model. The plan carries the report section. The model that carries the work out
+/// may be the model that planned it.
+const PLAN_REPORT_STEP: &str = "## Plan handoff\n\nApproval starts the work at once. The model that carries the plan out may see only the plan, and it may be you. End the plan with a section headed \"Final report\" that repeats the Final report section above word for word. An approved plan is work to do, never a result to report.";
 
 /// A question from a Plan into planner would stop the run until someone answered it, because
 /// nobody reviews that plan.
