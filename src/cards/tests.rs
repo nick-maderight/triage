@@ -8679,8 +8679,11 @@ fn form_schema() -> Value {
 /// The HTML omp asked with, which the session transcript carries for the same questions.
 const OMPSDK_FORM_HTML: &str = "<form><p>Two profile edits wait.</p><fieldset><legend>Apply the headline change?</legend><pre>OLD: Old\nNEW: New</pre><label><input type='radio' name='apply' value='yes' checked> Yes, apply it</label><label><input type='radio' name='apply' value='no'> No</label></fieldset><fieldset><legend>Live profile</legend><p>It also updates the live page.</p><label><input type='radio' name='live' value='update' checked> Update it now</label><label><input type='radio' name='live' value='leave'> Leave it</label></fieldset></form>";
 
-/// The scenario a prompt names: the word after `SCENARIO`, which a brief heading or brief file name carries.
+/// The scenario a prompt names is the word after `SCENARIO`, which a brief heading or brief file name carries. A handoff or recheck prompt carries the brief's path and names no scenario. It plans nothing.
 fn fake_scenario(text: &str) -> &str {
+    if text.starts_with("Triage approved the plan.") || text.starts_with("Triage held your report back") {
+        return "plain";
+    }
     let Some((_, rest)) = text.split_once("SCENARIO") else {
         return "plain";
     };
@@ -10657,9 +10660,14 @@ const PENDING_REPORT: &str = "ENVOY_STATUS: complete\n\nS: A brief test.\nT: Do 
 
 /// The report of a finished task.
 const DONE_REPORT: &str = "ENVOY_STATUS: complete\n\nS: A brief test.\nT: Do the task.\nA: Did it all.\nR: The file is there.\n";
-
 /// A read-only report that recommends a step.
-const INVESTIGATION_REPORT: &str = "ENVOY_STATUS: complete\n\nS: A brief test.\nT: Look into it.\nA: Read the code.\nR: One cause is likely.\n\nRecommended action:\n- Check the thing.\n";
+const INVESTIGATION_REPORT: &str = "ENVOY_STATUS: complete\n\nS: A brief test.\nT: Look into it.\nA: Read the code.\nR: One cause is likely.\n\nRecommended action:\n- Check the thing.";
+
+/// A report that calls the run incomplete and leaves an item open.
+const INCOMPLETE_OPEN_REPORT: &str = "ENVOY_STATUS: incomplete\n\nS: A brief test.\nT: Do the task.\nA: Tried the account path.\nR: The account refused it.\n\nRemaining:\n- Create the file.";
+
+/// The same run's second report, still blocked on the same item.
+const BLOCKED_REPORT: &str = "ENVOY_STATUS: incomplete\n\nS: A brief test.\nT: Do the task.\nA: Tried again.\nR: The account still refuses it.\n\nRemaining:\n- Create the file, which waits on the account.";
 
 /// Replace the fake session's transcript in one step, as a turn that keeps writing would.
 fn rewrite_ompsdk_transcript(home: &Path, lines: &[Value]) {
@@ -10751,6 +10759,94 @@ fn ompsdk_handoff_becomes_a_prompt_when_no_turn_takes_it() {
     assert_eq!(steers, 1);
     assert_eq!(ompsdk_prompts(&fake, "Triage approved the plan.").len(), 1);
 }
+
+#[test]
+fn ompsdk_plan_into_handoff_names_the_brief_that_authorized_the_plan() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(scratch.path(), "SCENARIO-plan.md", "Plan the change");
+    let start = Start::PlanInto(Some("anthropic/claude-smol"), None);
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, start, None, "Plan into")
+        .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        fake.find(|m| {
+            m["method"] == "_session/steering"
+                && m["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("Triage approved the plan."))
+        })
+        .is_some()
+    });
+    let steered = fake
+        .sent()
+        .iter()
+        .find(|m| {
+            m["method"] == "_session/steering"
+                && m["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("Triage approved the plan."))
+        })
+        .and_then(|m| m["params"]["prompt"][0]["text"].as_str().map(str::to_owned))
+        .unwrap();
+    assert!(steered.contains(&format!("Your brief is at {}", brief.display())));
+    assert!(steered.contains("an item the plan left out"));
+}
+
+#[test]
+fn ompsdk_incomplete_report_that_leaves_work_open_goes_back_once_before_its_card() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_incomplete_recheck_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_incomplete_recheck_child() {
+    let Some(root) = child_root("ompsdk_incomplete_recheck_child") else {
+        return;
+    };
+    let home = root.join("home");
+    write_ompsdk_transcript(&home, &[ompsdk_entry("e1", INCOMPLETE_OPEN_REPORT)]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO plain");
+    let start = Start::PlanInto(Some("anthropic/claude-smol"), None);
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, start, None, "Plan into")
+        .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        ompsdk_tracked(&root)["rechecked"] == true
+    });
+    assert!(
+        db.card("done:ompsdk:sid-1:e1").unwrap().is_none(),
+        "the incomplete report became the card before the recheck"
+    );
+    assert_eq!(
+        ompsdk_prompts(&fake, "Triage held your report back").len(),
+        1,
+        "the recheck went out more than once"
+    );
+    rewrite_ompsdk_transcript(&home, &[ompsdk_entry("e2", BLOCKED_REPORT)]);
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("done:ompsdk:sid-1:e2").unwrap().is_some()
+    });
+    let (card, _) = db.card("done:ompsdk:sid-1:e2").unwrap().unwrap();
+    assert_eq!(card.status, Some(events::CardStatus::Incomplete));
+    assert!(
+        card.body.as_deref().unwrap_or_default().contains("Create the file, which waits on the account."),
+        "the blocker left the card"
+    );
+}
+
 
 #[test]
 fn ompsdk_plan_into_report_with_an_open_step_goes_back_once_before_its_card() {
@@ -10947,7 +11043,7 @@ fn a_plan_launch_reads_its_task_after_the_mode() {
     let scratch = Scratch::new();
     let db = Db::open(&scratch.path().join("triage.db")).unwrap();
     let key = format!("ompsdk:{OMPSDK_SID}");
-    let mut opened = |label: &str, at: i64| {
+    let opened = |label: &str, at: i64| {
         ompsdk_launch_swipe(&db, &format!("launch:{at}"), label, at);
         trail(&db, &key, 0).1
     };
