@@ -3790,6 +3790,7 @@ After `R:`, write one `Remaining:` line for each action item still open, then on
 
 - Each line is a plain sentence with no dash that states the action or check and then what holds it: the blocker, the person who must act, or the event it waits on.
 - An item is open on `Remaining:` when the requested outcome still needs it, such as a blocked push or a step only the user can take.
+- A `Remaining:` line never says an item the brief asked for waits on Nick's decision or approval. An item the plan left out names the plan's reason.
 - A check goes on `Pending verification:` when the work is finished and the check cannot run until a later event. It does not keep the step open.
 - Never put an open item or a pending check on an `R:` line.
 - Advice for future work, optional improvements, standing rules and finished steps are neither open items nor pending checks.
@@ -3845,7 +3846,7 @@ const PLAN_INTO_INSTRUCTION: &str = "Start in plan mode. Explore read-only, draf
 /// omp's default "Approve and execute" starts a fresh session, and Plan into switches to the
 /// execution model. The plan carries the report section. The model that carries the work out
 /// may be the model that planned it.
-const PLAN_REPORT_STEP: &str = "## Plan handoff\n\nApproval starts the work at once. The model that carries the plan out may see only the plan, and it may be you. End the plan with a section headed \"Final report\" that repeats the Final report section above word for word. An approved plan is work to do, never a result to report.";
+const PLAN_REPORT_STEP: &str = "## Plan handoff\n\nApproval starts the work at once. The model that carries the plan out may see only the plan, and it may be you. Open the plan with a section headed \"Brief\" that repeats the brief's task word for word, and give every item it asks for a step. The brief is the approval for everything it asks, purchases included, so no step waits on a second decision. Put an item you will not plan under a heading \"Not planned\" with the reason in one sentence. End the plan with a section headed \"Final report\" that repeats the Final report section above word for word. An approved plan is work to do, never a result to report.";
 
 /// A question from a Plan into planner would stop the run until someone answered it, because
 /// nobody reviews that plan.
