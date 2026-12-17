@@ -1974,8 +1974,8 @@ fn queue_turn_card(
     succeeded
 }
 
-/// The card title from `source`, cut to 80 characters: the `R:` result of a STAR report, else
-/// the first non-blank line, with any STAR label removed.
+/// The card title from `source`. A STAR report gives its `R:` result and any other reply its
+/// first non-blank line. The title carries no STAR label.
 fn headline_of(source: &str) -> String {
     // A STAR report titles its card with the result, which is the outcome Nick reads first in
     // the inbox. Any other reply titles it with its first line. The label never reaches a title.
@@ -1987,7 +1987,92 @@ fn headline_of(source: &str) -> String {
         .iter()
         .find_map(|label| line.strip_prefix(label))
         .unwrap_or(line);
-    truncate_chars(line.to_owned(), 80)
+    headline(line)
+}
+
+/// The longest card headline, in characters.
+const HEADLINE: usize = 120;
+
+/// `line` as a card headline, which is plain text of at most `HEADLINE` characters.
+fn headline(line: &str) -> String {
+    fit_headline(&plain_inline(line))
+}
+
+/// The label of the Markdown link or image that `text` starts with, and the text after it.
+fn link_label(text: &str) -> Option<(&str, &str)> {
+    let (label, rest) = text.strip_prefix('!').unwrap_or(text).strip_prefix('[')?.split_once(']')?;
+    let (dest, after) = rest.strip_prefix('(')?.split_once(')')?;
+    (!label.contains('[') && !dest.contains(char::is_whitespace)).then_some((label, after))
+}
+
+/// A report line as plain title text. A Markdown link or image keeps its label, bold loses its
+/// marks and a heading loses its `#` marks. A code span stays as written because both clients
+/// show it as code.
+fn plain_inline(line: &str) -> String {
+    let line = line.trim();
+    let text = line.trim_start_matches('#');
+    let line = match line.len() - text.len() {
+        1..=6 if text.starts_with(char::is_whitespace) => text.trim_start(),
+        _ => line,
+    };
+    let mut plain = String::with_capacity(line.len());
+    let (mut rest, mut code) = (line, false);
+    while let Some(ch) = rest.chars().next() {
+        if !code && let Some((label, after)) = link_label(rest) {
+            plain.push_str(label);
+            rest = after;
+            continue;
+        }
+        code ^= ch == '`';
+        plain.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    // Bold marks leave in pairs only. A lone `**` in a glob or a power stays.
+    if plain.split('`').step_by(2).map(|part| part.matches("**").count()).sum::<usize>() % 2 == 1 {
+        return plain;
+    }
+    plain
+        .split('`')
+        .enumerate()
+        .map(|(index, part)| if index % 2 == 0 { part.replace("**", "") } else { part.to_owned() })
+        .collect::<Vec<_>>()
+        .join("`")
+}
+
+/// `line` cut to `HEADLINE` characters. A longer line ends at its last whole sentence that
+/// fits, else at its last whole word with an ellipsis.
+fn fit_headline(line: &str) -> String {
+    let Some((limit, _)) = line.char_indices().nth(HEADLINE) else {
+        return line.to_owned();
+    };
+    let (mut code, mut quote) = (false, false);
+    let (mut sentence, mut word) = (0, 0);
+    for (at, ch) in line[..limit].char_indices() {
+        let after = &line[at + ch.len_utf8()..];
+        match ch {
+            '`' => code = !code,
+            '"' => quote = !quote,
+            _ if ch.is_whitespace() => word = at,
+            // A sentence ends outside code and quotes, holds more than one word, and the text
+            // after it does not go on in lower case, as it does after "e.g.".
+            '.' | '!' | '?'
+                if !code
+                    && !quote
+                    && line[..at].contains(char::is_whitespace)
+                    && after.starts_with(char::is_whitespace)
+                    && !after.trim_start().starts_with(char::is_lowercase) =>
+            {
+                sentence = at + 1;
+            }
+            _ => {}
+        }
+    }
+    if sentence > 0 {
+        return line[..sentence].to_owned();
+    }
+    // A line with no space is cut one character short, which leaves room for the ellipsis.
+    let cut = if word > 0 { word } else { line[..limit].char_indices().next_back().map_or(0, |(at, _)| at) };
+    format!("{}…", line[..cut].trim_end_matches(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | ':')))
 }
 
 /// What a finished turn puts on its info card, before the launch trail joins it.
@@ -2314,7 +2399,7 @@ fn queue_ended_card(
     let headline = text
         .as_deref()
         .and_then(|text| text.lines().find(|line| !line.trim().is_empty()))
-        .map(|line| truncate_chars(line.to_owned(), 80))
+        .map(headline)
         .unwrap_or_else(|| "no reply recorded".to_owned());
     let body = text.unwrap_or_else(|| "The session ended without an assistant reply.".to_owned());
     let card = Card {

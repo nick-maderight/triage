@@ -113,12 +113,21 @@ test('the first card paints in place, and a card that replaces another view slid
   assert.equal(slides(), true, 'a card arriving in an empty inbox slides in');
 });
 
-test('an info card shows its final reply once, under Result, and never as a Plan', () => {
+test('an info card shows its final reply once, under no STAR label, and never as a Plan', () => {
   const body = 'Shipped the parser split and the release build passed.',
-    { view, byLabel } = sections({ id: 'info', kind: 'info', title: 'Done: parser split', body, star: {} });
+    info = { id: 'info', kind: 'info', title: 'Done: parser split', body, star: {} },
+    { view, byLabel } = sections(info),
+    labelled = (section) => section.children[0].props.class !== 'sr-only',
+    trail = sections({ ...info, star: { situation: 'The parser was slow.', action: 'Raise the limit.' } }).byLabel;
 
   assert.equal(byLabel.Plan, undefined, 'an info body is not a plan');
-  assert.ok(textOf(byLabel.Result).includes(body), 'the reply sits under Result');
+  assert.equal(byLabel.Result, undefined, 'a reply is not a STAR result');
+  assert.ok(textOf(byLabel.Reply).includes(body), 'the reply has a section of its own');
+  assert.deepEqual([byLabel.Reply, byLabel.Note].map(labelled), [false, false], 'the reply and a lone note show no label');
+  assert.equal(byLabel.Action, undefined, 'a note with no action is not an Action');
+  assert.ok(byLabel.Note.props.class.split(' ').includes('action-block'), 'the note keeps the answer rail');
+  assert.deepEqual([trail.Situation, trail.Action].map(labelled), [true, true], 'a launch trail and a recommended action keep their labels');
+  assert.equal(trail.Note, undefined);
   assert.equal(findNodes(view, (item) => item.children.includes(body)).length, 1, 'the reply renders once');
   // A stray images field renders no thumbnails: the daemon no longer sends it.
   const stray = sections({ id: 'info', kind: 'info', title: 'Done: parser split', body, star: {}, images: [{ id: 'a'.repeat(64), media_type: 'image/png' }] }).view;

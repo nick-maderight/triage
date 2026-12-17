@@ -152,9 +152,15 @@ Wrapped lines keep their indent."
       (let ((parsed (json-parse-string text))) (or parsed t))
     (error nil)))
 
+(defvar-keymap triage-render-link-map
+  :doc "Keys on the label of a Markdown link, the ones a bare URL has."
+  "<mouse-2>" #'push-button
+  "C-c RET" #'push-button)
+
 (defun triage-render--gfm (text)
   "Return TEXT fontified by `gfm-mode', each face copied to `font-lock-face'.
-The # marks of each heading are hidden."
+The markup `gfm-mode' can hide is invisible, as are the # marks of each
+heading.  A link shows its label, which opens it."
   (with-temp-buffer
     (insert text)
     (let ((markdown-hide-urls nil)
@@ -166,14 +172,32 @@ The # marks of each heading are hidden."
     (let ((result (buffer-substring-no-properties (point-min) (point-max)))
           (pos (point-min)))
       (while (< pos (point-max))
-        (let ((next (next-single-property-change pos 'face nil (point-max)))
-              (face (get-text-property pos 'face)))
+        (let* ((next (next-property-change pos nil (point-max)))
+               (face (get-text-property pos 'face))
+               (faces (ensure-list face))
+               (url (get-text-property pos 'help-echo))
+               (from (- pos (point-min)))
+               (to (- next (point-min))))
           (when face
-            (put-text-property (- pos (point-min)) (- next (point-min))
-                               'font-lock-face face result)
-            (when (memq 'markdown-header-delimiter-face (ensure-list face))
-              (put-text-property (- pos (point-min)) (- next (point-min))
-                                 'invisible t result)))
+            (put-text-property from to 'font-lock-face face result))
+          ;; A lone * or _ stays, because a glob or a product also reads as italics.
+          (when (or (and (get-text-property pos 'invisible)
+                         (not (member (buffer-substring pos next) '("*" "_"))))
+                    (memq 'markdown-header-delimiter-face faces))
+            (put-text-property from to 'invisible t result))
+          ;; `gfm-mode' keeps a link's address in the label's help text, under any link title.
+          (when (and (stringp url) (memq 'markdown-link-face faces))
+            (let ((url (car (last (split-string url "\n")))))
+              (add-text-properties
+               from to
+               (list 'button '(t) 'category 'default-button
+                     'keymap triage-render-link-map 'follow-link t 'help-echo url
+                     'action (lambda (_button)
+                               ;; A bare path opens as a file, in Emacs unless it is a web page.
+                               (browse-url (if (string-match-p "\\`[/~]" url)
+                                               (concat "file://" (expand-file-name url))
+                                             url))))
+               result)))
           (setq pos next)))
       result)))
 
@@ -203,14 +227,18 @@ Equal source text reuses the earlier result."
 
 (defun triage-render--insert-markdown (text &optional indent)
   "Insert TEXT as Markdown indented by INDENT, and make its links clickable.
-INDENT defaults to `triage-render--indent'.  The text ends the line."
+INDENT defaults to `triage-render--indent'.  The text ends the line.  A line
+of hidden markup only, such as a code fence, takes no room."
   (let ((start (point))
         (end (progn (insert (string-trim-right (triage-render-markdown text)) "\n")
                     (point-marker))))
     (save-excursion
       (goto-char start)
       (while (< (point) end)
-        (unless (eolp) (insert (or indent triage-render--indent)))
+        (cond ((eolp))
+              ((text-property-any (point) (line-end-position) 'invisible nil)
+               (insert (or indent triage-render--indent)))
+              (t (put-text-property (point) (1+ (line-end-position)) 'invisible t)))
         (forward-line 1)))
     (goto-address-fontify start end)
     (set-marker end nil)))
@@ -280,14 +308,14 @@ QUESTION is the current question and STATUS is the `triage-card-status' plist."
     (triage-render--gap)))
 
 (defun triage-render--stars (card star)
-  "Insert the situation, plan, task and result sections of CARD.
-STAR is the star in effect: the current question's, else the card's."
+  "Insert the situation, plan, task and result sections of CARD, then its reply.
+STAR is the star in effect: the current question's, else the card's.  The
+body of an info card is its reply, which follows a rule with no label."
   (let* ((kind (alist-get 'kind card))
          (situation (alist-get 'situation star))
          (task (alist-get 'task star))
          (result (alist-get 'result star))
-         (body (alist-get 'body card))
-         (info-body (and (equal kind "info") (triage-render--present-p body))))
+         (body (alist-get 'body card)))
     (when (triage-render--present-p situation)
       (triage-render--star 'situation "Situation" situation))
     (when (and (equal kind "plan") (triage-render--present-p body))
@@ -295,16 +323,11 @@ STAR is the star in effect: the current question's, else the card's."
     (when (and (triage-render--present-p task)
                (not (equal task (triage-card-title-of card))))
       (triage-render--star 'task "Task" task))
-    (when (or (triage-render--present-p result) info-body)
-      (magit-insert-section (triage-star 'result)
-        (magit-insert-heading (triage-render--rule "Result"))
-        (when (triage-render--present-p result)
-          (triage-render--insert-markdown result)
-          (when info-body (triage-render--gap)))
-        (when info-body
-          (triage-render--insert-markdown
-           (triage-render--untitled body (triage-card-title-of card))))
-        (triage-render--gap)))))
+    (when (triage-render--present-p result)
+      (triage-render--star 'result "Result" result))
+    (when (and (equal kind "info") (triage-render--present-p body))
+      (triage-render--star 'reply nil
+                           (triage-render--untitled body (triage-card-title-of card))))))
 
 (defun triage-render--untitled (body title)
   "Return BODY without a leading \"# TITLE\" line, which repeats the card title."
@@ -479,13 +502,15 @@ DRAFT supplies the chosen model and ACTIONS-FN supplies the actions."
 
 (defun triage-render--action (card draft actions-fn star)
   "Insert the Action section of CARD: its action, options and note.
-DRAFT supplies its text, ACTIONS-FN supplies actions and STAR is active."
+DRAFT supplies its text, ACTIONS-FN supplies actions and STAR is active.
+An info card with no action holds only its note, under no heading."
   (let* ((kind (alist-get 'kind card))
          (questions (alist-get 'questions card))
          (asking (and questions (triage-card-answerable-p card)))
          (action (alist-get 'action star)))
     (magit-insert-section (triage-star 'action)
-      (magit-insert-heading (triage-render--rule "Action"))
+      (when (or (not (equal kind "info")) (triage-render--present-p action))
+        (magit-insert-heading (triage-render--rule "Action")))
       (when (triage-render--present-p action)
         (triage-render--insert-markdown action)
         (triage-render--gap))
