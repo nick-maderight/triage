@@ -229,7 +229,7 @@ test('interactive replies stay in the inbox without typing into either pane', as
     });
     await pollTwice();
     assert.deepEqual(writes(), [], 'unsolicited tmux command');
-    assert.ok(!fs.existsSync(path.join(root, 'report-format.md')));
+    assert.match(fs.readFileSync(path.join(root, 'report-format.md'), 'utf8'), /ENVOY_STATUS: complete/, 'the daemon writes the format file at startup');
     assert.equal(initial.length, 2);
     for (const [id, badge, text] of [[manual, 'reply', 'Read the index.'], [brief, 'no-final-report', 'The index is available.']]) {
       const card = initial.find(c => c.id === id);
@@ -243,7 +243,6 @@ test('interactive replies stay in the inbox without typing into either pane', as
     await pollTwice();
     assert.deepEqual(writes(), [], 'restart must not request reports on old cards');
     assert.deepEqual(await queue(), initial);
-    assert.ok(!fs.existsSync(path.join(root, 'report-format.md')));
 
     const screen = path.join(root, 'screen%13');
     const request = () => fetch(`${url}/v1/cards/${encodeURIComponent(brief)}/report`, {
