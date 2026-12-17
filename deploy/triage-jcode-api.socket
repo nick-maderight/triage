@@ -1,0 +1,10 @@
+[Unit]
+Description=Triage jcode harness API socket
+
+[Socket]
+ListenStream=%t/triage-jcode-api.sock
+Accept=yes
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

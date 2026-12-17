@@ -5,6 +5,7 @@ mod cards;
 mod client;
 mod db;
 mod events;
+mod jcode;
 mod omp;
 mod ompsdk;
 mod server;
@@ -52,6 +53,10 @@ enum Commands {
         /// ompsdk socket the ompsdk engine's sessions run through [default: $XDG_RUNTIME_DIR/ompsdk/sock]
         #[arg(long)]
         ompsdk_socket: Option<PathBuf>,
+        /// jcode bridge socket the jcode engine's sessions run through
+        /// [default: $XDG_RUNTIME_DIR/triage-jcode-api.sock]
+        #[arg(long)]
+        jcode_socket: Option<PathBuf>,
     },
     Emit {
         #[arg(default_value = "-")]
@@ -96,9 +101,14 @@ fn main() {
 async fn run() -> Result<(), String> {
     match Cli::parse().command {
         Commands::Draft(args) => cards::draft::run(args),
-        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, ompsdk_socket } => {
+        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, ompsdk_socket, jcode_socket } => {
             // Validate before opening the DB so a bad flag exits 1 before anything is created.
-            cards::launch_flags(model.as_deref(), thinking.as_deref())?;
+            // omp's flags and thinking levels do not apply to jcode, which discovers its own.
+            if engine != cards::Engine::Jcode {
+                cards::launch_flags(model.as_deref(), thinking.as_deref())?;
+            } else {
+                cards::model_selector(model.as_deref())?;
+            }
             cards::model_selector(executor.as_deref())?;
             let path = match db {
                 Some(path) => path,
@@ -115,6 +125,7 @@ async fn run() -> Result<(), String> {
                 bus,
                 tracker: std::sync::Mutex::new(tracker),
                 ompsdk: std::sync::Mutex::default(),
+                jcode: std::sync::Mutex::default(),
                 launch: cards::Launch {
                     session,
                     model,
@@ -122,6 +133,7 @@ async fn run() -> Result<(), String> {
                     executor: cards::model_selector(executor.as_deref())?.map(str::to_owned),
                     engine,
                     ompsdk_socket: Some(ompsdk_socket.unwrap_or_else(ompsdk::default_socket)),
+                    jcode_socket,
                 },
                 allowed_hosts: allow_hosts,
             });

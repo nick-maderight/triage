@@ -179,12 +179,21 @@ Point on the option rows stays there."
   "Return the cached catalog for ENGINE, or the daemon's when ENGINE is nil."
   (cdr (assoc (or engine triage-launch--daemon-engine) triage-launch--catalogs)))
 
+(defun triage-launch--offered-modes ()
+  "Return the mode rows available for the sheet's engine.
+jcode speaks one mode, goal, so its sheets list that row only."
+  (if (equal (triage-launch--effective-engine) "jcode")
+      (list (assoc "goal" triage-card-modes))
+    triage-card-modes))
+
 (defun triage-launch--effective-mode ()
   "Return the mode shown by the sheet.
 An unpicked mode is the default mode of the sheet engine's catalog, Plan into
 before a catalog loads."
-  (or (triage-launch--valid triage-launch--mode triage-card-modes)
-      (alist-get 'default_mode (triage-launch--cached-catalog triage-launch--engine))
+  (or (triage-launch--valid triage-launch--mode (triage-launch--offered-modes))
+      (let ((default (alist-get 'default_mode
+                                (triage-launch--cached-catalog triage-launch--engine))))
+        (triage-launch--valid default (triage-launch--offered-modes)))
       "plan-into"))
 
 (defun triage-launch--with-catalog (engine fn)
@@ -373,8 +382,8 @@ The Advanced keys name an option only while Advanced is shown."
        (pcase key
          ((or "x" "X") (equal (triage-launch--effective-mode) "plan-into"))
          ("d" (memq triage-launch--kind '(compose context)))
-         ("s" (and (memq triage-launch--kind '(compose context))
-                   (not (equal (triage-launch--effective-engine) "ompsdk"))))
+        ("s" (and (memq triage-launch--kind '(compose context))
+                  (not (member (triage-launch--effective-engine) '("ompsdk" "jcode")))))
          (_ t))))
 
 (defun triage-launch--require (key)
@@ -748,9 +757,9 @@ openDispatch in ui/app.js."
       (triage-launch--remember-current)
       (unless (derived-mode-p 'triage-launch-mode)
         (triage-launch-mode))
-      (let* ((engine (if (triage-card-ompsdk-id card)
-                         "ompsdk"
-                       triage-launch--last-dispatch-engine))
+      (let* ((engine (cond ((triage-card-jcode-id card) "jcode")
+                           ((triage-card-ompsdk-id card) "ompsdk")
+                           (t triage-launch--last-dispatch-engine)))
              (draft (triage-queue-draft card)))
         (unless (equal triage-launch--engine engine)
           (setq triage-launch--model nil
@@ -878,7 +887,7 @@ the prompt."
                "Mode"
                (mapcar (lambda (row)
                          (list (cadr row) (car row) (triage-launch--mode-help (car row))))
-                       triage-card-modes))))
+                       (triage-launch--offered-modes)))))
     (triage-launch--set-mode mode)
     (when (eq triage-launch--kind 'compose)
       (setq triage-launch--last-compose-mode mode))
@@ -907,7 +916,8 @@ A sheet with answers cannot investigate, because each question decides that."
   (triage-launch--require "e")
   (let ((engine (triage-launch--read-fixed
                  "Engine"
-                 '(("Default" nil) ("omp" "omp") ("ompsdk" "ompsdk")))))
+                 '(("Default" nil) ("omp" "omp") ("ompsdk" "ompsdk")
+                   ("jcode" "jcode")))))
     (setq triage-launch--engine engine
           triage-launch--model nil
           triage-launch--thinking nil

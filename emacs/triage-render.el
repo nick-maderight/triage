@@ -387,6 +387,7 @@ DRAFT supplies the text and ACTIONS-FN supplies the `other' action."
   (insert triage-render--indent
           (pcase (alist-get 'engine card)
             ("ompsdk" "Answer in the CLI. This prompt is read only here.")
+            ("jcode" "Answer in the session. This prompt is read only here.")
             (_ "Answer in the pane. This prompt is read only here."))
           "\n")
   (triage-render--gap))

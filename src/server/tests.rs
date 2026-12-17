@@ -236,6 +236,7 @@ fn state_with(db: Db, launch: crate::cards::Launch) -> Arc<AppState> {
         bus: tokio::sync::broadcast::channel(32).0,
         tracker: Mutex::new(crate::cards::Tracker::default()),
         ompsdk: Mutex::default(),
+        jcode: Mutex::default(),
         launch,
         allowed_hosts: Vec::new(),
     })
@@ -3194,6 +3195,7 @@ async fn poll_broadcasts_when_deferred_card_becomes_due() {
         bus,
         tracker: Mutex::new(crate::cards::Tracker::default()),
         ompsdk: Mutex::default(),
+        jcode: Mutex::default(),
         launch: crate::cards::Launch::default(),
         allowed_hosts: Vec::new(),
     });
@@ -3768,10 +3770,28 @@ fn engine_switch_between_omp_and_ompsdk_keeps_the_daemon_model_and_level() {
 fn engine_switch_refuses_an_unknown_engine() {
     let mut launch = crate::cards::Launch::default();
     assert_eq!(
-        super::apply_launch_choices(&mut launch, Some("jcode"), None, None),
-        Err("unknown engine jcode".to_owned())
+        super::apply_launch_choices(&mut launch, Some("bogus"), None, None),
+        Err("unknown engine bogus".to_owned())
     );
     assert_eq!(launch.engine, crate::cards::Engine::Omp);
+}
+
+#[test]
+fn engine_switch_to_jcode_keeps_the_daemon_model_and_takes_an_effort() {
+    let mut launch = crate::cards::Launch::default();
+    super::apply_launch_choices(&mut launch, Some("jcode"), None, Some("xhigh")).unwrap();
+    assert_eq!(launch.engine, crate::cards::Engine::Jcode);
+    assert_eq!(launch.thinking.as_deref(), Some("xhigh"));
+}
+
+#[test]
+fn engine_switch_from_jcode_refuses_an_effort_it_cannot_name() {
+    let mut launch = crate::cards::Launch {
+        thinking: Some("xhigh".to_owned()),
+        ..crate::cards::Launch::default()
+    };
+    assert!(super::apply_launch_choices(&mut launch, Some("jcode"), None, Some("HIGH")).is_err());
+    assert_eq!(launch.thinking.as_deref(), Some("xhigh"));
 }
 
 
