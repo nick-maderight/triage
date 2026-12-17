@@ -50,6 +50,74 @@
     (should-not (get-text-property (string-search "Summary" text) 'invisible text))
     (should-not (get-text-property (string-search "All" text) 'invisible text))))
 
+(defun triage-render-test--shown (&optional string)
+  "Return the visible text of STRING, or of the current buffer."
+  (with-current-buffer (if string (generate-new-buffer " *shown*" t) (current-buffer))
+    (when string (insert string))
+    (let ((pos (point-min)) (shown ""))
+      (while (< pos (point-max))
+        (let ((next (next-single-property-change pos 'invisible nil (point-max))))
+          (unless (get-text-property pos 'invisible)
+            (setq shown (concat shown (buffer-substring-no-properties pos next))))
+          (setq pos next)))
+      (when string (kill-buffer))
+      shown)))
+
+(defun triage-render-test--draw (card)
+  "Return the visible lines of CARD drawn 60 columns wide."
+  (with-temp-buffer
+    (magit-section-mode)
+    (setq fill-column 60)
+    (let ((inhibit-read-only t))
+      (triage-render-card card (triage-draft--make) (lambda (_id) #'ignore)))
+    (split-string (triage-render-test--shown) "\n")))
+
+(ert-deftest triage-render-test-markdown-markup-hidden ()
+  "Links, bold, code and fences show their text without the Markdown marks."
+  (skip-unless (require 'markdown-mode nil t))
+  (let* ((text (triage-render-markdown
+                "[PR #139](https://git.example/pulls/139) found **58 replies** in `a.log`, see [report](/tmp/r.md)."))
+         (opened nil)
+         (open (lambda (label)
+                 (funcall (get-text-property (string-search label text) 'action text) nil)
+                 opened)))
+    (should (equal (triage-render-test--shown text) "PR #139 found 58 replies in a.log, see report."))
+    (should (equal (get-text-property 1 'help-echo text) "https://git.example/pulls/139"))
+    (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (setq opened url))))
+      (should (equal (funcall open "PR #139") "https://git.example/pulls/139"))
+      (should (equal (funcall open "report") "file:///tmp/r.md")))
+    ;; RET keeps the card's lead action on a link, as it does on a bare URL.
+    (should (eq (get-text-property 1 'keymap text) triage-render-link-map))
+    (should-not (keymap-lookup triage-render-link-map "RET")))
+  ;; A lone * stays, because a glob or a product is as common as italic text.
+  (dolist (literal '("Changed tests/*.test.js and ui/*.js only." "It is 2*3*4 wide." "Ran `ls **/*.rs`."))
+    (should (equal (triage-render-test--shown (triage-render-markdown literal))
+                   (string-replace "`" "" literal))))
+  (with-temp-buffer
+    (triage-render--insert-markdown "Run:\n\n```sh\nmake check\n```")
+    (should (equal (triage-render-test--shown) "  Run:\n\n  make check\n"))))
+
+(ert-deftest triage-render-test-info-reply-has-no-star-labels ()
+  "An info card's reply follows a plain rule, and a bare note has no Action rule."
+  (let* ((draw (lambda (star)
+                 (triage-render-test--draw
+                  `((id . "i1") (kind . "info") (status . "reply") (priority . 3)
+                    (title . "The alert was correct.") (refs . ["/tmp/t.jsonl"])
+                    (source . ((uri . "tmux://pane/%1") (pane . "%1") (cwd . "/srv/p")))
+                    (star . ,star)
+                    (body . "The alert was correct. The backup ran late.")
+                    (options . (((label . "Acknowledge"))))))))
+         (lines (funcall draw '((situation . "") (task . "") (action . "") (result . ""))))
+         (rule (make-string 58 ?─)))
+    (should-not (cl-some (lambda (line) (string-match-p "\\`\\(Result\\|Action\\) ─" line)) lines))
+    (should (equal (cadr (member rule lines)) "  The alert was correct. The backup ran late."))
+    (should (member "  n Note: (none)" lines))
+    ;; A launch trail and a recommended action keep their own rules.
+    (let ((lines (funcall draw '((situation . "Backups alarmed.") (action . "Raise the allowance.")))))
+      (dolist (heading '("Situation ─" "Action ─"))
+        (should (cl-some (lambda (line) (string-prefix-p heading line)) lines)))
+      (should-not (cl-some (lambda (line) (string-prefix-p "Result ─" line)) lines)))))
+
 (ert-deftest triage-render-test-info-body-drops-repeated-title ()
   "An info body that opens with the card title as a heading starts below it."
   (should (equal (triage-render--untitled "# Backup report\n\n## Summary\n" "Backup report")

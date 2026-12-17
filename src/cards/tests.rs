@@ -749,6 +749,53 @@ fn briefs_forbid_asking_for_a_send_and_shape_the_report_as_star() {
 }
 
 #[test]
+fn a_headline_shows_a_link_label_and_ends_at_a_sentence() {
+    // A reply that opens with a link. Its 80-character cut ended inside the link.
+    assert_eq!(
+        headline_of(
+            "[PR #139](https://git.example/acme/rules/pulls/139) merged and is verified on the primary host. The host already had a newer release containing the change, so nothing was installed.\n\nThe drafts now use the signed name.\n"
+        ),
+        "PR #139 merged and is verified on the primary host."
+    );
+    assert_eq!(headline("## Summary of #139"), "Summary of #139");
+    assert_eq!(headline("#139 is merged."), "#139 is merged.");
+    assert_eq!(headline("**Verdict:** the relay can run both lines."), "Verdict: the relay can run both lines.");
+    assert_eq!(headline("Saved as **`/tmp/a b.fig`**."), "Saved as `/tmp/a b.fig`.");
+    assert_eq!(headline("Changed src/**/*.rs only."), "Changed src/**/*.rs only.");
+    assert_eq!(headline("Ran `ls **/*.rs` and `[a](b)`."), "Ran `ls **/*.rs` and `[a](b)`.");
+    assert_eq!(headline("See ![shot](/tmp/a.png) and [`triage`](https://x.test/t)."), "See shot and `triage`.");
+    assert_eq!(headline("- [x] done (twice)"), "- [x] done (twice)");
+    assert_eq!(headline("Yes."), "Yes.");
+}
+
+#[test]
+fn a_long_headline_ends_at_its_last_sentence_or_word() {
+    let long = "Word ".repeat(40);
+    // Short sentences fit together, and the cut keeps the last one that fits.
+    let two = format!("The claim holds. Two causes are left. {long}");
+    assert_eq!(headline(&two), "The claim holds. Two causes are left.");
+    // When no sentence fits, the cut is the last whole word and an ellipsis, inside the limit.
+    let cut = headline(&long);
+    assert_eq!(cut, format!("{}…", "Word ".repeat(24).trim_end()));
+    assert!(cut.chars().count() <= HEADLINE);
+    // A period inside code, inside a quote, after one word or before lower case ends nothing.
+    for line in [
+        format!("Ran `a.b. c` then {long}"),
+        format!("Reply \"Test received. Ready.\" was posted and {long}"),
+        format!("1. {long}"),
+        format!("Covers hosts, e.g. the {}", long.to_lowercase()),
+    ] {
+        let cut = headline(&line);
+        assert!(cut.ends_with('…') && cut.chars().count() <= HEADLINE, "{cut}");
+    }
+    // A sentence of exactly the limit stays whole, and a line with no space is cut hard.
+    let exact = format!("{} end.", "a".repeat(HEADLINE - 5));
+    assert_eq!(headline(&format!("{exact} More text follows here.")), exact);
+    assert_eq!(headline(&"é".repeat(200)), format!("{}…", "é".repeat(HEADLINE - 1)));
+    assert_eq!(headline(&"x".repeat(HEADLINE)), "x".repeat(HEADLINE));
+}
+
+#[test]
 fn briefs_require_the_whole_outcome_and_keep_recommendations_exceptional() {
     let card = finding_card(Path::new("/tmp"));
     let act = dispatch_brief(&card, Start::Goal, Task::Act, None);
