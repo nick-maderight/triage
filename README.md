@@ -148,13 +148,13 @@ Close, Request final report and Open in CLI work as they do for ompsdk. Close ca
 
 ### dsh sessions
 
-The dsh engine runs a triage brief through the `dsh` CLI over ACP on stdio. It needs `dsh` on `PATH`, or the path `--dsh-bin` names. Triage starts one child per launch, speaks JSON-RPC to it, and closes it when the run ends.
+The dsh engine runs a triage brief through the `dsh` CLI over ACP on stdio. It needs `dsh` on `PATH`, or the path `--dsh-bin` names. It also needs `--dsh-route-dir`, a directory holding `planner.patch.yml` and `execution.patch.yml`, the route overlays each phase starts with. A dsh launch is refused without it, because a child with no overlay would run on dsh's stock route. Triage starts one child per launch, speaks JSON-RPC to it, and closes it when the run ends.
 
 dsh pins one route and effort per phase. A Goal launch runs the executor on `magpie-execution` at `high` and keeps the same session for up to five turns until the reply ends with `TRIAGE_GOAL_DONE`. A goal that reaches the cap publishes an info card with the last reply and leaves the work for a person to read. Plan into starts a read-only planner on `magpie-planner` at `xhigh`, takes the plan from its reply when the plan ends with `TRIAGE_PLAN_READY`, and hands it to a fresh executor session on `magpie-execution` at `high`. A standalone Plan has no dsh form, because the planner phase exists only inside Plan into.
 
 A launch may name only the route and effort of a phase it runs. The daemon and the clients check that choice for every caller, and any other route is refused before a session starts. dsh never inherits the daemon's omp model, thinking level or executor.
 
-`dsh-sessions.json` beside the database, mode 0600, holds each run's phase, session ids, plan, route, effort, turn and delivery state. The delivery state is saved before each prompt is written. A prompt that may have been written is never written again. A restart cannot repeat an executor turn. On startup, a run left in `Sent` with no terminal result is marked interrupted, and only the session it names can be resumed on explicit input.
+`<db stem>.dsh-sessions.json` beside the database, mode 0600, holds each run's phase, session ids, plan, route, effort, turn and delivery state. The delivery state is saved before each prompt is written, and each prompt goes out at most once. On startup, a run left in `Sent` with an unfinished result becomes interrupted, and only the session it names can resume on explicit input.
 
 Cards use source `dsh://session/<sid>`. Close and the report action work as they do for the other engines, and Peek, Jump and Open in CLI are not offered. A `dsh` permission request that arrives during a turn is answered before the turn continues. Only a decider that returns `allow_once` grants it. Every other answer rejects it.
 ## Event input

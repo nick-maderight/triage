@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 
 /// How long a request waits for its reply before the caller gives up.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long one prompt turn may run before triage gives up on it. A planner turn with tool calls
+/// takes several minutes, so it must not share the short configuration deadline.
+pub const TURN_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// The ACP protocol version triage speaks. dsh answers `initialize` with the version it serves.
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -123,7 +126,7 @@ fn read_frames(mut reader: BufReader<ChildStdout>, pending: Waiting, events: mps
 impl DshChild {
     /// Send a request and wait for its reply, up to `CALL_TIMEOUT`.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        self.call_serving(method, params, |_| {})
+        self.call_serving(method, params, CALL_TIMEOUT, |_| {})
     }
 
     /// Send a request and wait for its reply while `serve` handles each event that arrives in
@@ -133,6 +136,7 @@ impl DshChild {
         &self,
         method: &str,
         params: Value,
+        timeout: Duration,
         mut serve: impl FnMut(Value),
     ) -> Result<Value, String> {
         let id = {
@@ -148,7 +152,7 @@ impl DshChild {
             self.pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
             return Err(error);
         }
-        let deadline = Instant::now() + CALL_TIMEOUT;
+        let deadline = Instant::now() + timeout;
         loop {
             for event in self.drain_events() {
                 serve(event);
@@ -261,6 +265,7 @@ pub fn prompt_deciding(
     let reply = child.call_serving(
         "session/prompt",
         json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
+        TURN_TIMEOUT,
         |event| {
             if event["method"] != "session/request_permission" {
                 kept.push(event);

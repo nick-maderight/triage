@@ -61,6 +61,10 @@ enum Commands {
         /// The dsh launcher the dsh engine runs for each phase. It defaults to dsh on PATH.
         #[arg(long, default_value = "dsh")]
         dsh_bin: PathBuf,
+        /// Directory with `planner.patch.yml` and `execution.patch.yml`, the Magpie route
+        /// overlays each dsh phase starts with. A dsh launch is refused without it.
+        #[arg(long)]
+        dsh_route_dir: Option<PathBuf>,
     },
     Emit {
         #[arg(default_value = "-")]
@@ -105,7 +109,7 @@ fn main() {
 async fn run() -> Result<(), String> {
     match Cli::parse().command {
         Commands::Draft(args) => cards::draft::run(args),
-        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, ompsdk_socket, jcode_socket, dsh_bin } => {
+        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, ompsdk_socket, jcode_socket, dsh_bin, dsh_route_dir } => {
             // Validate before opening the DB so a bad flag exits 1 before anything is created.
             // omp's flags and thinking levels do not apply to jcode, which discovers its own,
             // or to dsh, which pins a route and effort per phase.
@@ -146,6 +150,7 @@ async fn run() -> Result<(), String> {
                     ompsdk_socket: Some(ompsdk_socket.unwrap_or_else(ompsdk::default_socket)),
                     jcode_socket,
                     dsh_bin: Some(dsh_bin),
+                    dsh_route_dir,
                 },
                 allowed_hosts: allow_hosts,
             });

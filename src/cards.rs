@@ -1349,11 +1349,16 @@ fn launch_text(
     // A standalone plan has no dsh form.
     if launch.engine == Engine::Dsh {
         let dsh_bin = launch.dsh_bin.clone().unwrap_or_else(|| PathBuf::from("dsh"));
+        // A child without its route overlay runs on dsh's stock route. Refuse before any starts.
+        let route_dir = launch
+            .dsh_route_dir
+            .clone()
+            .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
         let path = write_brief(db, brief())?;
         let run = path.display().to_string();
         return match start {
-            Start::Goal => dsh_track::launch_goal(db.path(), &dsh_bin, Path::new(cwd), &path, &run),
-            Start::PlanInto(..) => dsh_track::launch_plan_into(db.path(), &dsh_bin, Path::new(cwd), &path, &run),
+            Start::Goal => dsh_track::launch_goal(db.path(), &dsh_bin, &route_dir, Path::new(cwd), &path, &run),
+            Start::PlanInto(..) => dsh_track::launch_plan_into(db.path(), &dsh_bin, &route_dir, Path::new(cwd), &path, &run),
             Start::Plan => Err("dsh has no plan start, use plan-into".to_owned()),
         };
     }
@@ -4334,6 +4339,9 @@ pub struct Launch {
     pub jcode_socket: Option<PathBuf>,
     /// The dsh launcher the dsh engine runs for each phase.
     pub dsh_bin: Option<PathBuf>,
+    /// Directory holding `planner.patch.yml` and `execution.patch.yml`, the route overlays each
+    /// dsh phase starts with. Set by `--dsh-route-dir`.
+    pub dsh_route_dir: Option<PathBuf>,
 }
 
 /// Trim an omp model selector and refuse shell characters. A blank selector means unset.

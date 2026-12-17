@@ -59,6 +59,16 @@ pub const PLANNER_EFFORT: &str = "xhigh";
 /// The effort the executor phase pins.
 pub const EXECUTION_EFFORT: &str = "high";
 
+/// The route overlay a phase starts with, read from the directory `--dsh-route-dir` names. Each
+/// phase pins its own group, so the planner and the executor never share one overlay.
+fn route_patch(route_dir: &std::path::Path, phase: Phase) -> std::path::PathBuf {
+    let file = match phase {
+        Phase::Planner => "planner.patch.yml",
+        Phase::Executor => "execution.patch.yml",
+    };
+    route_dir.join(file)
+}
+
 /// Validate the selectors a dsh launch names. dsh pins its own routes and efforts. A client may
 /// name the route of the phase it starts and no other. A vendor model, a swapped group, or an
 /// effort the phase does not use is refused before any child starts.
@@ -516,12 +526,21 @@ mod tests {
 /// option's value or display name. Dsh encodes the provider/model pair opaquely. The adapter route
 /// id is what a caller can name, and the option's own value is what it must send back.
 fn model_value(config_options: &Value, route: &str) -> Option<String> {
-    let options = config_options["model"]["options"].as_array()?;
-    options.iter().find_map(|option| {
-        let value = option["value"].as_str()?;
-        let name = option["name"].as_str().unwrap_or_default();
-        (value == route || name == route).then(|| value.to_owned())
+    // dsh lists each provider as a group that holds its models. The route names the group.
+    let model = config_options.as_array()?.iter().find(|option| option["id"] == "model")?;
+    model["options"].as_array()?.iter().find_map(|group| {
+        let group_name = group["group"].as_str().unwrap_or_default();
+        group["options"].as_array()?.iter().find_map(|option| {
+            let value = option["value"].as_str()?;
+            (group_name == route).then(|| value.to_owned())
+        })
     })
+}
+
+/// The `currentValue` of the config entry named `id` in dsh's `configOptions` array.
+fn config_value(config_options: &Value, id: &str) -> Option<String> {
+    let entry = config_options.as_array()?.iter().find(|option| option["id"] == id)?;
+    Some(entry["currentValue"].as_str().unwrap_or_default().to_owned())
 }
 
 /// Pin the phase's route and effort, then read each back before any prompt. A route or effort dsh
@@ -534,7 +553,7 @@ pub fn configure(child: &crate::dsh::DshChild, session: &str, phase: Phase, conf
             "session/set_config_option",
             serde_json::json!({"sessionId": session, "configId": id, "value": value}),
         )?;
-        let current = reply["configOptions"][id]["currentValue"].as_str().unwrap_or_default();
+        let current = config_value(&reply["configOptions"], id).unwrap_or_default();
         if current != value {
             return Err(format!("dsh did not take {id}={value}, it reports {current:?}"));
         }
@@ -569,6 +588,7 @@ pub const GOAL_MARKER: &str = "TRIAGE_GOAL_DONE";
 pub fn launch_goal(
     db_path: &std::path::Path,
     dsh_bin: &std::path::Path,
+    route_dir: &std::path::Path,
     cwd: &std::path::Path,
     brief: &std::path::Path,
     run: &str,
@@ -577,7 +597,10 @@ pub fn launch_goal(
     if store.find(run).is_some_and(|session| session.sid.is_some()) {
         return Err(format!("run {run} already has a session"));
     }
-    let child = crate::dsh::spawn(dsh_bin, cwd, &[], &[])?;
+    let mode = Phase::Executor.permission_mode(Task::Act);
+    let env = [("DSH_PERMISSION_MODE".to_owned(), mode.to_owned())];
+    let overlay = route_patch(route_dir, Phase::Executor);
+    let child = crate::dsh::spawn(dsh_bin, cwd, std::slice::from_ref(&overlay), &env)?;
     let started = (|| -> Result<String, String> {
         let initialized = child.call("initialize", serde_json::json!({"protocolVersion": crate::dsh::PROTOCOL_VERSION}))?;
         if initialized["protocolVersion"] != crate::dsh::PROTOCOL_VERSION {
@@ -711,6 +734,7 @@ fn executor_prompt(brief: &std::path::Path, plan: &str) -> Result<String, String
 pub fn launch_plan_into(
     db_path: &std::path::Path,
     dsh_bin: &std::path::Path,
+    route_dir: &std::path::Path,
     cwd: &std::path::Path,
     brief: &std::path::Path,
     run: &str,
@@ -719,8 +743,8 @@ pub fn launch_plan_into(
     if store.find(run).is_some_and(|session| session.sid.is_some()) {
         return Err(format!("run {run} already has a session"));
     }
-    let plan = run_planner(db_path, &mut store, dsh_bin, cwd, brief, run)?;
-    run_executor(db_path, &mut store, dsh_bin, cwd, brief, run, &plan)
+    let plan = run_planner(db_path, &mut store, dsh_bin, route_dir, cwd, brief, run)?;
+    run_executor(db_path, &mut store, dsh_bin, route_dir, cwd, brief, run, &plan)
 }
 
 /// Run the planner phase and save its plan. A reply that does not end with the marker is refused,
@@ -729,11 +753,15 @@ fn run_planner(
     db_path: &std::path::Path,
     store: &mut Store,
     dsh_bin: &std::path::Path,
+    route_dir: &std::path::Path,
     cwd: &std::path::Path,
     brief: &std::path::Path,
     run: &str,
 ) -> Result<String, String> {
-    let child = crate::dsh::spawn(dsh_bin, cwd, &[], &[])?;
+    let mode = Phase::Planner.permission_mode(Task::Investigate);
+    let env = [("DSH_PERMISSION_MODE".to_owned(), mode.to_owned())];
+    let overlay = route_patch(route_dir, Phase::Planner);
+    let child = crate::dsh::spawn(dsh_bin, cwd, std::slice::from_ref(&overlay), &env)?;
     let outcome = (|| -> Result<String, String> {
         let initialized = child.call("initialize", serde_json::json!({"protocolVersion": crate::dsh::PROTOCOL_VERSION}))?;
         if initialized["protocolVersion"] != crate::dsh::PROTOCOL_VERSION {
@@ -782,6 +810,7 @@ fn run_executor(
     db_path: &std::path::Path,
     store: &mut Store,
     dsh_bin: &std::path::Path,
+    route_dir: &std::path::Path,
     cwd: &std::path::Path,
     brief: &std::path::Path,
     run: &str,
@@ -792,7 +821,10 @@ fn run_executor(
     if store.find(run).is_some_and(|session| session.executor_sid.is_some()) {
         return Err(format!("run {run} already handed its plan to an executor"));
     }
-    let child = crate::dsh::spawn(dsh_bin, cwd, &[], &[])?;
+    let mode = Phase::Executor.permission_mode(Task::Act);
+    let env = [("DSH_PERMISSION_MODE".to_owned(), mode.to_owned())];
+    let overlay = route_patch(route_dir, Phase::Executor);
+    let child = crate::dsh::spawn(dsh_bin, cwd, std::slice::from_ref(&overlay), &env)?;
     let outcome = (|| -> Result<String, String> {
         let initialized = child.call("initialize", serde_json::json!({"protocolVersion": crate::dsh::PROTOCOL_VERSION}))?;
         if initialized["protocolVersion"] != crate::dsh::PROTOCOL_VERSION {
@@ -825,6 +857,14 @@ fn run_executor(
     outcome
 }
 
+/// Write the two route overlays a phase reads. The fake children ignore their contents. The
+/// test checks only that each phase reaches its own file.
+#[cfg(all(test, unix))]
+fn overlays(dir: &std::path::Path) {
+    std::fs::write(dir.join("planner.patch.yml"), "# planner overlay\n").unwrap();
+    std::fs::write(dir.join("execution.patch.yml"), "# execution overlay\n").unwrap();
+}
+
 #[cfg(all(test, unix))]
 mod configure_tests {
     use super::*;
@@ -851,7 +891,7 @@ id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 cfg=$(printf '%s' "$line" | sed 's/.*"configId":"\([^"]*\)".*/\1/')
 val=$(printf '%s' "$line" | sed 's/.*"value":"\([^"]*\)".*/\1/')
 printf '%s\n' "$cfg" >> '{}'
-printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":{{"%s":{{"currentValue":"%s"}}}}}}}}\n' "$id" "$cfg" "{reply}"
+printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[{{"id":"%s","currentValue":"%s"}}]}}}}\n' "$id" "$cfg" "{reply}"
 done"#,
                 log.display()
             ),
@@ -863,14 +903,16 @@ done"#,
         path
     }
 
+    // dsh sends an array of entries keyed by id. The model entry lists each provider as a group
+    // of its models.
     fn options() -> Value {
-        json!({
-            "model": {"options": [
-                {"value": "magpie-execution", "name": "Execution"},
-                {"value": "magpie-planner", "name": "Planner"},
+        json!([
+            {"id": "model", "options": [
+                {"group": "magpie-execution", "name": "magpie-execution", "options": [{"value": "magpie-execution", "name": "Execution"}]},
+                {"group": "magpie-planner", "name": "magpie-planner", "options": [{"value": "magpie-planner", "name": "Planner"}]},
             ]},
-            "reasoning_effort": {"options": [{"value": "high"}, {"value": "xhigh"}]},
-        })
+            {"id": "reasoning_effort", "options": [{"value": "high"}, {"value": "xhigh"}]},
+        ])
     }
 
     #[test]
@@ -902,7 +944,7 @@ done"#,
         let dir = scratch("missing");
         let bin = fake_child(&dir, "$val");
         let child = dsh::spawn(&bin, &dir, &[], &[]).unwrap();
-        let error = configure(&child, "sid", Phase::Planner, &json!({"model": {"options": []}})).unwrap_err();
+        let error = configure(&child, "sid", Phase::Planner, &json!([])).unwrap_err();
         assert!(error.contains("no route magpie-planner"), "{error}");
         assert_eq!(std::fs::read_to_string(dir.join("config.log")).unwrap_or_default(), "");
         child.shutdown();
@@ -932,11 +974,11 @@ case "$line" in
 *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
 *'"method":"session/new"'*)
   count=$(cat "$count_file" 2>/dev/null || echo 0); count=$((count + 1)); printf '%s' "$count" > "$count_file"
-  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-%s","configOptions":{{"model":{{"options":[{{"value":"magpie-execution","name":"magpie-execution"}},{{"value":"magpie-planner","name":"magpie-planner"}}]}}}}}}}}\n' "$id" "$count" ;;
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-%s","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"magpie-execution","name":"magpie-execution"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"magpie-planner","name":"magpie-planner"}}]}}]}}]}}}}\n' "$id" "$count" ;;
 *'"method":"session/set_config_option"'*)
   cfg=$(printf '%s' "$line" | sed 's/.*"configId":"\([^"]*\)".*/\1/')
   val=$(printf '%s' "$line" | sed 's/.*"value":"\([^"]*\)".*/\1/')
-  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":{{"%s":{{"currentValue":"%s"}}}}}}}}\n' "$id" "$cfg" "$val" ;;
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[{{"id":"%s","currentValue":"%s"}}]}}}}\n' "$id" "$cfg" "$val" ;;
 *'"method":"session/prompt"'*)
   printf '%s\n' "$line" >> '{log}'
   case "$line" in
@@ -976,8 +1018,9 @@ done
         let db_path = dir.join("triage.sqlite");
         let brief = dir.join("brief.md");
         std::fs::write(&brief, "# Fix: parser\n\nFix the parser.\n").unwrap();
+        overlays(&dir);
         let bin = fake_dsh(&dir, "Step one.\\nStep two.\\nTRIAGE_PLAN_READY");
-        let uri = launch_plan_into(&db_path, &bin, &dir, &brief, "run-p").unwrap();
+        let uri = launch_plan_into(&db_path, &bin, &dir, &dir, &brief, "run-p").unwrap();
         assert_eq!(uri, "dsh://session/sid-2");
         let store = Store::load(&db_path).unwrap();
         let session = store.find("run-p").unwrap();
@@ -999,7 +1042,8 @@ done
         let brief = dir.join("brief.md");
         std::fs::write(&brief, "# Fix: parser\n\nFix the parser.\n").unwrap();
         let bin = fake_dsh(&dir, "Step one only.");
-        let error = launch_plan_into(&db_path, &bin, &dir, &brief, "run-m").unwrap_err();
+        overlays(&dir);
+        let error = launch_plan_into(&db_path, &bin, &dir, &dir, &brief, "run-m").unwrap_err();
         assert!(error.contains("plan marker"), "{error}");
         let store = Store::load(&db_path).unwrap();
         let session = store.find("run-m").unwrap();
@@ -1010,6 +1054,49 @@ done
     }
 
     #[test]
+    fn each_phase_child_starts_under_its_own_permission_mode() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = scratch("permission-env");
+        let db_path = dir.join("triage.sqlite");
+        let brief = dir.join("brief.md");
+        std::fs::write(&brief, "# Fix: parser\n\nFix the parser.\n").unwrap();
+        let modes = dir.join("modes.log");
+        let path = dir.join("fake-dsh");
+        // Each child records the mode it was started with, then answers as a planner or executor.
+        std::fs::write(
+            &path,
+            format!(
+                r#"#!/bin/sh
+echo "$DSH_PERMISSION_MODE" >> '{modes}'
+while read -r line; do
+id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+case "$line" in
+*'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
+*'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-p","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"magpie-execution","name":"magpie-execution"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"magpie-planner","name":"magpie-planner"}}]}}]}}]}}}}\n' "$id" ;;
+*'"method":"session/set_config_option"'*)
+  cfg=$(printf '%s' "$line" | sed 's/.*"configId":"\([^"]*\)".*/\1/')
+  val=$(printf '%s' "$line" | sed 's/.*"value":"\([^"]*\)".*/\1/')
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[{{"id":"%s","currentValue":"%s"}}]}}}}\n' "$id" "$cfg" "$val" ;;
+*'"method":"session/prompt"'*)
+  case "$line" in
+  *'TRIAGE_PLAN_READY'*) printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","messageId":"p1","content":{{"type":"text","text":"1. Fix it.\\nTRIAGE_PLAN_READY"}}}}}}}}\n' ;;
+  esac
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id" ;;
+esac
+done
+"#,
+                modes = modes.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        overlays(&dir);
+        launch_plan_into(&db_path, &path, &dir, &dir, &brief, "run-env").unwrap();
+        let logged = std::fs::read_to_string(&modes).unwrap();
+        assert_eq!(logged.lines().collect::<Vec<_>>(), ["read-only", "workspace-write"]);
+    }
+
+    #[test]
     fn a_restart_after_a_sent_executor_prompt_never_writes_it_again() {
         let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("resend");
@@ -1017,14 +1104,15 @@ done
         let brief = dir.join("brief.md");
         std::fs::write(&brief, "# Fix: parser\n\nFix the parser.\n").unwrap();
         let bin = fake_dsh(&dir, r"Step one.\nTRIAGE_PLAN_READY");
-        launch_plan_into(&db_path, &bin, &dir, &brief, "run-r").unwrap();
+        overlays(&dir);
+        launch_plan_into(&db_path, &bin, &dir, &dir, &brief, "run-r").unwrap();
         let first = std::fs::read_to_string(dir.join("prompts.log")).unwrap();
         // A crash after the executor's Sent save leaves the record ahead of any second write.
         let mut store = Store::load(&db_path).unwrap();
         let session = store.entry("run-r");
         session.delivery = Some(Delivery::Sent);
         store.save(&db_path).unwrap();
-        let error = launch_plan_into(&db_path, &bin, &dir, &brief, "run-r").unwrap_err();
+        let error = launch_plan_into(&db_path, &bin, &dir, &dir, &brief, "run-r").unwrap_err();
         assert!(error.contains("already"), "{error}");
         let after = std::fs::read_to_string(dir.join("prompts.log")).unwrap();
         assert_eq!(first, after, "a restart re-sent a prompt");
@@ -1049,11 +1137,11 @@ while read -r line; do
 id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$line" in
 *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
-*'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-fake","configOptions":{{"model":{{"options":[{{"value":"magpie-execution","name":"magpie-execution"}},{{"value":"magpie-planner","name":"magpie-planner"}}]}}}}}}}}\n' "$id" ;;
+*'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-fake","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"magpie-execution","name":"magpie-execution"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"magpie-planner","name":"magpie-planner"}}]}}]}}]}}}}\n' "$id" ;;
 *'"method":"session/set_config_option"'*)
   cfg=$(printf '%s' "$line" | sed 's/.*"configId":"\([^"]*\)".*/\1/')
   val=$(printf '%s' "$line" | sed 's/.*"value":"\([^"]*\)".*/\1/')
-  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":{{"%s":{{"currentValue":"%s"}}}}}}}}\n' "$id" "$cfg" "$val" ;;
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[{{"id":"%s","currentValue":"%s"}}]}}}}\n' "$id" "$cfg" "$val" ;;
 *'"method":"session/prompt"'*)
   printf '%s\n' "$line" >> '{log}'
   printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{{"type":"text","text":"%s"}}}}}}}}\n' '{reply}'
@@ -1081,7 +1169,8 @@ done
         let brief = dir.join("brief.md");
         std::fs::write(&brief, "# Act: ship it\n\nDo the work.\n").unwrap();
         let bin = fake_dsh(&dir, "done TRIAGE_GOAL_DONE");
-        let uri = launch_goal(&db_path, &bin, &dir, &brief, "run-a").unwrap();
+        overlays(&dir);
+        let uri = launch_goal(&db_path, &bin, &dir, &dir, &brief, "run-a").unwrap();
         assert_eq!(uri, "dsh://session/sid-fake");
         let store = Store::load(&db_path).unwrap();
         let session = store.find("run-a").unwrap();
@@ -1090,7 +1179,7 @@ done
         assert_eq!(session.stop_reason.as_deref(), Some("end_turn"));
         assert_eq!(session.route.as_deref(), Some("magpie-execution"));
         assert_eq!(std::fs::read_to_string(dir.join("prompts.log")).unwrap().lines().count(), 1);
-        assert!(launch_goal(&db_path, &bin, &dir, &brief, "run-a").is_err());
+        assert!(launch_goal(&db_path, &bin, &dir, &dir, &brief, "run-a").is_err());
     }
 
     #[test]
@@ -1103,7 +1192,8 @@ done
         let brief = dir.join("brief.md");
         std::fs::write(&brief, "# Act: ship it\n\nDo the work.\n").unwrap();
         let bin = fake_dsh(&dir, "still working");
-        launch_goal(&db_path, &bin, &dir, &brief, "run-b").unwrap();
+        overlays(&dir);
+        launch_goal(&db_path, &bin, &dir, &dir, &brief, "run-b").unwrap();
         let prompts = std::fs::read_to_string(dir.join("prompts.log")).unwrap();
         assert_eq!(prompts.lines().count(), MAX_GOAL_TURNS as usize);
         assert!(prompts.lines().last().unwrap().contains("Keep going"), "no continuation prompt was sent");
