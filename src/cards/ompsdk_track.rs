@@ -1003,6 +1003,7 @@ fn deliver(client: &Client, entry: &Entry, elicitation: &Elicitation, queued: &Q
                 elicitation,
                 executor.and_then(|executor| executor.model.as_deref()),
                 executor.and_then(|executor| executor.thinking.as_deref()),
+                PLAN_HANDOFF,
             )
         }
         Queued::Refine(feedback) => refine(client, sid, elicitation, feedback),
@@ -1035,7 +1036,14 @@ fn answer_or_card(
         *called = true;
         let run = entry.executor.as_ref().unwrap_or(plan_into);
         let executor = run.model.as_deref().unwrap_or("@smol");
-        let approved = approve_and_hand_off(client, &entry.sid, elicitation, Some(executor), run.thinking.as_deref());
+        let approved = approve_and_hand_off(
+            client,
+            &entry.sid,
+            elicitation,
+            Some(executor),
+            run.thinking.as_deref(),
+            &brief_prompt(PLAN_HANDOFF, &entry.brief),
+        );
         match approved {
             Ok(()) => {
                 memo.approve_tries.remove(&id);
@@ -1141,7 +1149,7 @@ fn settle(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
             // finishes what it can before Nick reads a card about unfinished work.
             if recheck_due(db, entry, &card) {
                 memo.running.remove(sid);
-                match client.prompt(sid, prompt_blocks(RECHECK_PROMPT, None)) {
+                match client.prompt(sid, prompt_blocks(&brief_prompt(RECHECK_PROMPT, &entry.brief), None)) {
                     Ok(()) => {
                         let _ = update(db, sid, |entry| entry.rechecked = true);
                         return 0;
@@ -1161,7 +1169,15 @@ fn settle(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
 fn recheck_due(db: &Db, entry: &Entry, card: &Card) -> bool {
     entry.plan_into.is_some()
         && !entry.rechecked
-        && card.status == Some(CardStatus::StepOpen)
+        && match card.status {
+            Some(CardStatus::StepOpen) => true,
+            Some(CardStatus::Incomplete) => !card.star.action.is_empty()
+                || card
+                    .body
+                    .as_deref()
+                    .is_some_and(|body| !omp::remaining_items(body).is_empty()),
+            _ => false,
+        }
         && !trail(db, &format!("ompsdk:{}", entry.sid), 0).1
 }
 
@@ -1210,13 +1226,24 @@ pub(super) fn approve(
     client.respond(sid, &elicitation.rpc_id, accept)
 }
 
+/// The message a Plan into session gets from `message`. A plan nobody reviewed can leave an
+/// item out. The message names the brief that authorized it.
+fn brief_prompt(message: &str, brief: &str) -> String {
+    if brief.is_empty() {
+        return message.to_owned();
+    }
+    format!(
+        "{message} Your brief is at {brief}. Do every item that brief asks for, including an item the plan left out, unless the task's limits or a real blocker stop you."
+    )
+}
+
 /// Tell a session whose plan was just approved to carry the plan out.
-fn hand_off(client: &Client, sid: &str) {
+fn hand_off(client: &Client, sid: &str, message: &str) {
     // The message joins the turn that is still proposing, as the steering `refine` sends.
     // It becomes a prompt when no turn takes it.
-    let sent = match client.steer(sid, PLAN_HANDOFF) {
+    let sent = match client.steer(sid, message) {
         Ok(outcome) if outcome == "injected" => Ok(()),
-        _ => client.prompt(sid, prompt_blocks(PLAN_HANDOFF, None)),
+        _ => client.prompt(sid, prompt_blocks(message, None)),
     };
     // A handoff that fails leaves the approval standing, because the plan is approved either
     // way.
@@ -1232,9 +1259,10 @@ fn approve_and_hand_off(
     elicitation: &Elicitation,
     executor: Option<&str>,
     effort: Option<&str>,
+    handoff: &str,
 ) -> Result<(), String> {
     approve(client, sid, elicitation, executor, effort)?;
-    hand_off(client, sid);
+    hand_off(client, sid, handoff);
     Ok(())
 }
 
@@ -1581,7 +1609,7 @@ pub(super) fn answer_plan(
         _ => Some(refinement.ok_or("Refine requires nonempty text")?),
     };
     let delivered = match (open_question(launch, sid, key), feedback) {
-        (Some((client, open)), None) => sent(approve_and_hand_off(&client, sid, &open, executor, executor_effort))?,
+        (Some((client, open)), None) => sent(approve_and_hand_off(&client, sid, &open, executor, executor_effort, PLAN_HANDOFF))?,
         (Some((client, open)), Some(feedback)) => sent(refine(&client, sid, &open, feedback))?,
         (None, _) => false,
     };
