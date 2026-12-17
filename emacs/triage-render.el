@@ -274,6 +274,10 @@ QUESTION is the current question and STATUS is the `triage-card-status' plist."
   (let* ((source (alist-get 'source card))
          (cwd (alist-get 'cwd source))
          (target (alist-get 'target source))
+         ;; A pane card stores no engine, because omp is the harness in a pane.
+         ;; A producer's card ran no session.
+         (engine (or (alist-get 'engine card)
+                     (and (alist-get 'pane source) "omp")))
          (created (alist-get 'created_ms card))
          (kind (concat (alist-get 'kind card)
                        (if (equal (alist-get 'level card) "error") " error" "")))
@@ -283,6 +287,7 @@ QUESTION is the current question and STATUS is the `triage-card-status' plist."
                       (and (triage-render--present-p cwd)
                            (cons "Directory" (triage-card-directory cwd)))
                       (and target (cons "Pane" target))
+                      (and engine (cons "Engine" engine))
                       (cons "Kind" kind)
                       (cons nil (let ((priority (alist-get 'priority card)))
                                   (if (eql priority 5) "Reading list" (format "P%s" priority))))

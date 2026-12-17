@@ -836,6 +836,8 @@ const S = {
       at = stamp(c.created_ms) ?? Date.now(),
       p = Number(c.priority) || 5,
       dir = s.cwd && String(s.cwd).replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, '~'),
+      // A pane card stores no engine, because omp is the harness in a pane. A producer's card ran no session.
+      engine = c.engine || (s.pane ? 'omp' : ''),
       fact = (name, ...value) =>
         el('div', `fact fact-${name.toLowerCase()}`, el('dt', null, name), el('dd', null, ...value));
     return el(
@@ -844,6 +846,7 @@ const S = {
       fact('From', h('span', { title: s.label || null }, sourceName(s))),
       dir && fact('Directory', h('code', { title: s.cwd }, dir)),
       s.target && fact('Pane', h('code', { title: s.pane ? `Pane ${s.pane}` : null }, s.target)),
+      engine && fact('Engine', el('code', null, engine)),
       fact('Kind', chip(c.kind), c.level === 'error' && chip('error')),
       fact(
         'Priority',
