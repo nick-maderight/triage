@@ -161,10 +161,12 @@ const S = {
   };
   const answerable = (c) => (c.kind !== 'ask' && c.kind !== 'plan') || c.answerable !== false,
     ompsdkUri = 'ompsdk://session/',
+    jcodeUri = 'jcode://session/',
     ompsdkOf = (c) => (c.engine === 'ompsdk' && c.source?.uri?.startsWith(ompsdkUri) ? c.source.uri.slice(ompsdkUri.length) : null),
-    paneOf = (c) => c.source?.pane || (ompsdkOf(c) ? `ompsdk:${ompsdkOf(c)}` : null),
-    // An ompsdk session has no tmux pane, so Peek and Jump are not offered for it.
-    shownPane = (c) => (ompsdkOf(c) ? null : paneOf(c)),
+    jcodeOf = (c) => (c.engine === 'jcode' && c.source?.uri?.startsWith(jcodeUri) ? c.source.uri.slice(jcodeUri.length) : null),
+    paneOf = (c) => c.source?.pane || (ompsdkOf(c) ? `ompsdk:${ompsdkOf(c)}` : jcodeOf(c) ? `jcode:${jcodeOf(c)}` : null),
+    // An ompsdk or jcode session has no tmux pane. Peek and Jump are not offered for it.
+    shownPane = (c) => (ompsdkOf(c) || jcodeOf(c) ? null : paneOf(c)),
     paneApi = (pane) => `/v1/panes/${enc(pane)}`,
     restorable = (c) => c.kind === 'info' && /^(exited|reload:exited):/.test(c.id),
     // The step a report left open, named by its `Recommended action:` line.
@@ -234,7 +236,7 @@ const S = {
       offered: restorable,
       run: (c) => act(c, 'restore', {}, 'restore'),
     },
-    cli: { key: 'O', label: 'Open in CLI', offered: ompsdkOf, run: (c) => act(c, 'cli', {}, 'cli') },
+    cli: { key: 'O', label: 'Open in CLI', offered: (c) => ompsdkOf(c) || jcodeOf(c), run: (c) => act(c, 'cli', {}, 'cli') },
     ack: {
       key: 'a',
       label: 'Acknowledge',
@@ -1218,7 +1220,7 @@ const S = {
           el(
             'p',
             null,
-            el('strong', null, c.engine === 'ompsdk' ? 'Answer in the CLI. ' : 'Answer in the pane. '),
+            el('strong', null, c.engine === 'ompsdk' ? 'Answer in the CLI. ' : c.engine === 'jcode' ? 'Answer in the session. ' : 'Answer in the pane. '),
             'This prompt is read only here.',
           ),
         ),
@@ -2446,7 +2448,7 @@ const S = {
   const PICKERS = {
     'compose-cwd': { title: 'Working directory', placeholder: 'Search or type a path', free: true, fallback: 'Home directory', options: [] },
     'compose-session': { title: 'tmux session', placeholder: 'Search sessions', free: false, fallback: 'Daemon default', options: [] },
-    'compose-engine': { title: 'Engine', placeholder: 'Search engines', free: false, fallback: 'Daemon default', options: [pickerOption('omp'), pickerOption('ompsdk')] },
+    'compose-engine': { title: 'Engine', placeholder: 'Search engines', free: false, fallback: 'Daemon default', options: [pickerOption('omp'), pickerOption('ompsdk'), pickerOption('jcode')] },
     'compose-model': { title: 'Model', placeholder: 'Search or type a selector', free: true, fallback: 'Daemon default', options: [] },
     'compose-thinking': { title: 'Thinking', placeholder: 'Search levels', free: false, fallback: 'Daemon default', options: [] },
     'compose-executor': { title: 'Execution model', placeholder: 'Search or type a selector', free: true, fallback: 'omp smol role', options: [] },
@@ -3015,8 +3017,11 @@ const S = {
   }
   // A card supplies its own directory and tmux session, and ompsdk runs no tmux session.
   function showSheetTarget(c, engine) {
+    const jcode = engine === 'jcode';
     $('#compose-cwd-pair').hidden = Boolean(c);
-    $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk';
+    $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk' || jcode;
+    // jcode runs one mode, goal. Its routes carry their own effort and no executor.
+    if (jcode) for (const b of $('#compose-mode').children) b.hidden = b.dataset.value !== 'goal';
   }
   // The tasks the sheet offers. A finding's answers already decide, question by question, what to
   // investigate, so its sheet drops Investigate.
@@ -3057,9 +3062,9 @@ const S = {
     S.sheetCardId = c ? c.id : null;
     if (c) {
       const d = draft(c),
-        // An ompsdk card preselects ompsdk, which lets the brief continue its session. Every other
-        // card keeps the engine last picked in the sheet.
-        engine = ompsdkOf(c) ? 'ompsdk' : S.sheetEngine,
+        // An ompsdk or jcode card preselects its engine, which lets the brief continue its
+        // session. Every other card keeps the engine last picked in the sheet.
+        engine = ompsdkOf(c) ? 'ompsdk' : jcodeOf(c) ? 'jcode' : S.sheetEngine,
         // Default names the daemon's engine. A move between those two keeps the model list.
         daemon = PICKERS['compose-engine'].fallback,
         same = (field.value || daemon) === (engine || daemon);

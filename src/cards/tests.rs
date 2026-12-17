@@ -3390,7 +3390,7 @@ fn pane_closed_from_its_card_is_not_audited() {
         let mut tracker = Tracker::default();
         tracker.tick(&db);
         let (card, _) = db.card("done:%12:a1").unwrap().unwrap();
-        let closed = close(&db, &card, None);
+        let closed = close(&db, &card, &Launch::default(), None);
         assert_eq!(current_swipe(&db, &card.id).reason.as_deref(), Some("closed %12"));
         fs::write(root.join("tmux-missing-pane"), b"").unwrap();
         tracker.tick(&db);
@@ -5803,12 +5803,12 @@ fn close_kills_source_pane_and_failed_kill_keeps_card_queued() {
         db.insert_card(&kept).unwrap();
         db.insert_card(&closed).unwrap();
         fs::write(root.join("tmux-fail-kill"), "").unwrap();
-        let failed = close(&db, &kept, None);
+        let failed = close(&db, &kept, &Launch::default(), None);
         let kept_queued = db.card(&kept.id).unwrap().unwrap().1.is_none();
         fs::remove_file(root.join("tmux-fail-kill")).unwrap();
-        let result = close(&db, &closed, Some("thanks"));
+        let result = close(&db, &closed, &Launch::default(), Some("thanks"));
         let swipe = current_swipe(&db, &closed.id);
-        let repeat = close(&db, &closed, None);
+        let repeat = close(&db, &closed, &Launch::default(), None);
         let log = fs::read_to_string(root.join("tmux.log")).unwrap();
         assert!(failed.is_err() && kept_queued && result.is_ok() && repeat.is_err());
         assert_eq!(swipe.action, "done");
@@ -5925,7 +5925,7 @@ fn pane_actions_wait_for_the_action_in_flight() {
                         false,
                     )
                 }),
-                scope.spawn(|| close(&db, &closed, None)),
+                scope.spawn(|| close(&db, &closed, &Launch::default(), None)),
             ];
             thread::sleep(Duration::from_millis(300));
             let acknowledged_early = db.card(&acknowledged.id).unwrap().unwrap().1.is_some();
@@ -5966,8 +5966,8 @@ fn close_acknowledges_when_pane_is_already_gone() {
         db.insert_card(&gone).unwrap();
         db.insert_card(&paneless).unwrap();
         fs::write(root.join("tmux-gone-pane"), "").unwrap();
-        let gone_result = close(&db, &gone, Some("noted"));
-        let paneless_result = close(&db, &paneless, None);
+        let gone_result = close(&db, &gone, &Launch::default(), Some("noted"));
+        let paneless_result = close(&db, &paneless, &Launch::default(), None);
         let gone_swipe = current_swipe(&db, &gone.id);
         let paneless_swipe = current_swipe(&db, &paneless.id);
         let queue = db.queue(events::now_ms()).unwrap();
@@ -6025,11 +6025,11 @@ fn close_acknowledges_a_stale_card_without_killing_the_replacement_omp() {
                 .count()
         };
 
-        assert_eq!(close(&db, &stale, Some("noted")), Ok(()));
+        assert_eq!(close(&db, &stale, &Launch::default(), Some("noted")), Ok(()));
         // The breadcrumb now names the session that runs in the pane.
         map_transcript(&root, "/dev/pts/12", &current);
-        assert_eq!(close(&db, &reloaded, None), Ok(()));
-        assert_eq!(close(&db, &unbound, None), Ok(()));
+        assert_eq!(close(&db, &reloaded, &Launch::default(), None), Ok(()));
+        assert_eq!(close(&db, &unbound, &Launch::default(), None), Ok(()));
         assert_eq!(kills(), 0, "a card of another session killed the pane");
         for card in [&stale, &reloaded, &unbound] {
             let swipe = current_swipe(&db, &card.id);
@@ -6038,7 +6038,7 @@ fn close_acknowledges_a_stale_card_without_killing_the_replacement_omp() {
         }
         assert_eq!(current_swipe(&db, &stale.id).note.as_deref(), Some("noted"));
 
-        assert_eq!(close(&db, &own, None), Ok(()));
+        assert_eq!(close(&db, &own, &Launch::default(), None), Ok(()));
         assert_eq!(kills(), 1);
         assert_eq!(current_swipe(&db, &own.id).reason.as_deref(), Some("closed %12"));
         assert!(db.queue(events::now_ms()).unwrap().is_empty());
@@ -10147,7 +10147,7 @@ fn ompsdk_reloaded_cli_child() {
         let state: Value = serde_json::from_str(&fs::read_to_string(root.join("ompsdk-sessions.json")).unwrap()).unwrap();
         state["sessions"][0]["loaded"] == false && state["sessions"][0]["closing"] == false
     });
-    super::close(&db, &card, None).unwrap();
+    super::close(&db, &card, &Launch::default(), None).unwrap();
     assert!(!ompsdk_track::tracked(&db, "sid-1"));
     let copy = reload_ompsdk_card(&db, &card);
     ompsdk_track::open_cli(&db, &copy, "sid-1", &launch).unwrap();
@@ -10182,7 +10182,7 @@ fn ompsdk_reloaded_dispatch_child() {
         let state: Value = serde_json::from_str(&fs::read_to_string(root.join("ompsdk-sessions.json")).unwrap()).unwrap();
         state["sessions"][0]["loaded"] == false && state["sessions"][0]["closing"] == false
     });
-    super::close(&db, &card, None).unwrap();
+    super::close(&db, &card, &Launch::default(), None).unwrap();
     let copy = reload_ompsdk_card(&db, &card);
     let next = ompsdk_brief(&root, "next.md", "SCENARIO plain");
     fs::write(home.join("lease-held"), "").unwrap();
@@ -10514,7 +10514,7 @@ fn ompsdk_close_returns_at_once_and_the_poll_releases_the_session_after_a_wait()
         "session/close",
         "ompsdk: restarted: session/close unanswered 600 s",
     );
-    close(&db, &card, None).unwrap();
+    close(&db, &card, &Launch::default(), None).unwrap();
     assert_eq!(
         fake.count("session/close"),
         0,

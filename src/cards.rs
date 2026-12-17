@@ -3,6 +3,7 @@
 
 use crate::db::Db;
 use crate::events::{self, AnswerReq, Card, CardOption, CardQuestion, Kind, Source, Star, Swipe};
+use crate::jcode;
 use crate::omp::{self, PaneState};
 use crate::ompsdk;
 use crate::tmux;
@@ -15,8 +16,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub(crate) mod draft;
+mod jcode_track;
 mod ompsdk_track;
 
+pub use jcode_track::Memo as JcodeMemo;
 pub use ompsdk_track::Memo as OmpsdkMemo;
 
 /// Remembers each pane's last state so only transitions produce cards.
@@ -994,7 +997,7 @@ pub fn dispatch(
         db,
         dispatch_brief(card, start, task, note),
     )?;
-    let pane = launch_brief(db, card, launch, &path, start, image, new_window, None)?;
+    let pane = launch_brief(db, card, launch, &path, start, image, new_window, None, task == Task::Investigate)?;
     let label = launch_label(start, task);
     let recorded = if matches!(card.kind, Kind::Ask | Kind::Plan) {
         let doing = match start {
@@ -1038,7 +1041,7 @@ pub fn dispatch(
 /// leaves the card queued. Reason `closed %N`. A card with no pane, whose pane tmux no longer
 /// finds, or whose pane no longer runs the card's session is acknowledged exactly like a plain
 /// ack, because nothing of the card's is left to close.
-pub fn close(db: &Db, card: &Card, note: Option<&str>) -> Result<(), String> {
+pub fn close(db: &Db, card: &Card, launch: &Launch, note: Option<&str>) -> Result<(), String> {
     let target_mutex = target_lock(db, card);
     let _target_guard = target_mutex.as_ref().map(|mutex| mutex.lock().unwrap());
     let answer_lock = db.answer_lock(&card.id);
@@ -1052,6 +1055,9 @@ pub fn close(db: &Db, card: &Card, note: Option<&str>) -> Result<(), String> {
     }
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::close(db, card, sid, note);
+    }
+    if let Some(sid) = jcode::session_id(card) {
+        return jcode_track::close(db, card, sid, launch, note);
     }
     let reason = match card.source.pane.as_deref() {
         Some(pane) if pane_runs_session(card, pane)? => match tmux::kill_pane(pane) {
@@ -1113,7 +1119,7 @@ fn report_request(db: &Db) -> Result<String, String> {
 
 /// Type the request for the final report into the card's waiting pane and resolve the card.
 pub fn request_report(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
-    if ompsdk::session_id(card).is_none() && card.source.pane.is_none() {
+    if ompsdk::session_id(card).is_none() && jcode::session_id(card).is_none() && card.source.pane.is_none() {
         return Err("card has no pane".to_owned());
     }
     let target_mutex = target_lock(db, card);
@@ -1129,6 +1135,9 @@ pub fn request_report(db: &Db, card: &Card, launch: &Launch) -> Result<(), Strin
     }
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::request_report(db, card, sid, launch);
+    }
+    if let Some(sid) = jcode::session_id(card) {
+        return jcode_track::request_report(db, card, sid, launch);
     }
     ask_for_report(db, card)?;
     let pane = card.source.pane.as_deref().unwrap_or_default();
@@ -1148,6 +1157,9 @@ pub fn open_cli(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
     let swipe = db.card(&card.id).map_err(|error| error.to_string())?.and_then(|(_, swipe)| swipe);
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
+    }
+    if let Some(sid) = jcode::session_id(card) {
+        return jcode_track::open_cli(db, card, sid, launch);
     }
     let sid = ompsdk::session_id(card).ok_or_else(|| "card has no ompsdk session".to_owned())?;
     ompsdk_track::open_cli(db, card, sid, launch)
@@ -1268,6 +1280,17 @@ fn launch_text(
         let title = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
         return ompsdk_track::launch_new(db, launch, cwd, &path, start, image, title);
     }
+    // jcode takes its model and effort from its own catalog. omp's flags and plan roles do not
+    // apply to it, and a plan-into start has no jcode meaning.
+    if launch.engine == Engine::Jcode {
+        if matches!(start, Start::PlanInto(..)) {
+            return Err("jcode has no plan-into start".to_owned());
+        }
+        model_selector(launch.model.as_deref())?;
+        let path = write_brief(db, brief())?;
+        let title = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
+        return jcode_track::launch_new(db, launch, cwd, &path, start, image, title, false);
+    }
     // Validate before writing the brief so a bad choice leaves nothing behind.
     launch_flags(launch.model.as_deref(), launch.thinking.as_deref())?;
     if let Start::PlanInto(executor, effort) = start {
@@ -1340,7 +1363,12 @@ fn launch_brief(
     image: Option<&Upload>,
     new_window: bool,
     mut image_may_be_handed_off: Option<&mut bool>,
+    read_only: bool,
 ) -> Result<String, String> {
+    if launch.engine == Engine::Jcode {
+        mark_image_handoff(image, &mut image_may_be_handed_off);
+        return jcode_track::launch_brief(db, card, launch, brief, start, image, read_only);
+    }
     if launch.engine == Engine::Ompsdk {
         mark_image_handoff(image, &mut image_may_be_handed_off);
         return ompsdk_track::launch_brief(db, card, launch, brief, start, image);
@@ -3118,7 +3146,17 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
     if !card.answerable {
         return Err("plan card is not answerable".to_owned());
     }
-    let engine = if ompsdk::session_id(card).is_some() { Engine::Ompsdk } else { Engine::Omp };
+    let engine = if jcode::session_id(card).is_some() {
+        Engine::Jcode
+    } else if ompsdk::session_id(card).is_some() {
+        Engine::Ompsdk
+    } else {
+        Engine::Omp
+    };
+    // jcode's v1 API has no plan approval handshake. Its cards hide the plan shortcuts.
+    if engine == Engine::Jcode {
+        return Err("jcode has no plan approval".to_owned());
+    }
     // omp's Plan Review slider lists roles only, so its execution model keeps the role's level.
     if engine == Engine::Omp && req.executor_thinking.is_some() {
         return Err("an omp plan review keeps the role's own thinking level".to_owned());
@@ -3374,6 +3412,7 @@ fn answer_finding(
         swipe.as_ref(),
         start,
         (index, req.note.as_deref(), &label),
+        task == Task::Investigate,
         || finding_brief(card, option, req.note.as_deref(), start, task),
     )?;
     // A request that names no mode or task keeps the option label as the reply card's Task.
@@ -3406,6 +3445,7 @@ fn finding_pane_for_answer(
     swipe: Option<&Swipe>,
     start: Start,
     (option, note, label): (usize, Option<&str>, &str),
+    read_only: bool,
     brief: impl FnOnce() -> String,
 ) -> Result<String, String> {
     // ompsdk sessions have no tmux pane to find or tag.
@@ -3426,7 +3466,17 @@ fn finding_pane_for_answer(
         (pane, true)
     } else {
         let path = write_brief(db, brief())?;
-        let pane = launch_brief(db, card, launch, &path, start, image, false, Some(image_may_be_handed_off))?;
+        let pane = launch_brief(
+            db,
+            card,
+            launch,
+            &path,
+            start,
+            image,
+            false,
+            Some(image_may_be_handed_off),
+            read_only,
+        )?;
         let pending = record_pending_finding_pane(db, &card.id, option, note, &pane, label);
         if !no_pane {
             tmux::tag_finding_pane(&pane, &card.id, option, note, label)
@@ -3508,6 +3558,7 @@ fn answer_finding_questions(
             swipe,
             start,
             (card.options.len(), Some(identity.as_str()), &label),
+            task == Task::Investigate,
             || finding_answers_brief(card, &decisions, req.note.as_deref(), start, task),
         )?;
         record_swipe(
@@ -4045,13 +4096,25 @@ pub const THINKING_LEVELS: &[&str] = &["auto", "off", "minimal", "low", "medium"
 /// tmux session new windows open in when neither the request nor `serve --session` names one.
 pub const DEFAULT_SESSION: &str = "triage";
 
-/// The harness a launched session runs in. It is omp in a tmux window or ompsdk through its daemon.
+/// The harness a launched session runs in. It is omp in a tmux window, ompsdk through its
+/// daemon, or jcode through its harness API socket.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Engine {
     #[default]
     Omp,
     /// An omp session the ompsdk daemon runs, driven over ACP.
     Ompsdk,
+    /// A jcode session the jcode daemon runs, driven over its harness API.
+    Jcode,
+}
+
+/// Model choices jcode's daemon exposes for the launch's socket, as selector and display name
+/// pairs for the shared pickers.
+pub fn jcode_models(launch: &Launch) -> Vec<(String, String)> {
+    jcode_track::models(launch)
+        .into_iter()
+        .map(|model| (model.selector, model.name))
+        .collect()
 }
 
 impl Engine {
@@ -4059,6 +4122,7 @@ impl Engine {
         match name {
             "omp" => Some(Self::Omp),
             "ompsdk" => Some(Self::Ompsdk),
+            "jcode" => Some(Self::Jcode),
             _ => None,
         }
     }
@@ -4067,6 +4131,7 @@ impl Engine {
         match self {
             Self::Omp => "omp",
             Self::Ompsdk => "ompsdk",
+            Self::Jcode => "jcode",
         }
     }
 }
@@ -4082,8 +4147,9 @@ pub struct Launch {
     /// Execution model a plan-into start hands its approved plan to when the launch names none.
     pub executor: Option<String>,
     pub engine: Engine,
-    /// The ompsdk daemon's socket, which the ompsdk engine's sessions run through.
     pub ompsdk_socket: Option<PathBuf>,
+    /// The jcode bridge's socket, which the jcode engine's sessions run through.
+    pub jcode_socket: Option<PathBuf>,
 }
 
 /// Trim an omp model selector and refuse shell characters. A blank selector means unset.

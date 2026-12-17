@@ -37,6 +37,9 @@ A status without a tone is stored as (LABEL), so its tone is nil.")
 (defconst triage-card--ompsdk-uri-prefix "ompsdk://session/"
   "URI prefix of a card that belongs to an ompsdk session.")
 
+(defconst triage-card--jcode-uri-prefix "jcode://session/"
+  "URI prefix of a card that belongs to a jcode session.")
+
 (defun triage-card--nonempty-p (value)
   "Return non-nil when VALUE is a non-empty string."
   (and (stringp value) (not (string-empty-p value))))
@@ -167,17 +170,22 @@ Port of cardStatus and legacyStatus in ui/app.js."
   "Return the ompsdk session id of CARD, or nil when it has none."
   (triage-card--session-id card "ompsdk" triage-card--ompsdk-uri-prefix))
 
+(defun triage-card-jcode-id (card)
+  "Return the jcode session id of CARD, or nil when it has none."
+  (triage-card--session-id card "jcode" triage-card--jcode-uri-prefix))
+
 (defun triage-card-pane (card)
   "Return the pane that CARD came from, or nil.
-An ompsdk card names its pane as ompsdk:ID."
+An ompsdk card names its pane as ompsdk:ID, and a jcode card as jcode:ID."
   (or (alist-get 'pane (alist-get 'source card))
-      (let ((id (triage-card-ompsdk-id card)))
-        (and id (concat "ompsdk:" id)))))
+      (let ((id (or (triage-card-ompsdk-id card) (triage-card-jcode-id card))))
+        (and id (concat (if (triage-card-jcode-id card) "jcode:" "ompsdk:") id)))))
 
 (defun triage-card-shown-pane (card)
   "Return the pane of CARD that Peek and Jump can show, or nil.
-An ompsdk session runs inside the daemon, so it has no pane to show."
-  (and (not (triage-card-ompsdk-id card)) (triage-card-pane card)))
+An ompsdk or jcode session runs inside the daemon, so it has no pane to show."
+  (and (not (or (triage-card-ompsdk-id card) (triage-card-jcode-id card)))
+       (triage-card-pane card)))
 
 (defun triage-card-answerable-p (card)
   "Return non-nil when CARD can be answered in this client.

@@ -1,0 +1,18 @@
+[Unit]
+Description=Triage jcode harness API bridge connection
+
+[Service]
+ExecStart=%h/.local/bin/jcode --quiet --no-update --no-selfdev api-bridge --stdio
+Environment=PATH=%h/.local/bin:%h/.bun/bin:/usr/local/bin:/usr/bin
+Environment=JCODE_RUNTIME_DIR=%t
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# The bridge starts the shared jcode daemon, which outlives this connection.
+# A control-group kill would take the daemon and every other client's tools
+# with it, so this template alone stops only its own process. The daemon can
+# stay in an inactive instance's cgroup until it exits on its own.
+KillMode=process
+
+[Install]
+WantedBy=default.target

@@ -16,6 +16,8 @@ pub struct AppState {
     pub tracker: Mutex<Tracker>,
     /// The ompsdk poll's memory, apart from `tracker` so its calls wait without blocking the inbox poll.
     pub ompsdk: Mutex<crate::cards::OmpsdkMemo>,
+    /// The jcode poll's memory, kept apart for the same reason.
+    pub jcode: Mutex<crate::cards::JcodeMemo>,
     /// Where and how triage launches omp sessions, from `triage serve` flags.
     pub launch: crate::cards::Launch,
     /// Host names accepted besides loopback, from `serve --allow-host`.
@@ -536,7 +538,12 @@ fn apply_launch_choices(
         launch.model = Some(model.to_owned());
     }
     if let Some(thinking) = thinking.map(str::trim).filter(|thinking| !thinking.is_empty()) {
-        if !crate::cards::THINKING_LEVELS.contains(&thinking) {
+        // jcode's efforts belong to its models and providers. The daemon checks the choice.
+        if launch.engine == crate::cards::Engine::Jcode {
+            if thinking.len() > 32 || !thinking.chars().all(|c| c.is_ascii_lowercase() || c == '-' || c.is_ascii_digit()) {
+                return Err(format!("invalid jcode effort {thinking}"));
+            }
+        } else if !crate::cards::THINKING_LEVELS.contains(&thinking) {
             return Err(format!("unknown thinking level {thinking}"));
         }
         launch.thinking = Some(thinking.to_owned());
@@ -751,7 +758,8 @@ async fn close(
     request: Option<axum::Json<CardNoteRequest>>,
 ) -> axum::response::Response {
     let note = request.and_then(|request| request.0.note).filter(|note| !note.trim().is_empty());
-    card_action(state, id, move |db, card| crate::cards::close(db, &card, note.as_deref())).await
+    let launch = state.launch.clone();
+    card_action(state, id, move |db, card| crate::cards::close(db, &card, &launch, note.as_deref())).await
 }
 async fn request_report(
     State(state): State<Arc<AppState>>,
@@ -1120,18 +1128,38 @@ async fn models(
         },
         None => state.launch.engine,
     };
-    // Never waits for the load. Before the first snapshot, both lists are empty.
-    let catalog = MODELS.try_read().map(|slot| slot.clone()).unwrap_or_default();
-    let body = serde_json::json!({
-        "engine": engine.name(),
-        "models": catalog.models,
-        "execution_models": catalog.execution_models,
-        "thinking": crate::cards::THINKING_LEVELS,
-        "default_mode": crate::cards::DEFAULT_MODE,
-        "default": state.launch.model,
-        "default_thinking": state.launch.thinking,
-        "default_executor": state.launch.executor,
-    });
+    // omp's catalog never waits for jcode, and jcode's daemon is queried only when asked.
+    let body = if engine == crate::cards::Engine::Jcode {
+        let launch = state.launch.clone();
+        let models = tokio::task::spawn_blocking(move || crate::cards::jcode_models(&launch))
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(selector, name)| Model { selector, name, level: None })
+            .collect::<Vec<_>>();
+        serde_json::json!({
+            "engine": engine.name(),
+            "models": models,
+            "execution_models": [],
+            "thinking": [],
+            "default_mode": "goal",
+            "default": state.launch.model,
+            "default_thinking": state.launch.thinking,
+            "default_executor": null,
+        })
+    } else {
+        let catalog = MODELS.try_read().map(|slot| slot.clone()).unwrap_or_default();
+        serde_json::json!({
+            "engine": engine.name(),
+            "models": catalog.models,
+            "execution_models": catalog.execution_models,
+            "thinking": crate::cards::THINKING_LEVELS,
+            "default_mode": crate::cards::DEFAULT_MODE,
+            "default": state.launch.model,
+            "default_thinking": state.launch.thinking,
+            "default_executor": state.launch.executor,
+        })
+    };
     axum::Json(body).into_response()
 }
 
@@ -1821,6 +1849,25 @@ pub async fn serve(
             .await;
             if let Ok(Ok(Some(version))) = result {
                 let _ = ompsdk_state.bus.send(version);
+            }
+        }
+    });
+    let jcode_state = Arc::clone(&state);
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            let state = Arc::clone(&jcode_state);
+            let result = tokio::task::spawn_blocking(move || {
+                let mut memo = state.jcode.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let written = memo.tick(&state.db, &state.launch).written;
+                drop(memo);
+                if written > 0 { state.db.version().map(Some) } else { Ok(None) }
+            })
+            .await;
+            if let Ok(Ok(Some(version))) = result {
+                let _ = jcode_state.bus.send(version);
             }
         }
     });
