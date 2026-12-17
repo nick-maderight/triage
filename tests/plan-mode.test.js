@@ -548,7 +548,7 @@ test('plan picker loads cycle roles without replacing the general model catalog'
       PICKERS: pickers,
       modelLoad: 0,
       S: { cards: [], sheetCardId: null },
-      $: () => ({ value: '' }),
+      $: (selector) => (selector === '#compose-mode' ? { children: [] } : { value: '' }),
       pickerOption: (value, label, hint) => ({ value, label, hint }),
       api: async () => data,
       refreshPicker() {},
@@ -592,7 +592,10 @@ test('the session sheet lists the models of the engine its Engine field picks', 
       PICKERS: pickers,
       modelLoad: 0,
       S: { cards: [], sheetCardId: null },
-      $: (selector) => ({ value: selector === '#compose-engine' ? 'ompsdk' : '' }),
+      $: (selector) =>
+        selector === '#compose-mode'
+          ? { children: [] }
+          : { value: selector === '#compose-engine' ? 'ompsdk' : '' },
       pickerOption: (value, label, hint) => ({ value, label, hint }),
       api: async (path) => {
         requested.push(path);
@@ -669,7 +672,7 @@ test('a catalog that answers late never fills the model field of another engine'
       PICKERS: pickers,
       modelLoad: 0,
       S: { cards: [], sheetCardId: null },
-      $: (selector) => (fields[selector] ??= { value: '' }),
+      $: (selector) => (selector === '#compose-mode' ? { children: [] } : (fields[selector] ??= { value: '' })),
       pickerOption: (value, label, hint) => ({ value, label, hint }),
       // The ompsdk catalog answers only when the test says so, the way a timing-out bridge holds
       // one while the sheet moves on.

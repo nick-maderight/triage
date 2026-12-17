@@ -113,7 +113,8 @@ pub struct RuntimeInfo {
 impl Client {
     /// Connect to `socket` and finish the version handshake.
     pub fn connect(socket: &Path) -> Result<Client, String> {
-        let stream = UnixStream::connect(socket).map_err(|error| format!("could not reach jcode: {error}"))?;
+        let stream = UnixStream::connect(socket)
+            .map_err(|error| format!("could not reach jcode at {}: {error}", socket.display()))?;
         stream.set_write_timeout(Some(WRITE_TIMEOUT)).map_err(|error| format!("jcode: {error}"))?;
         let reader = BufReader::new(stream.try_clone().map_err(|error| format!("jcode: {error}"))?);
         let link = Arc::new(Link {
