@@ -1101,16 +1101,27 @@ fn pane_runs_session(card: &Card, id: &str) -> Result<bool, String> {
 /// session that had no brief meets triage there for the first time.
 const REPORT_FORMAT_INTRO: &str = "# Triage report format\n\nTriage is the inbox that tracks this session. It shows your last reply as a card. That card needs a final report in the shape below. A session that got no brief reads \"the brief\" and \"the card\" as what the user asked for in this session.\n\n";
 
+/// Write the format file beside the database when its text is not current. The daemon calls
+/// this at startup, because a session started outside triage reads the file with no request.
+pub fn write_report_format(db: &Db) -> Result<PathBuf, String> {
+    let path = db.path().with_file_name("report-format.md");
+    // An in-memory database has no directory to write beside. It writes nothing.
+    if db.path() == Path::new(":memory:") {
+        return Ok(path);
+    }
+    let format = format!("{REPORT_FORMAT_INTRO}{ENVOY_STATUS_CONTRACT}{REPORT_STEP}");
+    if fs::read_to_string(&path).ok().as_deref() != Some(format.as_str()) {
+        fs::write(&path, format).map_err(|error| format!("report format: {error}"))?;
+    }
+    Ok(path)
+}
+
 /// The one line triage sends a session that owes a final report. The format sits in a file
 /// beside the database, where the session reads it, which leaves a single line in the user's
 /// pane instead of the rules. That line asks for nothing ahead of the report, because a
 /// sentence ahead of the status line stops the reply from counting as a report.
 fn report_request(db: &Db) -> Result<String, String> {
-    let path = db.path().with_file_name("report-format.md");
-    let format = format!("{REPORT_FORMAT_INTRO}{ENVOY_STATUS_CONTRACT}{REPORT_STEP}");
-    if fs::read_to_string(&path).ok().as_deref() != Some(format.as_str()) {
-        fs::write(&path, format).map_err(|error| format!("report format: {error}"))?;
-    }
+    let path = write_report_format(db)?;
     Ok(format!(
         "Triage, the inbox that tracks this session, needs a final report. Finish any open part of the task first, then reply with the report and put nothing ahead of it. Its first line is the `ENVOY_STATUS` line and its format is at {}.",
         path.display()

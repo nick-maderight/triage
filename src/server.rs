@@ -1802,6 +1802,9 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     eprintln!("triage: listening on {}", listener.local_addr()?);
+    if let Err(error) = crate::cards::write_report_format(&state.db) {
+        eprintln!("triage: {error}");
+    }
     std::sync::LazyLock::force(&MODELS_LOAD);
     let poll_state = Arc::clone(&state);
     tokio::spawn(async move {
