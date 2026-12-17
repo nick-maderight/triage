@@ -695,6 +695,10 @@ main {
   font-size: 12px;
   line-height: 1.5;
 }
+/* A section with no label gives its text the label's column. */
+.block.bare {
+  display: block;
+}
 .block-content > .md {
   max-width: 70ch;
   line-height: 1.6;
@@ -1895,6 +1899,10 @@ dialog.picker::backdrop {
     top: -3px;
     right: -12px;
     margin: 0;
+  }
+  /* A reply with no label keeps the heading row, which holds Copy. */
+  .block.bare .report-wrap {
+    padding-top: 22px;
   }
   /* The final reply scrolls with the card instead of in a box of its own. */
   .body {

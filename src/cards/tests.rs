@@ -4066,7 +4066,7 @@ fn invalid_status_word_still_queues_a_card() {
             written == 1
                 && card
                     .as_ref()
-                    .is_some_and(|card| card.title == "**ENVOY_STATUS: done**"
+                    .is_some_and(|card| card.title == "ENVOY_STATUS: done"
                         && card.level.as_deref() == Some("info")),
             "queue: {card:?}"
         );

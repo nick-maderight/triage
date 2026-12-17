@@ -955,21 +955,24 @@ const S = {
   const clampable = (label, card) =>
     !(label === 'Situation' && card.questions?.length && card.questions[draft(card).step]?.star) &&
     (label === 'Situation' || label === 'Task' || label === 'Plan' || label === 'Report');
+  // The final reply and a note with no action above it show no label. Screen readers keep it.
+  const BARE = ['Reply', 'Note'];
   function block(c, label, ...kids) {
     const content = kids.filter(Boolean);
     if (!content.length) return null;
     const id = ident(label.toLowerCase(), c),
       key = `${c.id}:${label}`,
       clamp = clampable(label, c),
+      bare = BARE.includes(label),
       open = S.openBlocks.has(key);
     return h(
       'section',
       {
-        class: `block${label === 'Action' ? ' action-block' : ''}${clamp ? ' clamp' : ''}${open ? ' open' : ''}`,
+        class: `block${label === 'Action' || label === 'Note' ? ' action-block' : ''}${bare ? ' bare' : ''}${clamp ? ' clamp' : ''}${open ? ' open' : ''}`,
         'data-od-id': ident(`block-${label.toLowerCase()}`, c),
         'aria-labelledby': id,
       },
-      h('h3', { id }, label),
+      h('h3', { id, class: bare ? 'sr-only' : null }, label),
       h('div', { class: 'block-content', id: `${id}-content` }, ...content),
       clamp &&
         h(
@@ -1080,7 +1083,7 @@ const S = {
         'div',
         {
           class: 'body md',
-          id: ident('reply', c),
+          id: ident('reply-text', c),
           'data-od-id': ident('reply-body', c),
           tabindex: '0',
           'aria-label': 'Final reply',
@@ -1515,19 +1518,19 @@ const S = {
     if (changed) cls.push('enter', ...(S.direction < 0 ? ['back'] : []));
     if (busy) cls.push('pending');
     if (S.shakeId === c.id) cls.push('shake');
-    const result = [prose(star.result)];
-    if (c.kind === 'info' && c.body != null) result.push(report(c));
-    // Only plans carry their own text as the body. An info body is the final reply under Result.
+    // Only plans carry their own text as the body. An info body is the final reply, which
+    // follows the card's title under no STAR label.
     // An ask's STAR task repeats its question, which the title already shows.
     const evidence = [
         block(c, 'Situation', prose(star.situation)),
         c.kind === 'plan' && block(c, 'Plan', prose(c.body)),
         star.task !== c.title && block(c, 'Task', prose(star.task)),
-        block(c, 'Result', ...result),
+        block(c, 'Result', prose(star.result)),
+        c.kind === 'info' && c.body != null && block(c, 'Reply', report(c)),
       ].filter(Boolean),
       action = block(
         c,
-        'Action',
+        c.kind === 'info' && !star.action ? 'Note' : 'Action',
         prose(star.action),
         optionsView(c),
         noteRow(c),
