@@ -2886,6 +2886,8 @@ const S = {
   }
 
   function sheetMode(mode) {
+    // jcode runs one mode, whatever was picked on another engine.
+    if (($('#compose-engine').value || PICKERS['compose-engine'].fallback) === 'jcode') return 'goal';
     return mode || PICKERS['compose-model'].data?.default_mode || 'plan-into';
   }
 
@@ -3027,7 +3029,7 @@ const S = {
     $('#compose-cwd-pair').hidden = Boolean(c);
     $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk' || jcode;
     // jcode runs one mode, goal. Its routes carry their own effort and no executor.
-    if (jcode) for (const b of $('#compose-mode').children) b.hidden = b.dataset.value !== 'goal';
+    for (const b of $('#compose-mode').children) b.hidden = jcode && b.dataset.value !== 'goal';
   }
   // The tasks the sheet offers. A finding's answers already decide, question by question, what to
   // investigate, so its sheet drops Investigate.

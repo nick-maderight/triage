@@ -188,13 +188,14 @@ jcode speaks one mode, goal, so its sheets list that row only."
 
 (defun triage-launch--effective-mode ()
   "Return the mode shown by the sheet.
-An unpicked mode is the default mode of the sheet engine's catalog, Plan into
-before a catalog loads."
+An unpicked mode is the default mode of the sheet engine's catalog.  Before a
+catalog loads it is Plan into, or Goal on jcode, which offers Goal only."
   (or (triage-launch--valid triage-launch--mode (triage-launch--offered-modes))
       (let ((default (alist-get 'default_mode
                                 (triage-launch--cached-catalog triage-launch--engine))))
         (triage-launch--valid default (triage-launch--offered-modes)))
-      "plan-into"))
+      (triage-launch--valid "plan-into" (triage-launch--offered-modes))
+      "goal"))
 
 (defun triage-launch--with-catalog (engine fn)
   "Call FN with the model catalog for ENGINE, loading it asynchronously if needed."

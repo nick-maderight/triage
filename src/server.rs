@@ -524,7 +524,8 @@ async fn answer(
     .await
 }
 
-/// Engines share omp selectors. Switching keeps the daemon's model and thinking level.
+/// omp and ompsdk share selectors, so a switch between them keeps the daemon's model and
+/// thinking level. jcode names its own routes and efforts, so a switch to or from it drops both.
 fn apply_launch_choices(
     launch: &mut crate::cards::Launch,
     engine: Option<&str>,
@@ -532,7 +533,12 @@ fn apply_launch_choices(
     thinking: Option<&str>,
 ) -> Result<(), String> {
     if let Some(engine) = engine.map(str::trim).filter(|engine| !engine.is_empty()) {
-        launch.engine = crate::cards::Engine::parse(engine).ok_or_else(|| format!("unknown engine {engine}"))?;
+        let engine = crate::cards::Engine::parse(engine).ok_or_else(|| format!("unknown engine {engine}"))?;
+        if !engine.shares_selectors(launch.engine) {
+            launch.model = None;
+            launch.thinking = None;
+        }
+        launch.engine = engine;
     }
     if let Some(model) = crate::cards::model_selector(model)? {
         launch.model = Some(model.to_owned());
@@ -1128,6 +1134,12 @@ async fn models(
         },
         None => state.launch.engine,
     };
+    // The daemon's model and level are selectors of its own engine family.
+    let (default, default_thinking) = if engine.shares_selectors(state.launch.engine) {
+        (state.launch.model.as_deref(), state.launch.thinking.as_deref())
+    } else {
+        (None, None)
+    };
     // omp's catalog never waits for jcode, and jcode's daemon is queried only when asked.
     let body = if engine == crate::cards::Engine::Jcode {
         let launch = state.launch.clone();
@@ -1142,9 +1154,9 @@ async fn models(
             "models": models,
             "execution_models": [],
             "thinking": [],
-            "default_mode": "goal",
-            "default": state.launch.model,
-            "default_thinking": state.launch.thinking,
+            "default_mode": engine.default_mode(),
+            "default": default,
+            "default_thinking": default_thinking,
             "default_executor": null,
         })
     } else {
@@ -1154,9 +1166,9 @@ async fn models(
             "models": catalog.models,
             "execution_models": catalog.execution_models,
             "thinking": crate::cards::THINKING_LEVELS,
-            "default_mode": crate::cards::DEFAULT_MODE,
-            "default": state.launch.model,
-            "default_thinking": state.launch.thinking,
+            "default_mode": engine.default_mode(),
+            "default": default,
+            "default_thinking": default_thinking,
             "default_executor": state.launch.executor,
         })
     };

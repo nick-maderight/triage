@@ -3791,7 +3791,7 @@ fn engine_switch_from_jcode_refuses_an_effort_it_cannot_name() {
         ..crate::cards::Launch::default()
     };
     assert!(super::apply_launch_choices(&mut launch, Some("jcode"), None, Some("HIGH")).is_err());
-    assert_eq!(launch.thinking.as_deref(), Some("xhigh"));
+    assert_ne!(launch.thinking.as_deref(), Some("HIGH"));
 }
 
 

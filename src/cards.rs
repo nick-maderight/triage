@@ -849,19 +849,25 @@ pub enum Start<'a> {
     PlanInto(Option<&'a str>, Option<&'a str>),
 }
 
-/// The mode of a launch that names none, on every engine.
+/// The mode of a launch that names none, on omp and ompsdk.
 pub const DEFAULT_MODE: &str = "plan-into";
 
 impl<'a> Start<'a> {
-    /// Read the `mode` of every launch route. A missing mode is `DEFAULT_MODE`. A plan-into
-    /// start that names no execution model takes the launch's `executor`.
+    /// Read the `mode` of every launch route. A missing mode is the engine's default, Goal on
+    /// jcode and `DEFAULT_MODE` elsewhere. jcode accepts Goal only. A plan-into start that names
+    /// no execution model takes the launch's `executor`.
     pub fn parse(
         mode: Option<&str>,
         launch: &'a Launch,
         executor: Option<&'a str>,
         executor_thinking: Option<&'a str>,
     ) -> Result<Self, String> {
-        let start = match mode.unwrap_or(DEFAULT_MODE) {
+        let mode = mode.unwrap_or(launch.engine.default_mode());
+        // jcode speaks Goal only, on every launch route.
+        if launch.engine == Engine::Jcode && matches!(mode, "plan" | "plan-into") {
+            return Err(format!("jcode has no {mode} start"));
+        }
+        let start = match mode {
             "goal" => Self::Goal,
             "plan" => Self::Plan,
             "plan-into" => {
@@ -1292,11 +1298,8 @@ fn launch_text(
         return ompsdk_track::launch_new(db, launch, cwd, &path, start, image, title);
     }
     // jcode takes its model and effort from its own catalog. omp's flags and plan roles do not
-    // apply to it, and a plan-into start has no jcode meaning.
+    // apply to it.
     if launch.engine == Engine::Jcode {
-        if matches!(start, Start::PlanInto(..)) {
-            return Err("jcode has no plan-into start".to_owned());
-        }
         model_selector(launch.model.as_deref())?;
         let path = write_brief(db, brief())?;
         let title = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
@@ -4228,6 +4231,19 @@ impl Engine {
             Self::Omp => "omp",
             Self::Ompsdk => "ompsdk",
             Self::Jcode => "jcode",
+        }
+    }
+    /// True when two engines use the same model selector space. omp and ompsdk share
+    /// selectors. jcode uses its own routes and efforts.
+    pub fn shares_selectors(self, other: Self) -> bool {
+        (self == Self::Jcode) == (other == Self::Jcode)
+    }
+    /// The default start mode for this engine.
+    pub fn default_mode(self) -> &'static str {
+        if self == Self::Jcode {
+            "goal"
+        } else {
+            DEFAULT_MODE
         }
     }
 }
