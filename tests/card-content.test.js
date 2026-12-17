@@ -134,6 +134,29 @@ test('an info card shows its final reply once, under no STAR label, and never as
   assert.equal(findNodes(stray, (item) => item.tag === 'img' || item.props?.class === 'card-images-block').length, 0);
 });
 
+test('a card names the engine that ran its session, and a producer card names none', () => {
+  const { facts } = cardContext(
+      {},
+      { stamp: (value) => value, chip: (kind) => node('span', 'chip', kind) },
+      ['facts', 'sourceName', 'age'],
+    ),
+    engine = (card) => {
+      const view = facts({ kind: 'info', created_ms: 1, ...card }),
+        fact = findNodes(view, (item) => item.props.class === 'fact fact-engine')[0];
+      return fact ? fact.children.map(textOf) : null;
+    },
+    session = (uri) => ({ uri, label: 'Deploy check', cwd: '/srv/app' });
+
+  assert.deepEqual(engine({ engine: 'ompsdk', source: session('ompsdk://session/s1') }), ['Engine', 'ompsdk']);
+  assert.deepEqual(engine({ engine: 'jcode', source: session('jcode://session/s1') }), ['Engine', 'jcode']);
+  assert.deepEqual(
+    engine({ source: { ...session('tmux://pane/%7'), pane: '%7', target: 'work:1.0' } }),
+    ['Engine', 'omp'],
+    'a pane card stores no engine and runs on omp',
+  );
+  assert.equal(engine({ kind: 'finding', source: session('autorules://backup') }), null, 'a producer card ran no session');
+});
+
 test('a session report states its outcome above a title without the status prefix', () => {
   const { titleRow } = cardContext({}, { stepTitle: () => '' }, ['titleRow']),
     head = (card) => {

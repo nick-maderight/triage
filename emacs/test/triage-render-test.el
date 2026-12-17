@@ -118,6 +118,29 @@
         (should (cl-some (lambda (line) (string-prefix-p heading line)) lines)))
       (should-not (cl-some (lambda (line) (string-prefix-p "Result ─" line)) lines)))))
 
+(ert-deftest triage-render-test-facts-name-the-engine ()
+  "The facts name the harness of a session card, and none for a producer card."
+  (let ((engine (lambda (card)
+                  (let ((text (string-join
+                               (triage-render-test--draw
+                                `((id . "e1") (kind . "info") (priority . 3)
+                                  (title . "Deploy check") ,@card))
+                               "\n")))
+                    (and (string-match "Engine \\([a-z]+\\)" text)
+                         (match-string 1 text))))))
+    (should (equal (funcall engine '((engine . "ompsdk")
+                                     (source . ((uri . "ompsdk://session/s1") (cwd . "/srv/p")))))
+                   "ompsdk"))
+    (should (equal (funcall engine '((engine . "jcode")
+                                     (source . ((uri . "jcode://session/s1") (cwd . "/srv/p")))))
+                   "jcode"))
+    ;; A pane card stores no engine and runs on omp.
+    (should (equal (funcall engine '((source . ((uri . "tmux://pane/%1") (pane . "%1")
+                                                (target . "work:1.0") (cwd . "/srv/p")))))
+                   "omp"))
+    ;; A producer's card ran no session.
+    (should-not (funcall engine '((source . ((uri . "autorules://backup") (cwd . "/srv/p"))))))))
+
 (ert-deftest triage-render-test-info-body-drops-repeated-title ()
   "An info body that opens with the card title as a heading starts below it."
   (should (equal (triage-render--untitled "# Backup report\n\n## Summary\n" "Backup report")
