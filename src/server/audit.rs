@@ -74,7 +74,9 @@ async fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
 }
 
 pub(super) async fn start(state: Arc<AppState>) -> io::Result<()> {
-    let (lock, listener) = bind(state.db.path()).await?;
+    let db = state.db.path();
+    if db == Path::new(":memory:") || db.as_os_str().is_empty() { return Ok(()); }
+    let (lock, listener) = bind(db).await?;
     tokio::spawn(async move {
         let _lock = lock;
         loop {
