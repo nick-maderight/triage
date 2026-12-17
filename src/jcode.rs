@@ -5,7 +5,7 @@
 
 use crate::events::Card;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -81,6 +81,8 @@ struct Link {
     next: AtomicU64,
     open: AtomicBool,
     pending: Mutex<HashMap<u64, mpsc::Sender<Result<Value, String>>>>,
+    /// User-message request ids whose acceptance arrives as a `message_accepted` event.
+    awaited: Mutex<VecDeque<u64>>,
     session: Mutex<Session>,
 }
 
@@ -122,6 +124,7 @@ impl Client {
             next: AtomicU64::new(1),
             open: AtomicBool::new(true),
             pending: Mutex::new(HashMap::new()),
+            awaited: Mutex::new(VecDeque::new()),
             session: Mutex::new(Session::default()),
         });
         let read_link = Arc::clone(&link);
@@ -146,6 +149,12 @@ impl Client {
 
     /// Send one request and wait for its reply.
     fn call(&self, request: Value) -> Result<Value, String> {
+        self.exchange(request, false)
+    }
+
+    /// Send `request` and wait for the reply, or for `message_accepted` when the harness answers
+    /// that event instead of a request reply.
+    fn exchange(&self, request: Value, await_accept: bool) -> Result<Value, String> {
         if !self.open() {
             return Err("jcode connection closed".to_owned());
         }
@@ -156,24 +165,35 @@ impl Client {
         let (tx, rx) = mpsc::channel();
         self.link.pending.lock().unwrap_or_else(|poison| poison.into_inner()).insert(id, tx);
         let line = format!("{frame}\n");
-        let written = self
-            .link
-            .writer
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .write_all(line.as_bytes());
+        let written = {
+            let mut writer = self.link.writer.lock().unwrap_or_else(|poison| poison.into_inner());
+            if await_accept {
+                self.link.awaited.lock().unwrap_or_else(|poison| poison.into_inner()).push_back(id);
+            }
+            writer.write_all(line.as_bytes())
+        };
         if let Err(error) = written {
-            self.link.pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
+            self.forget(id);
             self.link.open.store(false, Ordering::SeqCst);
             return Err(format!("jcode write failed: {error}"));
         }
         match rx.recv_timeout(CALL_TIMEOUT) {
             Ok(reply) => reply,
             Err(_) => {
-                self.link.pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
+                self.forget(id);
                 Err(format!("jcode {} timed out", frame["req"].as_str().unwrap_or("call")))
             }
         }
+    }
+
+    /// Drop the waiter for `id` after a failed write or timeout.
+    fn forget(&self, id: u64) {
+        self.link.pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
+        self.link
+            .awaited
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .retain(|pending| *pending != id);
     }
 
     /// Create a session in `cwd` and attach to it. A read-only session is for an investigation
@@ -210,14 +230,18 @@ impl Client {
     /// Send a prompt. `images` are MIME type and base64 pairs.
     pub fn send(&self, sid: &str, text: &str, images: &[(String, String)], no_reply: bool) -> Result<(), String> {
         let images: Vec<Value> = images.iter().map(|(mime, data)| json!([mime, data])).collect();
-        self.call(json!({
+        let request = json!({
             "req": "send_message",
             "session_id": sid,
             "content": text,
             "images": images,
             "no_reply": no_reply,
-        }))
-        .map(|_| ())
+        });
+        if no_reply {
+            self.call(request).map(|_| ())
+        } else {
+            self.exchange(request, true).map(|_| ())
+        }
     }
 
     /// The session's history.
@@ -332,6 +356,10 @@ impl Link {
 
     fn route(&self, frame: Value) {
         if let Some(id) = frame.get("reply_to").and_then(Value::as_u64) {
+            self.awaited
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .retain(|pending| *pending != id);
             let waiter = self.pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
             if let Some(waiter) = waiter {
                 let reply = if frame["ev"] == "error" {
@@ -360,6 +388,14 @@ impl Link {
             "message_accepted" => {
                 session.turn = Turn::Running;
                 session.status = "running".to_owned();
+                let id = self.awaited.lock().unwrap_or_else(|poison| poison.into_inner()).pop_front();
+                drop(session);
+                if let Some(id) = id
+                    && let Some(waiter) =
+                        self.pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id)
+                {
+                    let _ = waiter.send(Ok(frame.clone()));
+                }
             }
             "turn_stopped" => {
                 session.error = Some(frame["message"].as_str().unwrap_or_default().to_owned());
