@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 pub(crate) mod draft;
 mod jcode_track;
 mod ompsdk_track;
+pub(crate) use ompsdk_track::run_audit;
 
 pub use jcode_track::Memo as JcodeMemo;
 pub use ompsdk_track::Memo as OmpsdkMemo;
