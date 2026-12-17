@@ -841,7 +841,7 @@ fn shortcut_dictionary(dictionary: &serde_json::Value) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn models_refuse_the_retired_dsh_engine() {
+async fn models_offer_dsh_its_two_phases_and_no_omp_selectors() {
     let directory = TestDir::new("triage-models-dsh");
     let daemon_state = state(Db::open(&directory.0.join("triage.sqlite")).unwrap(), None);
     let response = super::models(
@@ -849,7 +849,14 @@ async fn models_refuse_the_retired_dsh_engine() {
         axum::extract::Query(super::ModelsQuery { engine: Some("dsh".to_owned()) }),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["engine"], "dsh");
+    assert_eq!(json["models"][0]["selector"], "magpie-planner");
+    assert_eq!(json["execution_models"][0]["selector"], "magpie-execution");
+    assert_eq!(json["default_mode"], "plan-into");
+    assert_eq!(json["default"], "magpie-planner");
 }
 
 #[tokio::test]
@@ -2600,6 +2607,72 @@ esac
         response.body.is_null() || response.body.get("error").is_none(),
         "{:?}",
         response.body
+    );
+    server.abort();
+}
+
+// `dispatch-new` opens a session of its own even when the request leaves `new_window` unset.
+// A waiting source pane never receives the brief.
+#[cfg(unix)]
+#[tokio::test]
+async fn dispatch_new_route_opens_a_window_even_without_new_window() {
+    if run_with_fake_tmux_child(
+        "server::tests::dispatch_new_route_opens_a_window_even_without_new_window",
+    ) {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmux = PathBuf::from(std::env::var_os("PATH").unwrap()).join("tmux");
+    std::fs::write(
+        &tmux,
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$TRIAGE_BUGHUNT_1792294661_TMUX_LOG.args"
+case "$1" in
+list-panes) printf '%%12\tπ > session\tomp\t/dev/pts/12\tsession:1.0\t/tmp\tsession\t80\t24\t0\t\n' ;;
+new-window) printf '%%42\n' ;;
+capture-pane) printf '────────────────\n' ;;
+esac
+"#,
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&tmux).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&tmux, permissions).unwrap();
+
+    let directory = TestDir::new("triage-dispatch-new-route");
+    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+    let mut card = test_plan_card("%12");
+    card.id = "info-dispatch-new".to_owned();
+    card.kind = Kind::Info;
+    card.star = crate::events::Star {
+        action: "Add both as read collaborators.".to_owned(),
+        ..crate::events::Star::default()
+    };
+    card.options = vec![crate::events::CardOption {
+        label: "Acknowledge".to_owned(),
+        ..crate::events::CardOption::default()
+    }];
+    db.insert_card(&card).unwrap();
+    let (address, server) = start_http_server(state(db, None)).await;
+    let response = http_request(
+        address,
+        "POST",
+        &format!("/v1/cards/{}/dispatch-new", card.id),
+        r#"{"mode":"goal","task":"act"}"#,
+    )
+    .await;
+    let mut args = std::env::var_os("TRIAGE_BUGHUNT_1792294661_TMUX_LOG").unwrap();
+    args.push(".args");
+    let log = std::fs::read_to_string(args).unwrap();
+    assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
+    assert!(
+        log.lines().any(|line| line.starts_with("new-window ")),
+        "dispatch-new opened no window: {log}"
+    );
+    assert!(
+        !log.lines().any(|line| line.starts_with("send-keys ")),
+        "dispatch-new typed the brief into the waiting pane: {log}"
     );
     server.abort();
 }

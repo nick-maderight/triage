@@ -183,6 +183,8 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/cards/{id}/skip", axum::routing::post(skip))
         .route("/v1/cards/{id}/later", axum::routing::post(later))
         .route("/v1/cards/{id}/dispatch", axum::routing::post(dispatch))
+        .route("/v1/cards/{id}/next-prompt", axum::routing::post(next_prompt))
+        .route("/v1/cards/{id}/dispatch-new", axum::routing::post(dispatch_new))
         .route("/v1/cards/{id}/report", axum::routing::post(request_report))
         .route("/v1/cards/{id}/restore", axum::routing::post(restore))
         .route("/v1/cards/{id}/cli", axum::routing::post(open_cli))
@@ -482,12 +484,7 @@ async fn answer(
         answer.executor.as_deref(),
         answer.executor_thinking.as_deref(),
     )
-    .and_then(|start| match start {
-        crate::cards::Start::PlanInto(executor, effort) => {
-            crate::cards::plan_into_choices(executor, effort)
-        }
-        _ => Ok(()),
-    });
+    .and_then(|start| check_start(&launch, answer.mode.as_deref(), start, answer.executor_thinking.as_deref()));
     if let Err(error) = checked {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }
@@ -553,6 +550,37 @@ fn apply_launch_choices(
             return Err(format!("unknown thinking level {thinking}"));
         }
         launch.thinking = Some(thinking.to_owned());
+    }
+    Ok(())
+}
+
+/// Check a parsed start against the engine that runs it. dsh pins its own routes and efforts,
+/// and its choices are checked here for every caller, clients and direct API alike.
+fn check_start(
+    launch: &crate::cards::Launch,
+    mode: Option<&str>,
+    start: crate::cards::Start<'_>,
+    executor_thinking: Option<&str>,
+) -> Result<(), String> {
+    match start {
+        crate::cards::Start::PlanInto(executor, effort) => {
+            crate::cards::plan_into_choices(executor, effort)?;
+        }
+        _ => {}
+    }
+    if launch.engine == crate::cards::Engine::Dsh {
+        let mode = mode.unwrap_or(launch.engine.default_mode());
+        let executor = match start {
+            crate::cards::Start::PlanInto(executor, _) => executor,
+            _ => None,
+        };
+        crate::cards::dsh_launch_choices(
+            mode,
+            launch.model.as_deref(),
+            launch.thinking.as_deref(),
+            executor,
+            executor_thinking,
+        )?;
     }
     Ok(())
 }
@@ -676,6 +704,15 @@ async fn dispatch(
     request: Option<axum::Json<DispatchRequest>>,
 ) -> axum::response::Response {
     let request = request.map(|request| request.0).unwrap_or_default();
+    dispatch_with(state, id, request).await
+}
+
+/// Launch the card's brief from a parsed dispatch request.
+async fn dispatch_with(
+    state: Arc<AppState>,
+    id: String,
+    request: DispatchRequest,
+) -> axum::response::Response {
     let task = match request.task.as_deref() {
         None => crate::cards::Task::Investigate,
         Some(task) => match crate::cards::Task::parse(task) {
@@ -698,12 +735,7 @@ async fn dispatch(
         request.executor.as_deref(),
         request.executor_thinking.as_deref(),
     )
-    .and_then(|start| match start {
-        crate::cards::Start::PlanInto(executor, effort) => {
-            crate::cards::plan_into_choices(executor, effort)
-        }
-        _ => Ok(()),
-    });
+    .and_then(|start| check_start(&launch, request.mode.as_deref(), start, request.executor_thinking.as_deref()));
     if let Err(error) = checked {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }
@@ -736,6 +768,32 @@ async fn dispatch(
         )
     })
     .await
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct NextPromptRequest {
+    text: String,
+}
+
+/// Send the submitted text to the card's own session. The server picks the destination from the
+/// card, and the request names none.
+async fn next_prompt(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    axum::Json(request): axum::Json<NextPromptRequest>,
+) -> axum::response::Response {
+    card_action(state, id, move |db, card| crate::cards::next_prompt(db, &card, &request.text)).await
+}
+
+/// Start a fresh session for the card. It never resumes the card's own session.
+async fn dispatch_new(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    request: Option<axum::Json<DispatchRequest>>,
+) -> axum::response::Response {
+    let mut request = request.map(|request| request.0).unwrap_or_default();
+    request.new_window = true;
+    dispatch_with(state, id, request).await
 }
 
 /// Save a request's image under the daemon's `uploads/`, or the 400 to answer with.
@@ -1134,12 +1192,29 @@ async fn models(
         },
         None => state.launch.engine,
     };
-    // The daemon's model and level are selectors of its own engine family.
-    let (default, default_thinking) = if engine.shares_selectors(state.launch.engine) {
+    // The daemon's model and level are selectors of its own engine family. dsh pins its own
+    // routes and efforts, and no daemon selector carries over to it.
+    let (default, default_thinking) = if engine != crate::cards::Engine::Dsh
+        && engine.shares_selectors(state.launch.engine)
+    {
         (state.launch.model.as_deref(), state.launch.thinking.as_deref())
     } else {
         (None, None)
     };
+    if engine == crate::cards::Engine::Dsh {
+        let route = |selector: &str| Model { selector: selector.to_owned(), name: selector.to_owned(), level: None };
+        let body = serde_json::json!({
+            "engine": engine.name(),
+            "models": [route(crate::cards::PLANNER_ROUTE)],
+            "execution_models": [route(crate::cards::EXECUTION_ROUTE)],
+            "thinking": [crate::cards::PLANNER_EFFORT, crate::cards::EXECUTION_EFFORT],
+            "default_mode": engine.default_mode(),
+            "default": crate::cards::PLANNER_ROUTE,
+            "default_thinking": crate::cards::PLANNER_EFFORT,
+            "default_executor": crate::cards::EXECUTION_ROUTE,
+        });
+        return axum::Json(body).into_response();
+    }
     // omp's catalog never waits for jcode, and jcode's daemon is queried only when asked.
     let body = if engine == crate::cards::Engine::Jcode {
         let launch = state.launch.clone();
@@ -1237,12 +1312,7 @@ async fn start_session(
         request.executor.as_deref(),
         request.executor_thinking.as_deref(),
     )
-    .and_then(|start| match start {
-        crate::cards::Start::PlanInto(executor, effort) => {
-            crate::cards::plan_into_choices(executor, effort)
-        }
-        _ => Ok(()),
-    });
+    .and_then(|start| check_start(&launch, request.mode.as_deref(), start, request.executor_thinking.as_deref()));
     if let Err(error) = checked {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }

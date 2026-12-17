@@ -188,14 +188,14 @@ test('a card opens the sheet with its context and dispatches in a new window', a
   assert.equal(ui.mode(), 'goal');
   assert.equal(ui.task(), 'act');
   const sent = await ui.launch();
-  assert.equal(sent.url, '/v1/cards/report/dispatch');
-  assert.deepEqual(plain(sent.body), { mode: 'goal', task: 'act', note: null, engine: null, model: null, thinking: null, new_window: true });
+  assert.equal(sent.url, '/v1/cards/report/dispatch-new');
+  assert.deepEqual(plain(sent.body), { mode: 'goal', task: 'act', note: null, engine: null, model: null, thinking: null });
   assert.equal(ui.context.draft(report).note, '', 'an empty Instruction is no card note');
 
-  // Dispatch from the same card keeps its own behavior and asks for no new window.
+  // Dispatch from the same card goes to the same route, which always starts a new session.
   ui.state.cards.push(report);
   ui.context.openSheet(report, 'goal', 'investigate');
-  assert.equal((await ui.launch()).body.new_window, false);
+  assert.equal('new_window' in (await ui.launch()).body, false);
 });
 
 // A touch screen raises its keyboard for a focused text field, and the keyboard covers the
@@ -451,6 +451,5 @@ test('an attached image rides a card dispatch', async () => {
     model: null,
     thinking: null,
     image,
-    new_window: false,
   });
 });

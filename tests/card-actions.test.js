@@ -51,8 +51,8 @@ const calls = [],
     draft: () => ({ step: 0 }),
     noteValue: () => null,
     $: (selector) => (selector === '#note' ? { focus: () => calls.push(['focus note']) } : null),
-    openSheet: (card, mode, task, { newWindow = false } = {}) =>
-      calls.push(['dispatch', card.id, mode, task, newWindow ? 'own session' : 'card session']),
+    openSheet: (card, mode, task) => calls.push(['dispatch', card.id, mode, task]),
+    openPrompt: (card) => calls.push(['prompt', card.id]),
     act: (card, verb, body) => calls.push([verb, card.id, ...(body?.minutes ? [body.minutes] : [])]),
     openContext: (id) => calls.push(['context', id]),
     openPeek: (card) => calls.push(['peek', card.id]),
@@ -118,22 +118,22 @@ const SHAPES = {
 // The buttons each card shows, in order, each with its key. `*` marks the primary, which Enter
 // runs. A card without one answers Enter with its recommended option.
 const REST = ['Skip s', 'Context t', 'Later l'],
-  PROMPT = ['Dispatch d', 'Acknowledge & close C', ...REST],
+  PROMPT = ['Dispatch new session d', 'Send next prompt m', 'Acknowledge & close C', ...REST],
   REPLY = ['Acknowledge a', ...REST],
-  STEP = ['*Plan next step p', 'Dispatch d', 'Do next step D'];
+  STEP = (pane) => ['*Plan next step p', 'Dispatch new session d', ...(pane ? ['Send next prompt m'] : []), 'Do next step D'];
 const DOCKS = {
   ask: [...PROMPT, 'Peek v', 'Jump J'],
   'ask with questions': [...PROMPT, 'Peek v', 'Jump J'],
   'read-only ask': ['*Peek v', ...PROMPT, 'Jump J'],
   plan: [...PROMPT, 'Peek v', 'Jump J'],
-  finding: ['Dispatch d', ...REST],
-  'finding with questions': ['Dispatch d', ...REST],
-  reply: ['*Acknowledge & close C', 'Dispatch d', ...REPLY, 'Peek v', 'Jump J'],
-  'report with an open step': [...STEP, 'Acknowledge & close C', ...REPLY, 'Peek v', 'Jump J'],
-  'reply without a final report': ['*Acknowledge & close C', 'Dispatch d', 'Request final report r', ...REPLY, 'Peek v', 'Jump J'],
-  'ended session': ['*Acknowledge & close C', 'Dispatch d', 'Restore run R', ...REPLY, 'Peek v', 'Jump J'],
-  notice: ['*Acknowledge a', 'Dispatch d', ...REST],
-  'notice with an open step': [...STEP, ...REPLY],
+  finding: ['Dispatch new session d', ...REST],
+  'finding with questions': ['Dispatch new session d', ...REST],
+  reply: ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', ...REPLY, 'Peek v', 'Jump J'],
+  'report with an open step': [...STEP(true), 'Acknowledge & close C', ...REPLY, 'Peek v', 'Jump J'],
+  'reply without a final report': ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Request final report r', ...REPLY, 'Peek v', 'Jump J'],
+  'ended session': ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Restore run R', ...REPLY, 'Peek v', 'Jump J'],
+  notice: ['*Acknowledge a', 'Dispatch new session d', ...REST],
+  'notice with an open step': [...STEP(false), ...REPLY],
 };
 // Keys that work without a button. Every card takes the other Dispatch modes and the Note
 // field. The rest work only on the shapes listed beside them.
@@ -147,7 +147,8 @@ const KEYS_WITHOUT_BUTTON = ['p', 'f', 'A', 'P', 'n'],
 // Pinned on purpose, because a key that moves makes the user relearn it.
 const KEYS = {
   plan: 'p',
-  dispatch: 'd',
+  dispatchNew: 'd',
+  nextPrompt: 'm',
   fix: 'f',
   act: 'A',
   planInto: 'P',
@@ -240,16 +241,16 @@ test('each key keeps one meaning on every card', () => {
   // Dispatch opens in the card's session. A report's open step starts a session of its own.
   const launches = { d: ['', 'investigate'], f: ['', 'fix'], A: ['', 'act'], p: ['plan', 'act'], P: ['plan-into', 'act'] };
   for (const [key, [mode, task]] of Object.entries(launches))
-    assert.deepEqual(press(finding, key), [`dispatch finding ${mode} ${task} card session`]);
-  assert.deepEqual(press(report, 'p'), ['dispatch done:%6:entry plan act own session']);
-  assert.deepEqual(press(report, 'D'), ['dispatch done:%6:entry goal act own session']);
-  assert.deepEqual(press(report, 'd'), ['dispatch done:%6:entry  investigate card session']);
+    assert.deepEqual(press(finding, key), [`dispatch finding ${mode} ${task}`]);
+  assert.deepEqual(press(report, 'p'), ['dispatch done:%6:entry plan act']);
+  assert.deepEqual(press(report, 'D'), ['dispatch done:%6:entry goal act']);
+  assert.deepEqual(press(report, 'd'), ['dispatch done:%6:entry  investigate']);
   assert.deepEqual(press(reply, 'w'), ['copy done:%5:entry']);
   assert.deepEqual(press(SHAPES.plan, 'e'), ['picker plan-executor']);
 });
 
 test('Dispatch advertises the mode keys that have no button of their own', () => {
-  const shortcuts = (card) => buttonsOf(card).find((item) => item.label === 'Dispatch').shortcuts;
+  const shortcuts = (card) => buttonsOf(card).find((item) => item.label === 'Dispatch new session').shortcuts;
   assert.equal(shortcuts(SHAPES.finding), 'd f A p P');
   assert.equal(shortcuts(SHAPES['report with an open step']), 'd f A P', 'p belongs to Plan next step there');
 });

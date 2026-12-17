@@ -3,6 +3,7 @@
 
 mod cards;
 mod client;
+mod dsh;
 mod db;
 mod events;
 mod jcode;
@@ -57,6 +58,9 @@ enum Commands {
         /// [default: $XDG_RUNTIME_DIR/triage-jcode-api.sock]
         #[arg(long)]
         jcode_socket: Option<PathBuf>,
+        /// The dsh launcher the dsh engine runs for each phase. It defaults to dsh on PATH.
+        #[arg(long, default_value = "dsh")]
+        dsh_bin: PathBuf,
     },
     Emit {
         #[arg(default_value = "-")]
@@ -101,15 +105,20 @@ fn main() {
 async fn run() -> Result<(), String> {
     match Cli::parse().command {
         Commands::Draft(args) => cards::draft::run(args),
-        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, ompsdk_socket, jcode_socket } => {
+        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, ompsdk_socket, jcode_socket, dsh_bin } => {
             // Validate before opening the DB so a bad flag exits 1 before anything is created.
-            // omp's flags and thinking levels do not apply to jcode, which discovers its own.
-            if engine != cards::Engine::Jcode {
+            // omp's flags and thinking levels do not apply to jcode, which discovers its own,
+            // or to dsh, which pins a route and effort per phase.
+            if engine == cards::Engine::Dsh {
+                cards::dsh_launch_choices(engine.default_mode(), model.as_deref(), thinking.as_deref(), None, None)?;
+            } else if engine != cards::Engine::Jcode {
                 cards::launch_flags(model.as_deref(), thinking.as_deref())?;
             } else {
                 cards::model_selector(model.as_deref())?;
             }
-            cards::model_selector(executor.as_deref())?;
+            if engine != cards::Engine::Dsh {
+                cards::model_selector(executor.as_deref())?;
+            }
             let path = match db {
                 Some(path) => path,
                 None => default_db_path()?,
@@ -118,6 +127,8 @@ async fn run() -> Result<(), String> {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
             let db = db::Db::open(&path).map_err(|error| error.to_string())?;
+            // A dsh turn that a restart cut off is marked interrupted. Nothing repeats it.
+            cards::dsh_recover(&path)?;
             let tracker = cards::Tracker::from_db(&db).map_err(|error| error.to_string())?;
             let (bus, _) = tokio::sync::broadcast::channel(64);
             let state = std::sync::Arc::new(server::AppState {
@@ -134,6 +145,7 @@ async fn run() -> Result<(), String> {
                     engine,
                     ompsdk_socket: Some(ompsdk_socket.unwrap_or_else(ompsdk::default_socket)),
                     jcode_socket,
+                    dsh_bin: Some(dsh_bin),
                 },
                 allowed_hosts: allow_hosts,
             });

@@ -39,6 +39,8 @@ A status without a tone is stored as (LABEL), so its tone is nil.")
 
 (defconst triage-card--jcode-uri-prefix "jcode://session/"
   "URI prefix of a card that belongs to a jcode session.")
+(defconst triage-card--dsh-uri-prefix "dsh://session/"
+  "URI prefix of a card that belongs to a dsh session.")
 
 (defun triage-card--nonempty-p (value)
   "Return non-nil when VALUE is a non-empty string."
@@ -174,17 +176,28 @@ Port of cardStatus and legacyStatus in ui/app.js."
   "Return the jcode session id of CARD, or nil when it has none."
   (triage-card--session-id card "jcode" triage-card--jcode-uri-prefix))
 
+(defun triage-card-dsh-id (card)
+  "Return the dsh session id of CARD, or nil when it has none."
+  (triage-card--session-id card "dsh" triage-card--dsh-uri-prefix))
+
 (defun triage-card-pane (card)
   "Return the pane that CARD came from, or nil.
-An ompsdk card names its pane as ompsdk:ID, and a jcode card as jcode:ID."
+An ompsdk card names its pane as ompsdk:ID, a jcode card as jcode:ID, and
+a dsh card as dsh:ID."
   (or (alist-get 'pane (alist-get 'source card))
-      (let ((id (or (triage-card-ompsdk-id card) (triage-card-jcode-id card))))
-        (and id (concat (if (triage-card-jcode-id card) "jcode:" "ompsdk:") id)))))
+      (let ((id (or (triage-card-ompsdk-id card) (triage-card-jcode-id card)
+                    (triage-card-dsh-id card))))
+        (and id (concat (cond ((triage-card-jcode-id card) "jcode:")
+                              ((triage-card-dsh-id card) "dsh:")
+                              (t "ompsdk:"))
+                         id)))))
 
 (defun triage-card-shown-pane (card)
   "Return the pane of CARD that Peek and Jump can show, or nil.
-An ompsdk or jcode session runs inside the daemon, so it has no pane to show."
-  (and (not (or (triage-card-ompsdk-id card) (triage-card-jcode-id card)))
+An ompsdk, jcode or dsh session runs inside the daemon, so it has no pane
+to show."
+  (and (not (or (triage-card-ompsdk-id card) (triage-card-jcode-id card)
+                (triage-card-dsh-id card)))
        (triage-card-pane card)))
 
 (defun triage-card-answerable-p (card)
@@ -428,8 +441,8 @@ Port resultMessage from ui/app.js."
                                               (alist-get 'option body)))
                   "answer")
               title))
-     ((or (equal verb "dispatch")
-          (and (equal verb "answer") answers (equal kind "finding")))
+    ((or (member verb '("dispatch" "dispatch-new"))
+         (and (equal verb "answer") answers (equal kind "finding")))
       (format "%s · %s"
               (triage-card--acting-verb (alist-get 'mode body) (alist-get 'task body))
               title))
@@ -461,8 +474,11 @@ Port resultMessage from ui/app.js."
    (list 'plan :key "p"
          :label (lambda (card) (and (triage-card-has-step-p card) "Plan next step"))
          :command 'triage-inbox-plan)
-   (list 'dispatch :key "d" :label "Dispatch"
-         :command 'triage-inbox-dispatch)
+   (list 'dispatch-new :key "d" :label "Dispatch new session"
+         :command 'triage-inbox-dispatch-new)
+   (list 'next-prompt :key "m" :label "Send next prompt"
+         :offered (lambda (card _step) (triage-card-pane card))
+         :command 'triage-inbox-next-prompt)
    (list 'fix :key "f" :command 'triage-inbox-fix)
    (list 'act :key "A" :command 'triage-inbox-act)
    (list 'plan-into :key "P" :command 'triage-inbox-plan-into)

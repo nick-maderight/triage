@@ -147,6 +147,26 @@ try {
 </form>
 <p class="send-hint" id="compose-hint" aria-live="polite" data-od-id="compose-hint"></p>
 </dialog>
+<dialog id="prompt" class="modal" aria-labelledby="prompt-title" data-od-id="prompt-sheet">
+<header class="sheet-head" data-od-id="prompt-header">
+<h2 id="prompt-title" data-od-id="prompt-title">Send next prompt</h2>
+<button type="button" class="btn ghost" data-close data-od-id="prompt-close">Close <kbd class="hint" aria-hidden="true">Esc</kbd></button>
+</header>
+<form class="compose" id="prompt-form" tabindex="-1" data-od-id="prompt-form">
+<div class="sheet-context" id="prompt-context" data-od-id="prompt-context">
+<span class="sheet-context-title" id="prompt-context-title" data-od-id="prompt-context-title"></span>
+<span class="sheet-context-source" id="prompt-context-source" data-od-id="prompt-context-source"></span>
+</div>
+<div class="compose-text" data-od-id="prompt-text-wrap">
+<label for="prompt-text" id="prompt-label" data-od-id="prompt-label">Prompt</label>
+<textarea class="field" id="prompt-text" rows="4" autocomplete="off" placeholder="Type the next prompt for this session" data-od-id="prompt-text"></textarea>
+</div>
+<div class="compose-actions" id="prompt-actions" data-od-id="prompt-actions">
+<button type="submit" class="btn primary" id="prompt-send" data-od-id="prompt-send">Send</button>
+</div>
+</form>
+<p class="send-hint" id="prompt-hint" aria-live="polite" data-od-id="prompt-hint"></p>
+</dialog>
 <dialog id="picker" class="picker" aria-labelledby="picker-title" data-od-id="picker">
 <header class="sheet-head" data-od-id="picker-header">
 <h2 id="picker-title" data-od-id="picker-title">Choose</h2>
@@ -186,8 +206,9 @@ try {
 <dt><kbd>a</kbd></dt><dd>Acknowledge</dd>
 <dt><kbd>C</kbd></dt><dd>Acknowledge and close the card's session, which exits omp and closes its tmux pane</dd>
 <dt><kbd>p</kbd></dt><dd>Plan next step, or the session sheet with Plan preselected</dd>
-<dt><kbd>D</kbd></dt><dd>Do next step, the session sheet with Goal and Act preselected in a window of its own</dd>
-<dt><kbd>d</kbd></dt><dd>Dispatch, the session sheet with Investigate preselected</dd>
+<dt><kbd>D</kbd></dt><dd>Do next step, the session sheet with Goal and Act preselected in a session of its own</dd>
+<dt><kbd>d</kbd></dt><dd>Dispatch new session, the session sheet with this card as context and Investigate preselected</dd>
+<dt><kbd>m</kbd></dt><dd>Send next prompt to this card's own session</dd>
 <dt><kbd>f</kbd></dt><dd>The session sheet with Fix preselected</dd>
 <dt><kbd>A</kbd></dt><dd>The session sheet with Act preselected</dd>
 <dt><kbd>P</kbd></dt><dd>The session sheet with Plan into preselected</dd>

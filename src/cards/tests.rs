@@ -4817,6 +4817,66 @@ fn new_window_dispatch_opens_a_window_instead_of_the_waiting_pane() {
     );
 }
 
+// The next prompt reaches the card's own waiting pane as the submitted text alone. No brief file
+// is named, and a blank or command-prefixed text never reaches the pane.
+#[cfg(unix)]
+#[test]
+fn next_prompt_sends_only_the_submitted_text_to_the_waiting_pane() {
+    if let Some(root) = child_root("next_prompt_sends_only_the_submitted_text_to_the_waiting_pane") {
+        fs::write(root.join("tmux-waiting"), "").unwrap();
+        fs::write(root.join("tmux-idle-screen"), "").unwrap();
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let info = info_card("done:%12:report", "%12");
+        db.insert_card(&info).unwrap();
+        let text = "line one\n  indented: café 名前\tend";
+        let result = next_prompt(&db, &info, text);
+        let swipe = current_swipe(&db, &info.id);
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
+        assert!(
+            result.is_ok()
+                && swipe.reason.as_deref() == Some("prompted %12")
+                && keys.contains("café 名前")
+                && !keys.contains("Read the brief at ")
+                && new_window_count(&root) == 0
+        );
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "next_prompt_sends_only_the_submitted_text_to_the_waiting_pane",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn next_prompt_refuses_blank_and_command_text_without_touching_the_pane() {
+    if let Some(root) = child_root("next_prompt_refuses_blank_and_command_text_without_touching_the_pane") {
+        fs::write(root.join("tmux-waiting"), "").unwrap();
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let info = info_card("done:%12:report", "%12");
+        db.insert_card(&info).unwrap();
+        let blank = next_prompt(&db, &info, "   \n ");
+        let command = next_prompt(&db, &info, "/quit");
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
+        assert!(blank.is_err() && command.is_err() && keys.is_empty());
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "next_prompt_refuses_blank_and_command_text_without_touching_the_pane",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
 // A pane with an open Plan Review reads as waiting, where a typed brief would run as the
 // overlay's keys. The dispatch opens a window instead. The plan card stays deferred because its
 // review is still waiting for an answer.
@@ -6400,6 +6460,29 @@ fn a_launch_without_a_mode_plans_into_the_daemon_executor() {
         Ok(Start::PlanInto(Some("@smol"), None))
     );
     assert_eq!(Start::parse(Some("plan"), &daemon, None, None), Ok(Start::Plan));
+}
+
+#[test]
+fn dsh_start_runs_goal_and_plan_into_but_refuses_a_standalone_plan() {
+    let dsh = Launch {
+        engine: Engine::Dsh,
+        ..Launch::default()
+    };
+    assert_eq!(Start::parse(Some("goal"), &dsh, None, None), Ok(Start::Goal));
+    assert_eq!(
+        Start::parse(Some("plan-into"), &dsh, Some("@smol"), None),
+        Ok(Start::PlanInto(Some("@smol"), None))
+    );
+    // An omp executor on the launch never stands in for dsh's pinned one.
+    let with_executor = Launch { executor: Some("@big".to_owned()), ..dsh.clone() };
+    assert_eq!(
+        Start::parse(Some("plan-into"), &with_executor, None, None),
+        Ok(Start::PlanInto(None, None))
+    );
+    assert_eq!(
+        Start::parse(Some("plan"), &dsh, None, None),
+        Err("dsh has no plan start, use plan-into".to_owned())
+    );
 }
 
 #[test]

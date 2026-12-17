@@ -38,6 +38,7 @@ const S = {
   dialogFocus: new WeakMap(),
   sheetCardId: null,
   sheetEngine: '',
+  promptCardId: null,
   composeMode: null,
   composeTask: 'fix',
   peekPane: null,
@@ -162,11 +163,13 @@ const S = {
   const answerable = (c) => (c.kind !== 'ask' && c.kind !== 'plan') || c.answerable !== false,
     ompsdkUri = 'ompsdk://session/',
     jcodeUri = 'jcode://session/',
+    dshUri = 'dsh://session/',
     ompsdkOf = (c) => (c.engine === 'ompsdk' && c.source?.uri?.startsWith(ompsdkUri) ? c.source.uri.slice(ompsdkUri.length) : null),
     jcodeOf = (c) => (c.engine === 'jcode' && c.source?.uri?.startsWith(jcodeUri) ? c.source.uri.slice(jcodeUri.length) : null),
-    paneOf = (c) => c.source?.pane || (ompsdkOf(c) ? `ompsdk:${ompsdkOf(c)}` : jcodeOf(c) ? `jcode:${jcodeOf(c)}` : null),
-    // An ompsdk or jcode session has no tmux pane. Peek and Jump are not offered for it.
-    shownPane = (c) => (ompsdkOf(c) || jcodeOf(c) ? null : paneOf(c)),
+    dshOf = (c) => (c.engine === 'dsh' && c.source?.uri?.startsWith(dshUri) ? c.source.uri.slice(dshUri.length) : null),
+    paneOf = (c) => c.source?.pane || (ompsdkOf(c) ? `ompsdk:${ompsdkOf(c)}` : jcodeOf(c) ? `jcode:${jcodeOf(c)}` : dshOf(c) ? `dsh:${dshOf(c)}` : null),
+    // An ompsdk, jcode or dsh session has no tmux pane. Peek and Jump are not offered for it.
+    shownPane = (c) => (ompsdkOf(c) || jcodeOf(c) || dshOf(c) ? null : paneOf(c)),
     paneApi = (pane) => `/v1/panes/${enc(pane)}`,
     restorable = (c) => c.kind === 'info' && /^(exited|reload:exited):/.test(c.id),
     // The step a report left open, named by its `Recommended action:` line.
@@ -179,6 +182,12 @@ const S = {
     plan: 'Read-only planning. The plan arrives here for review before anything runs.',
     'plan-into': 'Plans read-only, then runs the plan without review.',
   };
+  // dsh pins one route per phase. Goal runs the executor. Plan into runs a planner then an executor.
+  const DSH_MODES = ['goal', 'plan-into'],
+    DSH_ROUTES = {
+      goal: { model: 'magpie-execution', thinking: 'high' },
+      'plan-into': { model: 'magpie-planner', thinking: 'xhigh', executor: 'magpie-execution', executorThinking: 'high' },
+    };
   // What a session is asked to do. The daemon keeps each task's direction text. The sheet
   // shows its help line, and the result message names the launch by its verb.
   const TASKS = {
@@ -195,19 +204,26 @@ const S = {
   // triage-card-actions in emacs/triage-card.el.
   const ACTIONS = {
     // Plan keeps one shape wherever a card offers it. A report with an open step plans that step
-    // in a window of its own when the report came from a tmux pane.
+    // in a session of its own when the report came from a tmux pane.
     plan: {
       key: 'p',
       label: (c) => hasStep(c) && 'Plan next step',
-      run: (c) => openSheet(c, 'plan', 'act', { newWindow: hasStep(c) }),
+      run: (c) => openSheet(c, 'plan', 'act'),
     },
-    // Dispatch is the sheet's only button and also names the keys that open the sheet with another
-    // mode or task.
-    dispatch: {
+    // Dispatch new session opens the sheet on this card and starts a fresh session for it. It also
+    // names the keys that open the sheet with another mode or task.
+    dispatchNew: {
       key: 'd',
-      label: 'Dispatch',
+      label: 'Dispatch new session',
       also: ['fix', 'act', 'plan', 'planInto'],
       run: (c) => openSheet(c, null, 'investigate'),
+    },
+    // Send next prompt submits one more turn to the card's own session.
+    nextPrompt: {
+      key: 'm',
+      label: 'Send next prompt',
+      offered: paneOf,
+      run: (c) => openPrompt(c),
     },
     fix: { key: 'f', run: (c) => openSheet(c, null, 'fix') },
     act: { key: 'A', run: (c) => openSheet(c, null, 'act') },
@@ -216,7 +232,7 @@ const S = {
       key: 'D',
       label: 'Do next step',
       offered: hasStep,
-      run: (c) => openSheet(c, 'goal', 'act', { newWindow: true }),
+      run: (c) => openSheet(c, 'goal', 'act'),
     },
     close: {
       key: 'C',
@@ -523,13 +539,12 @@ const S = {
         d.dispatchTask !== 'investigate' ||
         d.dispatchOption != null ||
         d.dispatchAnswers != null ||
-        d.dispatchWindow ||
         d.step !== 0 ||
         d.answers.length ||
         d.executor ||
         d.executorThinking,
     );
-    if (edited || $('#compose-prompt')?.value.trim()) return false;
+    if (edited || S.promptCardId || $('#compose-prompt')?.value.trim()) return false;
     location.reload();
     return true;
   }
@@ -1711,7 +1726,7 @@ const S = {
         : body.text || c.options?.[body.option]?.label || 'answer';
       return `Recorded ${recorded} · ${c.title}`;
     }
-    if (verb === 'dispatch' || (verb === 'answer' && body.answers && c.kind === 'finding'))
+    if (verb === 'dispatch' || verb === 'dispatch-new' || (verb === 'answer' && body.answers && c.kind === 'finding'))
       return `${
         body.mode === 'plan' || body.mode === 'plan-into' ? 'Planning' : TASKS[body.task]?.doing ?? 'Launching'
       } · ${c.title}`;
@@ -2454,7 +2469,7 @@ const S = {
   const PICKERS = {
     'compose-cwd': { title: 'Working directory', placeholder: 'Search or type a path', free: true, fallback: 'Home directory', options: [] },
     'compose-session': { title: 'tmux session', placeholder: 'Search sessions', free: false, fallback: 'Daemon default', options: [] },
-    'compose-engine': { title: 'Engine', placeholder: 'Search engines', free: false, fallback: 'Daemon default', options: [pickerOption('omp'), pickerOption('ompsdk'), pickerOption('jcode')] },
+    'compose-engine': { title: 'Engine', placeholder: 'Search engines', free: false, fallback: 'Daemon default', options: [pickerOption('omp'), pickerOption('ompsdk'), pickerOption('jcode'), pickerOption('dsh')] },
     'compose-model': { title: 'Model', placeholder: 'Search or type a selector', free: true, fallback: 'Daemon default', options: [] },
     'compose-thinking': { title: 'Thinking', placeholder: 'Search levels', free: false, fallback: 'Daemon default', options: [] },
     'compose-executor': { title: 'Execution model', placeholder: 'Search or type a selector', free: true, fallback: 'omp smol role', options: [] },
@@ -2610,6 +2625,7 @@ const S = {
     if (p.id === 'compose-engine') {
       S.sheetEngine = row.value;
       const c = sheetCard();
+      showSheetTarget(c, row.value || PICKERS['compose-engine'].fallback);
       setSheetMode(c ? draft(c).dispatchMode : S.composeMode, c);
     }
     if (p.id === 'plan-executor' && current()?.kind === 'plan') draft(current()).executor = row.value;
@@ -2886,8 +2902,11 @@ const S = {
   }
 
   function sheetMode(mode) {
-    // jcode runs one mode, whatever was picked on another engine.
-    if (($('#compose-engine').value || PICKERS['compose-engine'].fallback) === 'jcode') return 'goal';
+    const engine = $('#compose-engine').value || PICKERS['compose-engine'].fallback;
+    // jcode runs one mode, whatever was picked on another engine. dsh runs goal and plan into,
+    // and an unpicked or unsupported mode becomes plan into.
+    if (engine === 'jcode') return 'goal';
+    if (engine === 'dsh') return mode === 'goal' ? 'goal' : 'plan-into';
     return mode || PICKERS['compose-model'].data?.default_mode || 'plan-into';
   }
 
@@ -2992,7 +3011,7 @@ const S = {
       ? await act(c, 'answer', { answers: d.dispatchAnswers, ...launch }, 'send')
       : d.dispatchOption != null
         ? await act(c, 'answer', { option: d.dispatchOption, text: null, ...launch }, `option-${d.dispatchOption}`)
-        : await act(c, 'dispatch', { ...launch, new_window: Boolean(d.dispatchWindow) }, 'dispatch');
+        : await act(c, 'dispatch-new', launch, 'dispatch');
     start.disabled = false;
     if (ok || !S.cards.some((x) => x.id === c.id)) {
       hint.textContent = '';
@@ -3023,16 +3042,18 @@ const S = {
   function sheetCard() {
     return S.sheetCardId ? S.cards.find((x) => x.id === S.sheetCardId) || null : null;
   }
-  // A card supplies its own directory and tmux session, and ompsdk runs no tmux session.
+  // A card supplies its own directory and tmux session, and ompsdk and dsh run no tmux session.
   function showSheetTarget(c, engine) {
-    const jcode = engine === 'jcode';
+    const jcode = engine === 'jcode',
+      dsh = engine === 'dsh';
     $('#compose-cwd-pair').hidden = Boolean(c);
-    $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk' || jcode;
-    // jcode runs one mode, goal. Its routes carry their own effort and no executor.
-    for (const b of $('#compose-mode').children) b.hidden = jcode && b.dataset.value !== 'goal';
+    $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk' || jcode || dsh;
+    // jcode runs one mode, goal. dsh runs goal and plan into.
+    for (const b of $('#compose-mode').children)
+      b.hidden = (jcode && b.dataset.value !== 'goal') || (dsh && !DSH_MODES.includes(b.dataset.value));
   }
   // The tasks the sheet offers. A finding's answers already decide, question by question, what to
-  // investigate, so its sheet drops Investigate.
+  // investigate. Its sheet drops Investigate.
   function sheetTasks(c = sheetCard()) {
     const tasks = Object.keys(TASKS);
     return c && draft(c).dispatchAnswers ? tasks.filter((task) => task !== 'investigate') : tasks;
@@ -3043,12 +3064,29 @@ const S = {
     if (!Object.hasOwn(MODES, mode)) mode = null;
     if (c) draft(c).dispatchMode = mode;
     else S.composeMode = mode;
-    const shown = sheetMode(mode);
+    const shown = sheetMode(mode),
+      dsh = ($('#compose-engine').value || PICKERS['compose-engine'].fallback) === 'dsh',
+      route = DSH_ROUTES[shown] || DSH_ROUTES['plan-into'];
     selectSegment($('#compose-mode'), shown);
-    $('#compose-mode-help').textContent = MODES[shown];
+    $('#compose-mode-help').textContent = dsh
+      ? shown === 'goal'
+        ? 'Runs magpie-execution at high until it reports done.'
+        : 'Plans with magpie-planner at xhigh, then runs magpie-execution at high.'
+      : MODES[shown];
     // Plan into is the only mode with an execution model and an execution effort.
     $('#compose-executor-pair').hidden = $('#compose-executor-effort-pair').hidden =
       shown !== 'plan-into';
+    // dsh pins one route per phase. Its fields show that route and take no other.
+    for (const id of ['compose-model', 'compose-thinking', 'compose-executor', 'compose-executor-effort']) {
+      const field = $(`#${id}`);
+      if (field) field.disabled = dsh;
+    }
+    if (!dsh) return;
+    setPickerValue('compose-model', route.model);
+    setPickerValue('compose-thinking', route.thinking);
+    if (shown !== 'plan-into') return;
+    setPickerValue('compose-executor', route.executor);
+    setPickerValue('compose-executor-effort', route.executorThinking);
   }
   // Task says what the session is asked to do. A task the context does not offer falls back to Act.
   function setSheetTask(task, c = sheetCard()) {
@@ -3060,25 +3098,23 @@ const S = {
     selectSegment($('#compose-task'), task);
     $('#compose-task-help').textContent = TASKS[task].help;
   }
-  // Opens the session sheet. With a card it is that card's dispatch, and the context strip names
-  // the card until Clear drops it. Without one it starts a plain session. `newWindow` asks for a
-  // tmux window of its own instead of the pane that just reported. The next step then never flips
-  // a finished omp session into another mode.
-  function openSheet(c, mode, task, { newWindow = false, option = null, answers = null } = {}) {
+  // Opens the session sheet. With a card it is that card's launch, and the context strip names the
+  // card until Clear drops it. Without one it starts a plain session. A card launch always opens a
+  // fresh session of its own, never another turn in the card's session.
+  function openSheet(c, mode, task, { option = null, answers = null } = {}) {
     if (c && (S.pending || !c.id || actionBlocked(c, 'sheet'))) return;
     const field = $('#compose-engine');
     S.sheetCardId = c ? c.id : null;
     if (c) {
       const d = draft(c),
-        // An ompsdk or jcode card preselects its engine, which lets the brief continue its
-        // session. Every other card keeps the engine last picked in the sheet.
-        engine = ompsdkOf(c) ? 'ompsdk' : jcodeOf(c) ? 'jcode' : S.sheetEngine,
+        // A session card preselects its engine. Every other card keeps the engine last picked in
+        // the sheet.
+        engine = ompsdkOf(c) ? 'ompsdk' : jcodeOf(c) ? 'jcode' : dshOf(c) ? 'dsh' : S.sheetEngine,
         // Default names the daemon's engine. A move between those two keeps the model list.
         daemon = PICKERS['compose-engine'].fallback,
         same = (field.value || daemon) === (engine || daemon);
       d.dispatchOption = option;
       d.dispatchAnswers = answers;
-      d.dispatchWindow = newWindow;
       if (field.value !== engine) setPickerValue('compose-engine', engine);
       if (!same) clearModels('compose');
       else if (!PICKERS['compose-model'].options.length) void loadModels();
@@ -3137,6 +3173,52 @@ const S = {
     $('#compose-start').disabled = false;
     void loadComposeSessions();
     focusSheet(null);
+  }
+  // Send next prompt opens on the card's own session. It copies no card note into the field, and a
+  // refused prompt keeps its text for a retry.
+  function promptCard() {
+    return S.promptCardId ? S.cards.find((x) => x.id === S.promptCardId) || null : null;
+  }
+  function openPrompt(c) {
+    if (!c || S.pending || actionBlocked(c, 'next-prompt')) return;
+    S.promptCardId = c.id;
+    $('#prompt-context-title').textContent = titleOf(c);
+    $('#prompt-context-source').textContent = sourceName(c.source || {});
+    $('#prompt-text').value = '';
+    $('#prompt-hint').textContent = '';
+    $('#prompt-send').disabled = false;
+    showDialog($('#prompt'));
+    $('#prompt-text').focus();
+  }
+  async function sendNextPrompt(e) {
+    e.preventDefault();
+    const c = promptCard(),
+      field = $('#prompt-text'),
+      hint = $('#prompt-hint'),
+      send = $('#prompt-send'),
+      text = field.value;
+    if (!c) {
+      hint.textContent = 'This card is no longer in the queue.';
+      return;
+    }
+    if (!text.trim()) {
+      hint.textContent = 'Type a prompt first.';
+      field.focus();
+      return;
+    }
+    send.disabled = true;
+    try {
+      await api(`/v1/cards/${enc(c.id)}/next-prompt`, { text });
+      $('#prompt').close();
+      field.value = '';
+      announce(`Sent next prompt · ${titleOf(c)}`);
+      void refresh();
+    } catch (err) {
+      hint.textContent = err.message || 'Could not send the prompt.';
+      announce(`Error: ${hint.textContent}`);
+    } finally {
+      send.disabled = false;
+    }
   }
   async function sendPeek(e) {
     e.preventDefault();
@@ -3550,6 +3632,17 @@ const S = {
     closeDialog($('#compose'));
   });
   $('#compose-context-clear').addEventListener('click', clearSheetCard);
+  $('#prompt-form').addEventListener('submit', sendNextPrompt);
+  // Enter sends. Shift+Enter keeps a newline, and an IME composition owns Enter until it ends.
+  $('#prompt-text').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    $('#prompt-form').requestSubmit();
+  });
+  $('#prompt').addEventListener('close', () => {
+    S.promptCardId = null;
+    closeDialog($('#prompt'));
+  });
   // The list slides in from a little lower, so the field places it again once that ends.
   $('#picker').addEventListener('transitionend', placePicker);
   // Advanced holds the options a launch rarely changes. It stays open or closed from one sheet to
@@ -3638,7 +3731,7 @@ const S = {
     } else if (e.key === 'q') {
       e.preventDefault();
       $('#compose').close();
-    } else if (field && !field.closest('[hidden]')) {
+    } else if (field && !field.closest('[hidden]') && !field.disabled) {
       e.preventDefault();
       if (PICKERS[id]) keyPicker(id, form);
       else if (field.matches('[role="radiogroup"]')) field.querySelector('[aria-checked="true"]').focus();
