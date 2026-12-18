@@ -3988,11 +3988,11 @@ After `R:`, write one `Remaining:` line for each action item still open, then on
 - Each line is a plain sentence with no dash that states the action or check and then what holds it: the blocker, the person who must act, or the event it waits on.
 - An item is open on `Remaining:` when the requested outcome still needs it, such as a blocked push or a step only the user can take.
 - Name the real blocker on every `Remaining:` line for an item the brief asked for, and never name Nick's approval as that blocker. An item the plan left out names the plan's reason.
-- A check goes on `Pending verification:` when the work is finished and the check cannot run until a later event. It does not keep the step open.
+- A check goes on `Pending verification:` when the work is finished and the check cannot run until a later event. It does not keep the step open, and the same check never goes on a `Remaining:` line.
 - Never put an open item or a pending check on an `R:` line.
 - Advice for future work, optional improvements, standing rules and finished steps are neither open items nor pending checks.
 - A step the requested outcome does not need is not an open item, even when only Nick could approve it, such as an extra check that would sign him out. Name it in the summary only.
-- Write `Remaining: none` and `Pending verification: none` lines when nothing belongs under them, as every `complete` report does.
+- Write `Remaining: none` when no item is open, as every `complete` report does, and `Pending verification: none` when no check waits.
 
 Then write one line that starts `Recommended action:`.
 
@@ -4012,12 +4012,12 @@ A later question in this session gets a plain answer with no report. Later work 
 /// Opens the report section of every brief.
 const ENVOY_STATUS_CONTRACT: &str = r#"## Final report
 
-Keep working until every part of the brief is finished or blocked. A part is blocked only when something outside this session stops it, such as an approval Nick owns, access the session lacks or an event that has not happened yet. A command that timed out or failed is unfinished work. Run it again and fix what it finds. When finished, end with a final reply whose first line is `ENVOY_STATUS: complete`, `ENVOY_STATUS: agent-done` or `ENVOY_STATUS: incomplete`.
+Keep working until every part of the brief is finished or blocked. A part is blocked only when something outside this session stops it, such as an approval Nick owns, access the session lacks or an event that has not happened yet. A check of finished work that can only run after a later event is not a blocked part. A command that timed out or failed is unfinished work. Run it again and fix what it finds. When finished, end with a final reply whose first line is `ENVOY_STATUS: complete`, `ENVOY_STATUS: agent-done` or `ENVOY_STATUS: incomplete`.
 
-- `complete` means the whole requested outcome shipped through the project's normal pipeline, pushed or deployed as the task calls for, and the full test suite passed.
+- `complete` means the whole requested outcome shipped through the project's normal pipeline, pushed or deployed as the task calls for, and the full test suite passed. Such a report stays `complete` when its only open check waits on a later event, such as the next scheduled run, and that check goes on a `Pending verification:` line, never on a `Remaining:` line.
 - The full test gate, meaning every test suite and check the project requires, is part of the work, which a report never hands back. Run it to the end on the final tree and fix every failure it reports, including one your change did not cause. Then run it again until it passes. When a run times out or is cut short, start it again with a longer time limit or none and wait for it to finish. It stays open only when something outside this session blocks it, such as access the session lacks or a failure in files another live session is editing.
 - Work that is done but has a blocked step left, such as a push or deploy the session cannot make or an approval Nick owns, reports `agent-done` and names that step and what blocks it.
-- `incomplete` means the run could not use the method its brief named.
+- `incomplete` means the run could not use the method its brief named. A pending check never makes a report `incomplete`.
 
 "#;
 /// The Investigate task. It keeps the run read-only and tells the session how an answer
