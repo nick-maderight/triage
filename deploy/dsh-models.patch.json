@@ -10,7 +10,8 @@
           "api": "anthropic-messages",
           "baseURL": "https://fedora.platypus-wall.ts.net:3425",
           "models": [
-            {"id": "group/planner", "name": "Planner (magpie)", "contextWindow": 200000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/planner-ok", "name": "Planner ok (magpie)", "contextWindow": 200000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/planner-top", "name": "Planner top (magpie)", "contextWindow": 200000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
             {"id": "group/claude-fable-5-2", "name": "Claude Fable 5.2 (magpie)", "contextWindow": 1000000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
             {"id": "group/claude-opus-5-5", "name": "Claude Opus 5.5 (magpie)", "contextWindow": 300000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
             {"id": "group/claude-sonnet-5-5", "name": "Claude Sonnet 5.5 (magpie)", "contextWindow": 1000000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},

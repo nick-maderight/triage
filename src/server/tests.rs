@@ -845,7 +845,7 @@ async fn models_offer_dsh_its_catalog_with_efforts_and_goal_defaults() {
     let directory = TestDir::new("triage-models-dsh");
     std::fs::write(
         directory.0.join("models.patch.json"),
-        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner-ok","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
     )
     .unwrap();
     let daemon_state = state_with(
@@ -864,11 +864,11 @@ async fn models_offer_dsh_its_catalog_with_efforts_and_goal_defaults() {
     let row = |selector: &str| {
         json["models"].as_array().unwrap().iter().find(|entry| entry["selector"] == selector).cloned().unwrap()
     };
-    assert_eq!(row("magpie-planner/group/planner")["efforts"], serde_json::json!(["low", "xhigh"]));
+    assert_eq!(row("magpie-planner/group/planner-ok")["efforts"], serde_json::json!(["low", "xhigh"]));
     assert_eq!(row("magpie-execution/group/execution")["name"], "Execution");
     assert_eq!(json["thinking"], serde_json::json!(["high", "low", "xhigh"]));
     assert_eq!(json["default_mode"], "plan-into");
-    assert_eq!(json["default"], crate::cards::PLANNER_ROUTE);
+    assert_eq!(json["default"], "magpie-planner/group/planner-ok");
     assert_eq!(json["default_thinking"], crate::cards::PLANNER_EFFORT);
     assert_eq!(json["goal_default"], crate::cards::EXECUTION_ROUTE);
     assert_eq!(json["goal_default_thinking"], crate::cards::EXECUTION_EFFORT);
@@ -880,12 +880,12 @@ async fn models_take_a_dsh_daemon_flag_only_when_the_catalog_lists_it() {
     let directory = TestDir::new("triage-models-dsh-flags");
     std::fs::write(
         directory.0.join("models.patch.json"),
-        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner-ok","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
     )
     .unwrap();
     let launch = crate::cards::Launch {
         dsh_route_dir: Some(directory.0.clone()),
-        model: Some("magpie-planner/group/planner".to_owned()),
+        model: Some("magpie-planner/group/planner-ok".to_owned()),
         thinking: Some("low".to_owned()),
         executor: Some("@execution".to_owned()),
         ..crate::cards::Launch::default()
@@ -897,7 +897,7 @@ async fn models_take_a_dsh_daemon_flag_only_when_the_catalog_lists_it() {
     .await;
     let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["default"], "magpie-planner/group/planner");
+    assert_eq!(json["default"], "magpie-planner/group/planner-ok");
     assert_eq!(json["default_thinking"], "low");
     assert_eq!(json["default_executor"], crate::cards::EXECUTION_ROUTE, "an omp role is not a dsh row");
     assert_eq!(json["default_executor_thinking"], "low", "the flag applies to the executor row too, which lists it");
