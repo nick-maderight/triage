@@ -21,6 +21,7 @@ const harness = `
   (defmacro magit-insert-section (_section &rest body)
     (cons 'progn body))
   (defun triage-render--width () 80)
+  (defun triage-inbox--pin-sync ())
   (define-derived-mode triage-inbox-mode fundamental-mode "Triage")
   (let ((remaining '(triage-inbox--offline-p
                      triage-inbox--hints
