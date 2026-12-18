@@ -251,6 +251,16 @@ pub fn prompt(child: &DshChild, session: &str, text: &str) -> Result<Turn, Strin
     prompt_deciding(child, session, text, |_| None)
 }
 
+/// Resume a persisted session in this child and return the config options it restores. The
+/// session's working directory must match `cwd`.
+pub fn load_session(child: &DshChild, session: &str, cwd: &str) -> Result<Value, String> {
+    let reply = child.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": cwd, "mcpServers": []}),
+    )?;
+    Ok(reply["configOptions"].clone())
+}
+
 /// Run one prompt turn, answering permission requests through `decide`. `decide` returns the
 /// chosen option, and only `allow_once` grants. Anything else is answered as a refusal.
 pub fn prompt_deciding(

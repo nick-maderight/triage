@@ -4,7 +4,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::Task;
+use super::{record_swipe, Task};
+use crate::db::Db;
+use crate::events::Card;
 
 /// The line a planner's finished plan ends with. Dsh maps an aborted turn to `end_turn`, and the
 /// marker is the only proof a plan finished.
@@ -666,6 +668,41 @@ fn continue_prompt(brief: &std::path::Path) -> String {
     )
 }
 
+/// Send the user's text as the next prompt of an existing dsh session. The turn resumes the
+/// session in a fresh child. It runs in the same conversation. A permission request is
+/// refused, because no Ask card stands behind a next prompt.
+pub fn prompt(
+    db: &Db,
+    card: &Card,
+    sid: &str,
+    dsh_bin: &std::path::Path,
+    route_dir: &std::path::Path,
+    cwd: &std::path::Path,
+    text: &str,
+) -> Result<(), String> {
+    let mode = Phase::Executor.permission_mode(Task::Act);
+    let env = [("DSH_PERMISSION_MODE".to_owned(), mode.to_owned())];
+    let overlay = route_patch(route_dir, Phase::Executor);
+    let child = crate::dsh::spawn(dsh_bin, cwd, std::slice::from_ref(&overlay), &env)?;
+    let sent = (|| -> Result<(), String> {
+        let initialized = child.call("initialize", serde_json::json!({"protocolVersion": crate::dsh::PROTOCOL_VERSION}))?;
+        if initialized["protocolVersion"] != crate::dsh::PROTOCOL_VERSION {
+            return Err("dsh speaks another ACP version".to_owned());
+        }
+        crate::dsh::load_session(&child, sid, &cwd.display().to_string())?;
+        crate::dsh::prompt(&child, sid, text)?;
+        Ok(())
+    })();
+    child.shutdown();
+    sent?;
+    let reason = format!("prompted dsh:{sid}");
+    if record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(reason)) {
+        Ok(())
+    } else {
+        Err("could not record swipe".to_owned())
+    }
+}
+
 /// Publish a goal that reached its turn cap without finishing. The card shows the last reply and
 /// leaves the work for a person to read.
 fn publish_unfinished(db_path: &std::path::Path, run: &str, sid: &str, last: &str) {
@@ -1138,6 +1175,7 @@ id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$line" in
 *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
 *'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-fake","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"magpie-execution","name":"magpie-execution"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"magpie-planner","name":"magpie-planner"}}]}}]}}]}}}}\n' "$id" ;;
+*'"method":"session/load"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[]}}}}\n' "$id" ;;
 *'"method":"session/set_config_option"'*)
   cfg=$(printf '%s' "$line" | sed 's/.*"configId":"\([^"]*\)".*/\1/')
   val=$(printf '%s' "$line" | sed 's/.*"value":"\([^"]*\)".*/\1/')
@@ -1203,5 +1241,53 @@ done
             published.iter().any(|(card, _)| card.title.contains("unfinished") && card.body.as_deref() == Some("still working")),
             "the unfinished work was not published: {published:?}"
         );
+    }
+
+    fn dsh_card(dir: &std::path::Path, sid: &str) -> Card {
+        Card {
+            id: format!("done:{sid}:prompt"),
+            kind: crate::events::Kind::Info,
+            priority: 1,
+            created_ms: crate::events::now_ms(),
+            source: crate::events::Source {
+                uri: format!("dsh://session/{sid}"),
+                label: sid.to_owned(),
+                cwd: dir.display().to_string(),
+                ..crate::events::Source::default()
+            },
+            title: "Dsh prompt".to_owned(),
+            star: crate::events::Star::default(),
+            options: Vec::new(),
+            answerable: true,
+            allow_other: false,
+            questions: Vec::new(),
+            body: Some("Earlier report".to_owned()),
+            refs: Vec::new(),
+            level: Some("info".to_owned()),
+            tool_call_id: None,
+            record_only: false,
+            report_due: false,
+            engine: None,
+            status: None,
+        }
+    }
+
+    #[test]
+    fn a_next_prompt_resumes_the_session_and_sends_the_text_once() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = std::env::temp_dir().join(format!("triage-dsh-next-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("triage.sqlite")).unwrap();
+        let bin = fake_dsh(&dir, "ok");
+        overlays(&dir);
+        let card = dsh_card(&dir, "sid-next");
+        db.insert_card(&card).unwrap();
+        prompt(&db, &card, "sid-next", &bin, &dir, &dir, "Keep both lines.").unwrap();
+        let logged = std::fs::read_to_string(dir.join("prompts.log")).unwrap();
+        assert_eq!(logged.lines().count(), 1, "the text is sent once");
+        assert!(logged.contains("Keep both lines."), "the exact text reaches the session");
+        let reason = db.card(&card.id).unwrap().unwrap().1.and_then(|swipe| swipe.reason);
+        assert_eq!(reason.as_deref(), Some("prompted dsh:sid-next"));
     }
 }
