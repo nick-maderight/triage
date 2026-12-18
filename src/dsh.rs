@@ -13,10 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long a request waits for its reply before the caller gives up.
+/// How long the child may stay silent on a request before the caller gives up.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(120);
-/// How long one prompt turn may run before triage gives up on it. A planner turn with tool calls
-/// takes several minutes, so it must not share the short configuration deadline.
+/// How long the child may stay silent during a prompt turn before triage gives up on it. A turn
+/// lasts as long as its tools, so its length has no limit. The child reports each message, tool
+/// call and tool result, and the longest gap between two of them is one model step.
 pub const TURN_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// The ACP protocol version triage speaks. dsh answers `initialize` with the version it serves.
@@ -137,14 +138,16 @@ fn read_frames(
 }
 
 impl DshChild {
-    /// Send a request and wait for its reply, up to `CALL_TIMEOUT`.
+    /// Send a request and wait for its reply. The call fails once the child has been silent for
+    /// `CALL_TIMEOUT`.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         self.call_serving(method, params, CALL_TIMEOUT, |_| {})
     }
 
     /// Send a request and wait for its reply while `serve` handles each event that arrives in
     /// the meantime. A child that waits on a permission request keeps running, because the
-    /// request is served before its reply is awaited again.
+    /// request is served before its reply is awaited again. `timeout` bounds the child's
+    /// silence, and every event the child sends starts that wait again.
     pub fn call_serving(
         &self,
         method: &str,
@@ -165,10 +168,17 @@ impl DshChild {
             self.pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
             return Err(error);
         }
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
         loop {
+            let mut heard = false;
             for event in self.drain_events() {
                 serve(event);
+                heard = true;
+            }
+            // The wait starts again after the events are served, so the time a person takes to
+            // answer a permission request is not counted as the child's silence.
+            if heard {
+                deadline = Instant::now() + timeout;
             }
             match rx.recv_timeout(Duration::from_millis(20)) {
                 Ok(outcome) => return outcome,
