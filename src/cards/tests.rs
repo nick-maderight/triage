@@ -881,6 +881,32 @@ fn briefs_require_the_whole_outcome_and_keep_recommendations_exceptional() {
     );
 }
 
+// Regression. On 2026-12-18 a session merged and installed its work, had only the next
+// scheduled run left to check it, and reported `ENVOY_STATUS: incomplete` with that check on
+// `Remaining:` and on `Pending verification:`. Its card read Incomplete. The contract named no
+// status for such a report and said every `complete` report writes `Pending verification: none`.
+#[test]
+fn a_brief_keeps_shipped_work_complete_when_only_a_later_check_is_left() {
+    let card = finding_card(Path::new("/tmp"));
+    let (_, format) = report_request_and_format();
+    for text in [
+        dispatch_brief(&card, Start::Goal, Task::Fix, None),
+        dispatch_brief(&card, Start::PlanInto(None, None), Task::Act, None),
+        session_brief("Ship the nightly change.", Start::Goal, Task::Fix),
+        format,
+    ] {
+        assert!(text.contains("A pending check never makes a report `incomplete`."), "{text}");
+        assert!(
+            text.contains("That check goes on a `Pending verification:` line, never on a `Remaining:` line."),
+            "{text}"
+        );
+        assert!(
+            !text.contains("`Pending verification: none` lines when nothing belongs under them, as every `complete` report does"),
+            "{text}"
+        );
+    }
+}
+
 // Nick's rule: a task changes only the direction text its brief carries and the title word that
 // names it. Every other line of the brief stays the same for every task.
 #[test]
@@ -10906,6 +10932,11 @@ fn ompsdk_incomplete_recheck_child() {
         ompsdk_prompts(&fake, "Triage held your report back").len(),
         1,
         "the recheck went out more than once"
+    );
+    assert!(
+        ompsdk_prompts(&fake, "Triage held your report back")[0]
+            .contains("When such checks are all that is left, the report is `ENVOY_STATUS: complete`."),
+        "the recheck never says which status a report with only later checks takes"
     );
     rewrite_ompsdk_transcript(&home, &[ompsdk_entry("e2", BLOCKED_REPORT)]);
     ompsdk_poll_until(&mut memo, &db, &launch, |db| {
