@@ -6367,6 +6367,26 @@ fn dsh_start_runs_goal_and_plan_into_but_refuses_a_standalone_plan() {
 }
 
 #[test]
+fn dsh_launch_refuses_an_attachment_before_any_child_starts() {
+    let directory = std::env::temp_dir().join(format!("triage-dsh-image-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&directory).unwrap();
+    let db = Db::open(&directory.join("triage.db")).unwrap();
+    let launch = Launch {
+        engine: Engine::Dsh,
+        dsh_route_dir: Some(directory.clone()),
+        ..Launch::default()
+    };
+    let image = Upload {
+        path: directory.join("shot.png"),
+        base64: "AAAA".to_owned(),
+        media_type: "image/png".to_owned(),
+    };
+    let result = launch_text(&db, "Do it", "/work", &launch, Start::Goal, Some(&image), String::new);
+    assert_eq!(result, Err("dsh sessions take no attachment".to_owned()));
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
 fn goal_command_names_the_brief_in_its_objective() {
     let directory =
         std::env::temp_dir().join(format!("triage-goal-command-{}", uuid::Uuid::new_v4()));

@@ -1359,6 +1359,11 @@ fn launch_text(
     // dsh runs a goal child on the execution group, or a read-only planner and then an executor.
     // A standalone plan has no dsh form.
     if launch.engine == Engine::Dsh {
+        // Every dsh phase here runs a text-only model. An attachment is refused before any
+        // child starts.
+        if image.is_some() {
+            return Err("dsh sessions take no attachment".to_owned());
+        }
         let dsh_bin = launch.dsh_bin.clone().unwrap_or_else(|| PathBuf::from("dsh"));
         // A child without its route overlay runs on dsh's stock route. Refuse before any starts.
         let route_dir = launch
