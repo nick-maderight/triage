@@ -72,7 +72,7 @@ pub fn catalog(route_dir: &std::path::Path) -> Result<Vec<DshModel>, String> {
         for model in config["models"].as_array().into_iter().flatten() {
             let id = model["id"].as_str().unwrap_or_default();
             let selector = format!("{provider}/{id}");
-            super::model_selector(Some(&selector)).map_err(|error| fail(error))?;
+            super::model_selector(Some(&selector)).map_err(fail)?;
             if rows.iter().any(|row| row.selector == selector) {
                 return Err(fail(format!("{selector} is listed twice")));
             }
@@ -783,6 +783,7 @@ pub const GOAL_MARKER: &str = "TRIAGE_GOAL_DONE";
 /// without the marker asks for a continuation. The run posts one card when it ends, with its
 /// report or with the last reply and the reason it stopped early. `read_only` keeps the child
 /// from writing, which an Investigate task asks for.
+#[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn launch_goal(
     db_path: &std::path::Path,
     dsh_bin: &std::path::Path,
@@ -1035,6 +1036,7 @@ fn executor_prompt(brief: &std::path::Path, plan: &str) -> Result<String, String
 /// Run a plan-into launch. A read-only planner child returns a plan that ends with the marker. The
 /// plan is saved first, then a fresh executor child runs it. Each child is shut down after its own
 /// turn. A saved plan permits exactly one handoff. `read_only` keeps the executor from writing.
+#[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn launch_plan_into(
     db_path: &std::path::Path,
     dsh_bin: &std::path::Path,
@@ -1056,6 +1058,7 @@ fn launch_plan_into(
 
 /// Run the planner phase and save its plan. A reply that does not end with the marker is refused,
 /// and so is any stop reason other than `end_turn`.
+#[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn run_planner(
     db_path: &std::path::Path,
     store: &mut Store,
@@ -1506,6 +1509,7 @@ mod launch_tests {
     // A fake dsh answers each method it knows. Every prompt is logged and answered with `reply`,
     // which lets a test count turns and see what each one received. A `delay` file in `dir` holds
     // the seconds a prompt waits, and a `stop` file names the stop reason it ends with.
+    // A `hangup` file holds text, and a prompt that carries it makes the fake exit with no reply.
     fn fake_dsh(dir: &std::path::Path, reply: &str) -> std::path::PathBuf {
         let path = dir.join("fake-dsh");
         let log = dir.join("prompts.log");
@@ -1525,6 +1529,8 @@ case "$line" in
   printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[{{"id":"%s","currentValue":"%s"}},{{"id":"reasoning_effort","currentValue":"high","options":[{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" "$cfg" "$val" ;;
 *'"method":"session/prompt"'*)
   printf '%s\n' "$line" >> '{log}'
+  hangup=$(cat '{dir}/hangup' 2>/dev/null)
+  if [ -n "$hangup" ]; then case "$line" in *"$hangup"*) exit 0 ;; esac; fi
   sleep "$(cat '{dir}/delay' 2>/dev/null || echo 0)"
   printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{{"type":"text","text":"%s"}}}}}}}}\n' '{reply}'
   printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"%s"}}}}\n' "$id" "$(cat '{dir}/stop' 2>/dev/null || echo end_turn)" ;;
@@ -1587,6 +1593,37 @@ done
             }),
             "the unfinished work was not published: {published:?}"
         );
+    }
+
+    #[test]
+    fn a_failed_turn_closes_its_record_and_a_restart_posts_no_second_card() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        // Each case names the prompt text at which the fake hangs up, which fails that phase.
+        for (case, plan_into, hangup) in [
+            ("goal", false, "session/prompt"),
+            ("planner", true, "Plan this task"),
+            ("executor", true, "Carry out the approved plan"),
+        ] {
+            let dir = std::env::temp_dir().join(format!("triage-dsh-failed-{case}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let db_path = dir.join("triage.sqlite");
+            let brief = dir.join("brief.md");
+            std::fs::write(&brief, "# Act: ship it\n\nDo the work.\n").unwrap();
+            let bin = fake_dsh(&dir, "Step one.\\nTRIAGE_PLAN_READY");
+            overlays(&dir);
+            std::fs::write(dir.join("hangup"), hangup).unwrap();
+            let choices = if plan_into { both() } else { Choices { planner: None, executor: executor() } };
+            launch(&db_path, &bin, &dir, &dir, &brief, "run-failed", &choices, false);
+            let store = Store::load(&db_path).unwrap();
+            let session = store.find("run-failed").unwrap();
+            assert_eq!(session.delivery, Some(Delivery::Ended), "{case}");
+            assert_eq!(session.stop_reason.as_deref(), Some("error"), "{case}");
+            let db = crate::db::Db::open(&db_path).unwrap();
+            assert_eq!(reports(&db, "sid-fake").len(), 1, "{case}");
+            assert_eq!(recover(&db_path), Ok(0), "{case}");
+            assert_eq!(reports(&db, "sid-fake").len(), 1, "{case}");
+        }
     }
 
     fn dsh_card(dir: &std::path::Path, sid: &str) -> Card {
