@@ -270,10 +270,11 @@ pub fn prompt(child: &DshChild, session: &str, text: &str) -> Result<Turn, Strin
 }
 
 /// Resume a persisted session in this child and return the config options it restores. The
-/// session's working directory must match `cwd`.
-pub fn load_session(child: &DshChild, session: &str, cwd: &str) -> Result<Value, String> {
+/// session's working directory must match `cwd`. dsh advertises `session/resume` and has no
+/// `session/load`.
+pub fn resume_session(child: &DshChild, session: &str, cwd: &str) -> Result<Value, String> {
     let reply = child.call(
-        "session/load",
+        "session/resume",
         json!({"sessionId": session, "cwd": cwd, "mcpServers": []}),
     )?;
     Ok(reply["configOptions"].clone())

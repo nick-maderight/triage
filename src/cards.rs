@@ -1082,7 +1082,20 @@ pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str) -> Result<
             .dsh_route_dir
             .clone()
             .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
-        return dsh_track::prompt(db, card, sid, &dsh_bin, &route_dir, Path::new(&card.source.cwd), text);
+        let cwd = PathBuf::from(workdir(&card.source.cwd)?);
+        // A dsh turn lasts as long as its tools. The card resolves now, and the turn runs on a
+        // thread of its own, which posts the reply or the error that stopped it as a new card.
+        if !record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(format!("prompted dsh:{sid}"))) {
+            return Err("could not record swipe".to_owned());
+        }
+        let (db_path, card, sid, text) = (db.path().to_owned(), card.clone(), sid.to_owned(), text.to_owned());
+        std::thread::spawn(move || match Db::open(&db_path) {
+            Ok(db) => {
+                let _ = dsh_track::prompt(&db, &card, &sid, &dsh_bin, &route_dir, &cwd, &text);
+            }
+            Err(error) => eprintln!("triage: dsh: next prompt for {sid}: {error}"),
+        });
+        return Ok(());
     }
     let pane = card.source.pane.as_deref().ok_or_else(|| "card has no pane".to_owned())?;
     send(pane, text)?;
@@ -1357,26 +1370,8 @@ fn launch_text(
         return jcode_track::launch_new(db, launch, cwd, &path, start, image, title, false);
     }
     // dsh runs a goal child on the execution group, or a read-only planner and then an executor.
-    // A standalone plan has no dsh form.
     if launch.engine == Engine::Dsh {
-        // Every dsh phase here runs a text-only model. An attachment is refused before any
-        // child starts.
-        if image.is_some() {
-            return Err("dsh sessions take no attachment".to_owned());
-        }
-        let dsh_bin = launch.dsh_bin.clone().unwrap_or_else(|| PathBuf::from("dsh"));
-        // A child without its route overlay runs on dsh's stock route. Refuse before any starts.
-        let route_dir = launch
-            .dsh_route_dir
-            .clone()
-            .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
-        let path = write_brief(db, brief())?;
-        let run = path.display().to_string();
-        return match start {
-            Start::Goal => dsh_track::launch_goal(db.path(), &dsh_bin, &route_dir, Path::new(cwd), &path, &run),
-            Start::PlanInto(..) => dsh_track::launch_plan_into(db.path(), &dsh_bin, &route_dir, Path::new(cwd), &path, &run),
-            Start::Plan => Err("dsh has no plan start, use plan-into".to_owned()),
-        };
+        return launch_dsh(db, launch, cwd, start, image, false, || write_brief(db, brief()));
     }
     // Validate before writing the brief so a bad choice leaves nothing behind.
     launch_flags(launch.model.as_deref(), launch.thinking.as_deref())?;
@@ -1432,6 +1427,41 @@ fn mark_image_handoff(image: Option<&Upload>, handoff: &mut Option<&mut bool>) {
     }
 }
 
+/// Start a dsh run and return the key its launch is recorded under, which the run's cards read
+/// their trail back from. Every refusal comes before `brief` is written or a child starts. The
+/// run lasts as long as its turns and gets a thread of its own. It posts a card when it ends.
+fn launch_dsh(
+    db: &Db,
+    launch: &Launch,
+    cwd: &str,
+    start: Start,
+    image: Option<&Upload>,
+    read_only: bool,
+    brief: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<String, String> {
+    // Every dsh phase runs a text-only model.
+    if image.is_some() {
+        return Err("dsh sessions take no attachment".to_owned());
+    }
+    let dsh_bin = launch.dsh_bin.clone().unwrap_or_else(|| PathBuf::from("dsh"));
+    // A child without its route overlay runs on dsh's stock route.
+    let route_dir = launch
+        .dsh_route_dir
+        .clone()
+        .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
+    // A standalone plan has no dsh form.
+    let plan_into = match start {
+        Start::Goal => false,
+        Start::PlanInto(..) => true,
+        Start::Plan => return Err("dsh has no plan start, use plan-into".to_owned()),
+    };
+    let brief = brief()?;
+    let run = format!("dsh:{}", brief.file_stem().unwrap_or_default().to_string_lossy());
+    let (db_path, cwd, key) = (db.path().to_owned(), PathBuf::from(cwd), run.clone());
+    std::thread::spawn(move || dsh_track::launch(&db_path, &dsh_bin, &route_dir, &cwd, &brief, &key, plan_into, read_only));
+    Ok(run)
+}
+
 /// For omp, type into the source pane only when it waits for input. Otherwise open a new omp window in
 /// the daemon's launch session and never take a window another launch left behind. A new
 /// window starts in omp goal mode with an objective that names the brief, except a plan
@@ -1452,6 +1482,10 @@ fn launch_brief(
     mut image_may_be_handed_off: Option<&mut bool>,
     read_only: bool,
 ) -> Result<String, String> {
+    // A brief always starts a dsh session of its own, because no dsh child outlives its run.
+    if launch.engine == Engine::Dsh {
+        return launch_dsh(db, launch, &workdir(&card.source.cwd)?, start, image, read_only, || Ok(brief.to_owned()));
+    }
     // `new_window` opens a session of its own. A card's own ompsdk or jcode session is never resumed.
     if launch.engine == Engine::Jcode {
         mark_image_handoff(image, &mut image_may_be_handed_off);

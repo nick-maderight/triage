@@ -1882,6 +1882,8 @@ pub async fn serve(
         // A slow machine must coalesce missed polls, not burst catch-up tmux forks once it catches up.
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_poll_ms = crate::events::now_ms();
+        // A write on another connection, such as a dsh run's card, reaches the stream here.
+        let mut last_version = poll_state.db.version().unwrap_or_default();
         loop {
             interval.tick().await;
             let now_ms = crate::events::now_ms();
@@ -1894,15 +1896,15 @@ pub async fn serve(
                 let after = state.db.queue(now_ms)?;
                 let previous: std::collections::HashSet<_> = before.iter().map(|card| card.id.as_str()).collect();
                 let added = after.iter().any(|card| !previous.contains(card.id.as_str()));
-                let version = if written > 0 || added { Some(state.db.version()?) } else { None };
-                Ok::<_, rusqlite::Error>(version)
+                Ok::<_, rusqlite::Error>((state.db.version()?, written > 0 || added))
             })
             .await;
-            if let Ok(Ok(version)) = result {
+            if let Ok(Ok((version, changed))) = result {
                 last_poll_ms = now_ms;
-                if let Some(version) = version {
+                if changed || version != last_version {
                     let _ = poll_state.bus.send(version);
                 }
+                last_version = version;
             }
         }
     });

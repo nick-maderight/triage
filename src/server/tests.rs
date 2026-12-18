@@ -3238,6 +3238,40 @@ async fn poll_broadcasts_when_deferred_card_becomes_due() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn poll_broadcasts_a_card_written_outside_a_request() {
+    if run_with_fake_tmux_child("server::tests::poll_broadcasts_a_card_written_outside_a_request") {
+        return;
+    }
+    let (bus, mut updates) = tokio::sync::broadcast::channel(16);
+    let state = Arc::new(AppState {
+        db: Db::open(Path::new(":memory:")).unwrap(),
+        bus,
+        tracker: Mutex::new(crate::cards::Tracker::default()),
+        ompsdk: Mutex::default(),
+        jcode: Mutex::default(),
+        launch: crate::cards::Launch::default(),
+        allowed_hosts: Vec::new(),
+    });
+    let server = tokio::spawn(super::serve(state.clone(), "127.0.0.1:0".parse().unwrap()));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1_500), updates.recv()).await.is_err(),
+        "an idle queue sends no update",
+    );
+    // A dsh run posts its card from its own thread. No request handler broadcasts it.
+    let card = card_from_event(&event(
+        crate::events::T_INFO,
+        "urn:test:background-card",
+        serde_json::json!({"title": "Posted by a run"}),
+    ))
+    .unwrap();
+    state.db.insert_card(&card).unwrap();
+    let update = tokio::time::timeout(Duration::from_secs(5), updates.recv()).await;
+    server.abort();
+    assert!(matches!(update, Ok(Ok(_))));
+}
+
 #[tokio::test]
 async fn history_limit_is_capped_at_500() {
     let db = Db::open(Path::new(":memory:")).unwrap();
