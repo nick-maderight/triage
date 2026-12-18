@@ -188,9 +188,11 @@ impl ToolCalls {
             return;
         };
         let title = update["title"].as_str().unwrap_or_default();
+        // The raw input reaches the card, so it is redacted where it is recorded. Nothing else
+        // needs it whole.
         let input = match &update["rawInput"] {
             Value::Null => String::new(),
-            input => input.to_string(),
+            input => crate::omp::redact_credentials(&input.to_string()),
         };
         if title.is_empty() && input.is_empty() {
             return;
