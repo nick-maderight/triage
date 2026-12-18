@@ -401,6 +401,42 @@ sleep 0.2"#,
     }
 
     #[test]
+    fn a_child_that_keeps_reporting_outlasts_the_limit() {
+        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = scratch("reporting");
+        // Eight events a quarter second apart take two seconds, longer than the limit below.
+        let bin = fake_child(
+            &dir,
+            r#"read -r line
+id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+for beat in 1 2 3 4 5 6 7 8; do
+  sleep 0.25
+  printf '{"jsonrpc":"2.0","method":"session/update","params":{"x":1}}\n'
+done
+printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+sleep 0.2"#,
+        );
+        let child = spawn(&bin, &dir, &[], &[]).unwrap();
+        let mut served = 0;
+        let reply = child.call_serving("session/prompt", json!({}), Duration::from_millis(1500), |_| served += 1);
+        assert_eq!(reply, Ok(json!({"stopReason": "end_turn"})));
+        // The reply can overtake the last event, which then waits in the queue.
+        assert_eq!(served + child.drain_events().len(), 8);
+        child.shutdown();
+    }
+
+    #[test]
+    fn a_silent_child_fails_the_call_at_the_limit() {
+        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = scratch("silent");
+        let bin = fake_child(&dir, "read -r line\nsleep 2");
+        let child = spawn(&bin, &dir, &[], &[]).unwrap();
+        let error = child.call_serving("session/prompt", json!({}), Duration::from_millis(300), |_| {}).unwrap_err();
+        assert_eq!(error, "dsh session/prompt timed out");
+        child.shutdown();
+    }
+
+    #[test]
     fn an_rpc_error_reply_is_returned_as_an_error() {
         let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("rpc-error");
