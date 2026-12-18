@@ -561,11 +561,8 @@ fn check_start(
     start: crate::cards::Start<'_>,
     executor_thinking: Option<&str>,
 ) -> Result<(), String> {
-    match start {
-        crate::cards::Start::PlanInto(executor, effort) => {
-            crate::cards::plan_into_choices(executor, effort)?;
-        }
-        _ => {}
+    if let crate::cards::Start::PlanInto(executor, effort) = start {
+        crate::cards::plan_into_choices(executor, effort)?;
     }
     if launch.engine == crate::cards::Engine::Dsh {
         let mode = mode.unwrap_or(launch.engine.default_mode());

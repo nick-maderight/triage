@@ -144,8 +144,6 @@ pub fn plan_from_planner(text: &str) -> Option<&str> {
 pub struct Permission {
     /// The SID whose session asked.
     pub sid: String,
-    /// The RPC id dsh assigned. It stays in memory only, never in the durable record.
-    pub rpc_id: Value,
     /// The tool dsh wants to run, redacted for display.
     pub tool_name: String,
     /// What that tool would touch, redacted for display.
@@ -211,7 +209,6 @@ impl ToolCalls {
         let (tool_name, scope) = self.scopes.get(tool_call).cloned().unwrap_or_default();
         Some(Permission {
             sid: params["sessionId"].as_str().unwrap_or_default().to_owned(),
-            rpc_id: event.get("id").cloned().unwrap_or(Value::Null),
             tool_name,
             scope,
             options: params["options"]
@@ -307,11 +304,13 @@ fn prompt_with_permissions(
     sid: &str,
     text: &str,
 ) -> Result<crate::dsh::Turn, String> {
+    let Some(db) = db else {
+        return crate::dsh::prompt(child, sid, text);
+    };
     let mut calls = ToolCalls::default();
     crate::dsh::prompt_deciding(child, sid, text, |event| {
         calls.observe(event);
         let permission = calls.permission(event)?;
-        let db = db?;
         ask_permission(db, &permission, || child.alive())
     })
 }
@@ -332,13 +331,6 @@ pub enum Delivery {
     Interrupted,
 }
 
-impl Delivery {
-    /// Whether a restart may write this prompt again. A prompt goes out only when it was never
-    /// written. A prompt that may have been delivered never starts a second execution.
-    pub fn may_send(self) -> bool {
-        self == Self::Attempted
-    }
-}
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -375,12 +367,6 @@ impl Session {
     /// The card source URI for a run's child.
     pub fn uri(sid: &str) -> String {
         format!("dsh://session/{sid}")
-    }
-
-    /// Whether a restart may write this phase's prompt again. A run never delivered may prompt.
-    /// Every other state refuses, so a possibly delivered prompt cannot run twice.
-    pub fn may_prompt(&self) -> bool {
-        self.delivery.map(Delivery::may_send).unwrap_or(false)
     }
 }
 
@@ -532,7 +518,6 @@ mod tests {
     fn a_permission_is_identifiable_only_with_both_tool_and_scope() {
         let mut permission = Permission {
             sid: "s".to_owned(),
-            rpc_id: Value::from(3),
             tool_name: "shell".to_owned(),
             scope: "run rm -rf /tmp/sentinel".to_owned(),
             options: vec!["allow_once".to_owned(), "reject_once".to_owned()],
@@ -547,12 +532,6 @@ mod tests {
         assert!(!permission.identifiable());
     }
 
-    #[test]
-    fn only_a_prompt_never_written_may_be_written_again() {
-        assert!(Delivery::Attempted.may_send());
-        assert!(!Delivery::Sent.may_send());
-        assert!(!Delivery::Ended.may_send());
-    }
 
     #[test]
     fn phases_pin_their_route_effort_and_permission_mode() {
@@ -580,7 +559,6 @@ mod tests {
         let loaded = Store::load(&db_path).unwrap();
         let session = loaded.find("run-1").unwrap();
         assert_eq!(session.sid.as_deref(), Some("sid-1"));
-        assert!(!session.may_prompt());
         assert_eq!(Store::path_for(&db_path), dir.join("triage.dsh-sessions.json"));
         std::fs::write(Store::path_for(&db_path), b"{not json").unwrap();
         assert!(Store::load(&db_path).is_err());
@@ -935,6 +913,7 @@ fn run_planner(
 /// Run the executor phase on a saved plan. The executor is a new child with its own SID. Its
 /// prompt is recorded before it is written. A record that already reached `Sent` refuses a second
 /// write, so a restart never runs the plan twice.
+#[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn run_executor(
     db_path: &std::path::Path,
     store: &mut Store,
