@@ -755,6 +755,9 @@ fn launch_goal(
         Ok(Session::uri(&sid))
     })();
     child.shutdown();
+    if started.is_err() {
+        end_failed_turn(&mut store, db_path, run);
+    }
     started
 }
 
@@ -866,6 +869,19 @@ fn publish_run(
     match Db::open(db_path) {
         Ok(db) => publish(&db, sid, cwd, super::trail(&db, run, 0).0, reply, investigation, true, stopped),
         Err(error) => eprintln!("triage: dsh: could not post the card of {run}: {error}"),
+    }
+}
+
+/// Close the record of a run whose turn failed. `launch` posts the error card, and a record left
+/// in `Sent` would post a second card at the next restart.
+fn end_failed_turn(store: &mut Store, db_path: &std::path::Path, run: &str) {
+    let sent = store.sessions.iter_mut().find(|known| known.run == run && known.delivery == Some(Delivery::Sent));
+    if let Some(session) = sent {
+        session.delivery = Some(Delivery::Ended);
+        session.stop_reason = Some("error".to_owned());
+        if let Err(error) = store.save(db_path) {
+            eprintln!("triage: dsh: could not record the failed turn of {run}: {error}");
+        }
     }
 }
 
@@ -989,6 +1005,9 @@ fn run_planner(
         Ok(plan)
     })();
     child.shutdown();
+    if outcome.is_err() {
+        end_failed_turn(store, db_path, run);
+    }
     outcome
 }
 
@@ -1047,6 +1066,9 @@ fn run_executor(
         Ok(Session::uri(&sid))
     })();
     child.shutdown();
+    if outcome.is_err() {
+        end_failed_turn(store, db_path, run);
+    }
     outcome
 }
 
