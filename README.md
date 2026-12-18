@@ -103,7 +103,7 @@ An omp session in a tmux window is an omp process of its own that holds a few hu
 
 The daemon launches on ompsdk unless `--engine` names another. Engine in the session sheet chooses per launch. Triage uses pool `triage` with lifetime `durable` and connects through `--ompsdk-socket`. It opens no tmux window. The engine needs `ompsdkd.service`.
 
-`triage ompsdk-audit --dry-run` asks the running Triage service to check for stranded prompts through a private socket beside the database. Without `--dry-run`, the service can retire a prompt only after both ompsdk and the worker have observed a full day without work. You can reopen the saved transcript from the review card without restarting the task. Removing the nightly schedule leaves existing reviews and transcripts in place.
+`triage ompsdk-audit --dry-run` asks the running Triage service to check for stranded prompts through a private socket beside the database. Without `--dry-run`, the service can retire a prompt only after both ompsdk and the worker have observed a full day without work. You can reopen the saved transcript from the review card without restarting the task. Removing the nightly schedule leaves existing reviews and transcripts in place. The check needs an ompsdk hub that reports `audit_protocol` 1 in `ompsdk status --json`. An older hub makes the command fail with `hub does not support the audit protocol`.
 
 The model list comes from omp's catalog at `/v1/models?engine=ompsdk`. Selectors use `provider/id[:level]` or `@role[:level]`. Triage resolves a role from `modelRoles` in `~/.omp/agent/config.yml` before it opens the session.
 
