@@ -1794,9 +1794,9 @@ pub(super) fn open_cli(db: &Db, card: &Card, sid: &str, launch: &Launch) -> Resu
     }
 }
 
-/// Whether another omp holds the session, for a person's own action on a card. omp takes the
-/// lease itself when it resumes the session, so a lease it cannot probe does not refuse the
-/// action.
+/// Whether another omp holds the session, for a person's own action on a card. A lease omp
+/// cannot probe does not refuse the action, because omp takes the lease itself when it resumes
+/// the session.
 fn held_elsewhere(sid: &str) -> Result<bool, String> {
     let held = lease_held(sid)?;
     if held.is_none() {
