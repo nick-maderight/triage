@@ -261,7 +261,7 @@ fn adopt(db: &Db, card: &Card, sid: &str) -> Result<Entry, String> {
     if let Some(entry) = lookup(db, sid) {
         return Ok(entry);
     }
-    if lease_held(sid)? {
+    if held_elsewhere(sid)? {
         return Err("session is held by another omp".to_owned());
     }
     let entry = rebuilt(card, sid)?;
@@ -1755,7 +1755,7 @@ pub(super) fn open_cli(db: &Db, card: &Card, sid: &str, launch: &Launch) -> Resu
             entry.closing = false;
         })?;
     }
-    if lease_held(sid)? {
+    if held_elsewhere(sid)? {
         return Err("session is held by another omp".to_owned());
     }
     let path = transcript_of(sid).ok_or("transcript not found")?;
@@ -1794,8 +1794,20 @@ pub(super) fn open_cli(db: &Db, card: &Card, sid: &str, launch: &Launch) -> Resu
     }
 }
 
+/// Whether another omp holds the session, for a person's own action on a card. A lease omp
+/// cannot probe does not refuse the action, because omp takes the lease itself when it resumes
+/// the session.
+fn held_elsewhere(sid: &str) -> Result<bool, String> {
+    let held = lease_held(sid)?;
+    if held.is_none() {
+        eprintln!("triage: ompsdk: omp could not probe the lease of {sid}");
+    }
+    Ok(held == Some(true))
+}
+
 /// Whether omp reports the session held by a process, so a second omp on it would clash.
-fn lease_held(sid: &str) -> Result<bool, String> {
+/// `None` means omp could not probe the lease.
+fn lease_held(sid: &str) -> Result<Option<bool>, String> {
     let output = Command::new("omp")
         .args(["session", "lease", "--json", "--", sid])
         .output()
@@ -1811,15 +1823,15 @@ fn lease_held(sid: &str) -> Result<bool, String> {
     held_by(&lease, sid)
 }
 
-/// Whether omp's lease report lists `sid` as held. A complete, valid `held` array is required;
-/// a malformed report is not an empty inventory. Returns Err when the report cannot be read.
-pub(super) fn held_by(lease: &Value, sid: &str) -> Result<bool, String> {
+/// Whether omp's lease report lists `sid` as held, or `None` when omp could not probe a lease.
+/// Both arrays must be present and valid, because a malformed report is not an empty inventory.
+pub(super) fn held_by(lease: &Value, sid: &str) -> Result<Option<bool>, String> {
     for field in ["held", "unknown"] {
         let ids = lease[field].as_array().ok_or_else(|| format!("lease report has no {field} array"))?;
         if ids.iter().any(|id| !id.as_str().is_some_and(|s| !s.is_empty())) {
             return Err(format!("invalid {field} lease ID"));
         }
     }
-    if !lease["unknown"].as_array().unwrap().is_empty() { return Err("lease inventory incomplete".into()); }
-    Ok(lease["held"].as_array().unwrap().iter().any(|id| id == sid))
+    if !lease["unknown"].as_array().unwrap().is_empty() { return Ok(None); }
+    Ok(Some(lease["held"].as_array().unwrap().iter().any(|id| id == sid)))
 }
