@@ -798,8 +798,9 @@ pub fn prompt(
         Ok(turn) => (turn.final_text(), early_stop(turn)),
         Err(error) => ("", Some(format!("Stopped with error: {error}"))),
     };
-    // The reply keeps the trail of the card it answers.
-    publish(db, Some(sid), cwd, card.star.clone(), reply, false, stopped.as_deref());
+    // The reply keeps the trail of the card it answers. It owes a report only while that card lacks one.
+    let owed = card.status == Some(crate::events::CardStatus::NoFinalReport);
+    publish(db, Some(sid), cwd, card.star.clone(), reply, false, owed, stopped.as_deref());
     sent.map(|_| ())
 }
 
@@ -809,8 +810,10 @@ fn early_stop(turn: &crate::dsh::Turn) -> Option<String> {
 }
 
 /// Post the card a dsh turn leaves. Every run ends with one. `sid` names the session a next
-/// prompt resumes. A run that failed before it had one posts under the launcher. `stopped`
-/// says why the turn ended early, and its card is a warning.
+/// prompt resumes. A run that failed before it had one posts under the launcher. `owed` means
+/// the session still owes a report. `stopped` says why the turn ended early, and its card is a
+/// warning.
+#[allow(clippy::too_many_arguments)] // Each argument is one part of the card, and grouping them would add a type used once.
 fn publish(
     db: &Db,
     sid: Option<&str>,
@@ -818,6 +821,7 @@ fn publish(
     star: super::Star,
     reply: &str,
     investigation: bool,
+    owed: bool,
     stopped: Option<&str>,
 ) {
     let reply = reply.replace(GOAL_MARKER, "");
@@ -827,7 +831,7 @@ fn publish(
         (reply, None) => reply.to_owned(),
         (reply, Some(stopped)) => format!("{reply}\n\n{stopped}"),
     };
-    let mut turn = super::reply_turn(text, None, investigation, true);
+    let mut turn = super::reply_turn(text, None, investigation, owed);
     // A dsh session takes no report request. Its card never offers one.
     turn.report_due = false;
     if stopped.is_some() {
@@ -860,7 +864,7 @@ fn publish_run(
     stopped: Option<&str>,
 ) {
     match Db::open(db_path) {
-        Ok(db) => publish(&db, sid, cwd, super::trail(&db, run, 0).0, reply, investigation, stopped),
+        Ok(db) => publish(&db, sid, cwd, super::trail(&db, run, 0).0, reply, investigation, true, stopped),
         Err(error) => eprintln!("triage: dsh: could not post the card of {run}: {error}"),
     }
 }
@@ -1531,6 +1535,8 @@ done
         assert_eq!(reason.as_deref(), Some("prompted dsh:sid-next"));
         let reply = awaited_report(&db, "sid-next");
         assert_eq!(reply.body.as_deref(), Some("ok"));
+        // The card it answers owes no report. The answer is a plain reply.
+        assert_eq!(reply.status, Some(crate::events::CardStatus::Reply));
         assert_eq!(reply.engine.as_deref(), Some("dsh"));
         assert_eq!(reply.source.cwd, dir.display().to_string());
         let logged = std::fs::read_to_string(dir.join("prompts.log")).unwrap();
