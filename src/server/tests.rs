@@ -876,6 +876,34 @@ async fn models_offer_dsh_its_catalog_with_efforts_and_goal_defaults() {
 }
 
 #[tokio::test]
+async fn models_take_a_dsh_daemon_flag_only_when_the_catalog_lists_it() {
+    let directory = TestDir::new("triage-models-dsh-flags");
+    std::fs::write(
+        directory.0.join("models.patch.json"),
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
+    )
+    .unwrap();
+    let launch = crate::cards::Launch {
+        dsh_route_dir: Some(directory.0.clone()),
+        model: Some("magpie-planner/group/planner".to_owned()),
+        thinking: Some("low".to_owned()),
+        executor: Some("@execution".to_owned()),
+        ..crate::cards::Launch::default()
+    };
+    let response = super::models(
+        axum::extract::State(state_with(Db::open(&directory.0.join("triage.sqlite")).unwrap(), launch)),
+        axum::extract::Query(super::ModelsQuery { engine: Some("dsh".to_owned()) }),
+    )
+    .await;
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["default"], "magpie-planner/group/planner");
+    assert_eq!(json["default_thinking"], "low");
+    assert_eq!(json["default_executor"], crate::cards::EXECUTION_ROUTE, "an omp role is not a dsh row");
+    assert_eq!(json["default_executor_thinking"], "low", "the flag applies to the executor row too, which lists it");
+}
+
+#[tokio::test]
 async fn models_refuse_dsh_without_a_route_dir() {
     let directory = TestDir::new("triage-models-dsh-none");
     let daemon_state = state(Db::open(&directory.0.join("triage.sqlite")).unwrap(), None);
@@ -3845,6 +3873,21 @@ fn engine_switch_between_omp_and_ompsdk_keeps_the_daemon_model_and_level() {
     assert_eq!(launch.engine, crate::cards::Engine::Ompsdk);
     assert_eq!(launch.model.as_deref(), Some("@opus"));
     assert_eq!(launch.thinking.as_deref(), Some("xhigh"));
+}
+
+#[test]
+fn engine_switch_to_dsh_drops_the_omp_model_level_and_executor() {
+    let mut launch = crate::cards::Launch {
+        model: Some("@opus".to_owned()),
+        thinking: Some("xhigh".to_owned()),
+        executor: Some("@execution".to_owned()),
+        ..crate::cards::Launch::default()
+    };
+    super::apply_launch_choices(&mut launch, Some("dsh"), None, None).unwrap();
+    assert_eq!(launch.engine, crate::cards::Engine::Dsh);
+    assert_eq!(launch.model, None);
+    assert_eq!(launch.thinking, None);
+    assert_eq!(launch.executor, None);
 }
 
 #[test]

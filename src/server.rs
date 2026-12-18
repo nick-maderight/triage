@@ -484,7 +484,7 @@ async fn answer(
         answer.executor.as_deref(),
         answer.executor_thinking.as_deref(),
     )
-    .and_then(|start| check_start(&launch, answer.mode.as_deref(), start, answer.executor_thinking.as_deref()));
+    .and_then(|start| check_start(&launch, start));
     if let Err(error) = checked {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }
@@ -557,12 +557,7 @@ fn apply_launch_choices(
 
 /// Check a parsed start against the engine that runs it. dsh pins its own routes and efforts,
 /// and its choices are checked here for every caller, clients and direct API alike.
-fn check_start(
-    launch: &crate::cards::Launch,
-    _mode: Option<&str>,
-    start: crate::cards::Start<'_>,
-    _executor_thinking: Option<&str>,
-) -> Result<(), String> {
+fn check_start(launch: &crate::cards::Launch, start: crate::cards::Start<'_>) -> Result<(), String> {
     // dsh resolves its phases from its own catalog, and the start carries each phase's choice.
     if launch.engine == crate::cards::Engine::Dsh {
         crate::cards::dsh_launch_choices(launch, start)?;
@@ -715,7 +710,7 @@ async fn dispatch_with(
         request.executor.as_deref(),
         request.executor_thinking.as_deref(),
     )
-    .and_then(|start| check_start(&launch, request.mode.as_deref(), start, request.executor_thinking.as_deref()));
+    .and_then(|start| check_start(&launch, start));
     if let Err(error) = checked {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }
@@ -1199,6 +1194,18 @@ async fn models(
             level: None,
             efforts: Some(row.efforts.clone()),
         };
+        // A daemon flag replaces a default only when it names a row of this catalog.
+        let listed = |selector: Option<&str>, fallback: &'static str| {
+            selector.filter(|selector| rows.iter().any(|row| row.selector == *selector)).unwrap_or(fallback).to_owned()
+        };
+        let planner = listed(state.launch.model.as_deref(), crate::cards::PLANNER_ROUTE);
+        let executor = listed(state.launch.executor.as_deref(), crate::cards::EXECUTION_ROUTE);
+        // The default level is the daemon's flag or the phase constant, and only when the default row lists it.
+        let level_of = |selector: &str, flag: Option<&str>, fallback: &str| {
+            let efforts = rows.iter().find(|row| row.selector == selector).map(|row| row.efforts.as_slice()).unwrap_or_default();
+            flag.filter(|level| efforts.iter().any(|offered| offered == level)).unwrap_or(fallback).to_owned()
+        };
+        let flag = state.launch.thinking.as_deref();
         let mut thinking: Vec<String> = rows.iter().flat_map(|row| row.efforts.iter().cloned()).collect();
         thinking.sort();
         thinking.dedup();
@@ -1208,12 +1215,12 @@ async fn models(
             "execution_models": rows.iter().map(row).collect::<Vec<_>>(),
             "thinking": thinking,
             "default_mode": engine.default_mode(),
-            "default": crate::cards::PLANNER_ROUTE,
-            "default_thinking": crate::cards::PLANNER_EFFORT,
-            "goal_default": crate::cards::EXECUTION_ROUTE,
-            "goal_default_thinking": crate::cards::EXECUTION_EFFORT,
-            "default_executor": crate::cards::EXECUTION_ROUTE,
-            "default_executor_thinking": crate::cards::EXECUTION_EFFORT,
+            "default": planner,
+            "default_thinking": level_of(&planner, flag, crate::cards::PLANNER_EFFORT),
+            "goal_default": executor,
+            "goal_default_thinking": level_of(&executor, flag, crate::cards::EXECUTION_EFFORT),
+            "default_executor": executor,
+            "default_executor_thinking": level_of(&executor, flag, crate::cards::EXECUTION_EFFORT),
         });
         return axum::Json(body).into_response();
     }
@@ -1314,7 +1321,7 @@ async fn start_session(
         request.executor.as_deref(),
         request.executor_thinking.as_deref(),
     )
-    .and_then(|start| check_start(&launch, request.mode.as_deref(), start, request.executor_thinking.as_deref()));
+    .and_then(|start| check_start(&launch, start));
     if let Err(error) = checked {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }
