@@ -72,7 +72,7 @@ pub fn catalog(route_dir: &std::path::Path) -> Result<Vec<DshModel>, String> {
         for model in config["models"].as_array().into_iter().flatten() {
             let id = model["id"].as_str().unwrap_or_default();
             let selector = format!("{provider}/{id}");
-            super::model_selector(Some(&selector)).map_err(|error| fail(error))?;
+            super::model_selector(Some(&selector)).map_err(fail)?;
             if rows.iter().any(|row| row.selector == selector) {
                 return Err(fail(format!("{selector} is listed twice")));
             }
@@ -783,6 +783,7 @@ pub const GOAL_MARKER: &str = "TRIAGE_GOAL_DONE";
 /// without the marker asks for a continuation. The run posts one card when it ends, with its
 /// report or with the last reply and the reason it stopped early. `read_only` keeps the child
 /// from writing, which an Investigate task asks for.
+#[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn launch_goal(
     db_path: &std::path::Path,
     dsh_bin: &std::path::Path,
@@ -1035,6 +1036,7 @@ fn executor_prompt(brief: &std::path::Path, plan: &str) -> Result<String, String
 /// Run a plan-into launch. A read-only planner child returns a plan that ends with the marker. The
 /// plan is saved first, then a fresh executor child runs it. Each child is shut down after its own
 /// turn. A saved plan permits exactly one handoff. `read_only` keeps the executor from writing.
+#[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn launch_plan_into(
     db_path: &std::path::Path,
     dsh_bin: &std::path::Path,
@@ -1056,6 +1058,7 @@ fn launch_plan_into(
 
 /// Run the planner phase and save its plan. A reply that does not end with the marker is refused,
 /// and so is any stop reason other than `end_turn`.
+#[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn run_planner(
     db_path: &std::path::Path,
     store: &mut Store,
@@ -1610,7 +1613,8 @@ done
             let bin = fake_dsh(&dir, "Step one.\\nTRIAGE_PLAN_READY");
             overlays(&dir);
             std::fs::write(dir.join("hangup"), hangup).unwrap();
-            launch(&db_path, &bin, &dir, &dir, &brief, "run-failed", plan_into, false);
+            let choices = if plan_into { both() } else { Choices { planner: None, executor: executor() } };
+            launch(&db_path, &bin, &dir, &dir, &brief, "run-failed", &choices, false);
             let store = Store::load(&db_path).unwrap();
             let session = store.find("run-failed").unwrap();
             assert_eq!(session.delivery, Some(Delivery::Ended), "{case}");
