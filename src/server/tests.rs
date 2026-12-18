@@ -841,9 +841,17 @@ fn shortcut_dictionary(dictionary: &serde_json::Value) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn models_offer_dsh_its_two_phases_and_no_omp_selectors() {
+async fn models_offer_dsh_its_catalog_with_efforts_and_goal_defaults() {
     let directory = TestDir::new("triage-models-dsh");
-    let daemon_state = state(Db::open(&directory.0.join("triage.sqlite")).unwrap(), None);
+    std::fs::write(
+        directory.0.join("models.patch.json"),
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
+    )
+    .unwrap();
+    let daemon_state = state_with(
+        Db::open(&directory.0.join("triage.sqlite")).unwrap(),
+        crate::cards::Launch { dsh_route_dir: Some(directory.0.clone()), ..crate::cards::Launch::default() },
+    );
     let response = super::models(
         axum::extract::State(daemon_state),
         axum::extract::Query(super::ModelsQuery { engine: Some("dsh".to_owned()) }),
@@ -853,10 +861,30 @@ async fn models_offer_dsh_its_two_phases_and_no_omp_selectors() {
     let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["engine"], "dsh");
-    assert_eq!(json["models"][0]["selector"], "magpie-planner");
-    assert_eq!(json["execution_models"][0]["selector"], "magpie-execution");
+    let row = |selector: &str| {
+        json["models"].as_array().unwrap().iter().find(|entry| entry["selector"] == selector).cloned().unwrap()
+    };
+    assert_eq!(row("magpie-planner/group/planner")["efforts"], serde_json::json!(["low", "xhigh"]));
+    assert_eq!(row("magpie-execution/group/execution")["name"], "Execution");
+    assert_eq!(json["thinking"], serde_json::json!(["high", "low", "xhigh"]));
     assert_eq!(json["default_mode"], "plan-into");
-    assert_eq!(json["default"], "magpie-planner");
+    assert_eq!(json["default"], crate::cards::PLANNER_ROUTE);
+    assert_eq!(json["default_thinking"], crate::cards::PLANNER_EFFORT);
+    assert_eq!(json["goal_default"], crate::cards::EXECUTION_ROUTE);
+    assert_eq!(json["goal_default_thinking"], crate::cards::EXECUTION_EFFORT);
+    assert_eq!(json["default_executor_thinking"], crate::cards::EXECUTION_EFFORT);
+}
+
+#[tokio::test]
+async fn models_refuse_dsh_without_a_route_dir() {
+    let directory = TestDir::new("triage-models-dsh-none");
+    let daemon_state = state(Db::open(&directory.0.join("triage.sqlite")).unwrap(), None);
+    let response = super::models(
+        axum::extract::State(daemon_state),
+        axum::extract::Query(super::ModelsQuery { engine: Some("dsh".to_owned()) }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]
@@ -3911,6 +3939,7 @@ async fn models_serve_the_omp_catalog_for_the_ompsdk_engine() {
             selector: "provider/one".to_owned(),
             name: "One".to_owned(),
             level: None,
+            efforts: None,
         };
         catalog.models = vec![one.clone()];
         catalog.execution_models = vec![one];

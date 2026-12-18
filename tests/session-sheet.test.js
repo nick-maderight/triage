@@ -100,10 +100,20 @@ function sheet(cards, daemon = 'omp', touch = false) {
         if (selector === 'dialog[open]') return elements['#compose'].open ? elements['#compose'] : null;
         return elements[selector] || null;
       },
-      PICKERS: { 'compose-engine': { fallback: daemon }, 'compose-model': { options: [{}], data: null }, plan: { options: [] } },
+      PICKERS: {
+        'compose-engine': { fallback: daemon, options: [] },
+        'compose-model': { options: [{}], fallback: '', data: null },
+        'compose-thinking': { options: [], fallback: '' },
+        'compose-executor': { options: [], fallback: '' },
+        'compose-executor-effort': { options: [], fallback: '' },
+        'plan-executor': { options: [], fallback: '', data: null, engine: 'omp' },
+        'plan-executor-effort': { options: [], fallback: '' },
+      },
       setPickerValue: (id, value) => {
         elements[`#${id}`].value = value;
       },
+      pickerOption: (value, label = value, hint = null) => ({ value, label, hint }),
+      refreshPicker() {},
       clearModels: () => cleared.push(elements['#compose-engine'].value),
       loadModels() {},
       loadComposeSessions() {},
@@ -134,7 +144,7 @@ function sheet(cards, daemon = 'omp', touch = false) {
     `${functionSource('actionBlocked')}\n` +
     `${slice('  const answerable =', '  const current =')}\n${functionSource('draft')}\n${functionSource('oneLine')}\n` +
       `${slice('  const noteValue =', '  function pick')}\n` +
-      `${['selectSegment', 'sheetMode', 'sheetCard', 'showSheetTarget', 'sheetTasks', 'setSheetMode', 'setSheetTask', 'openSheet', 'focusSheet', 'clearSheetCard'].map((name) => functionSource(name)).join('\n')}\n` +
+      `${['selectSegment', 'sheetMode', 'sheetCard', 'shownSheetMode', 'showSheetTarget', 'sheetTasks', 'setSheetMode', 'setSheetTask', 'openSheet', 'focusSheet', 'clearSheetCard', 'refreshEfforts', 'effortRow', 'effortLevels', 'rowLabel', 'executorEffortDefault'].map((name) => functionSource(name)).join('\n')}\n` +
       `${['api', 'startSession', 'dispatchCard', 'submitSheet'].map((name) => functionSource(name, true)).join('\n')}\n` +
       `${slice("  $('#compose-prompt').addEventListener('input'", '  wireSheetImage();')}\n` +
       'Object.assign(globalThis, { draft, openSheet, clearSheetCard, setSheetMode, setSheetTask, sheetTasks, sheetMode, submitSheet });',

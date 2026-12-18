@@ -143,6 +143,54 @@
       (triage-launch-toggle-advanced)
       (should-not (string-match-p "^t  Thinking" (buffer-string))))))
 
+(ert-deftest triage-launch-test-dsh-sheet-offers-its-model-and-effort-rows ()
+  "A dsh sheet offers Model and Thinking in both modes.
+Plan into also offers the execution rows.  In Goal, the Model and Thinking
+Defaults name the execution row and high."
+  (with-temp-buffer
+    (let ((triage-launch--daemon-engine "omp")
+          (triage-launch--advanced t))
+      (triage-launch-test--sheet 'compose "plan-into" "fix")
+      (setq triage-launch--engine "dsh"
+            triage-launch--catalogs
+            '(("dsh" (engine . "dsh")
+                     (default . "magpie-planner/group/planner")
+                     (default_thinking . "xhigh")
+                     (default_executor . "magpie-execution/group/execution")
+                     (default_executor_thinking . "high")
+                     (goal_default . "magpie-execution/group/execution")
+                     (goal_default_thinking . "high")
+                     (thinking "low" "medium" "high" "xhigh" "max")
+                     (models ((selector . "magpie-planner/group/planner")
+                              (name . "Planner (magpie)")
+                              (efforts "low" "medium" "high" "xhigh" "max"))
+                             ((selector . "magpie-execution/group/execution")
+                              (name . "Execution (magpie)")
+                              (efforts "low" "high" "max"))
+                             ((selector . "magpie-execution/group/hy4")
+                              (name . "Hy4 (magpie)")
+                              (efforts "high"))))))
+      (triage-launch--draw)
+      (should (equal (triage-launch--effective-mode) "plan-into"))
+      (dolist (key '("M" "t" "x" "X"))
+        (should (triage-launch--offers-p key)))
+      (should (string-match-p "^X  Exec effort" (buffer-string)))
+      (should (equal (triage-launch--model-default) "Default (Planner (magpie))"))
+      (should (equal (triage-launch--thinking-default) "Default (xhigh)"))
+      (should (equal (triage-launch--executor-effort-default) "Default (high)"))
+      (setq triage-launch--model "magpie-execution/group/hy4")
+      (should (equal (triage-launch--thinking-default) "Default (dsh default)"))
+      (setq triage-launch--model nil)
+      (triage-launch--set-mode "goal")
+      (triage-launch--draw)
+      (should (triage-launch--offers-p "M"))
+      (should (triage-launch--offers-p "t"))
+      (should-not (triage-launch--offers-p "x"))
+      (should-not (triage-launch--offers-p "X"))
+      (should-not (string-match-p "^x  Exec model" (buffer-string)))
+      (should (equal (triage-launch--model-default) "Default (Execution (magpie))"))
+      (should (equal (triage-launch--thinking-default) "Default (high)")))))
+
 (ert-deftest triage-launch-test-exec-effort-default-names-the-level-a-launch-runs-at ()
   "An unset execution effort names the level its model runs at, else high."
   (with-temp-buffer
