@@ -3941,7 +3941,7 @@ After `R:`, write one `Remaining:` line for each action item still open, then on
 
 - Each line is a plain sentence with no dash that states the action or check and then what holds it: the blocker, the person who must act, or the event it waits on.
 - An item is open on `Remaining:` when the requested outcome still needs it, such as a blocked push or a step only the user can take.
-- A `Remaining:` line never says an item the brief asked for waits on Nick's decision or approval. An item the plan left out names the plan's reason.
+- Name the real blocker on every `Remaining:` line for an item the brief asked for, and never name Nick's approval as that blocker. An item the plan left out names the plan's reason.
 - A check goes on `Pending verification:` when the work is finished and the check cannot run until a later event. It does not keep the step open.
 - Never put an open item or a pending check on an `R:` line.
 - Advice for future work, optional improvements, standing rules and finished steps are neither open items nor pending checks.
