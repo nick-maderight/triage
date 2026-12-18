@@ -1,0 +1,51 @@
+[
+  {
+    "id": "llm-pi-ai",
+    "name": "@deepseek-ai/dsh-llm-pi-ai",
+    "config": {
+      "providers": {
+        "magpie-planner": {
+          "displayName": "Magpie (Anthropic Messages)",
+          "apiKeyEnv": "MAGPIE_GATEWAY_KEY",
+          "api": "anthropic-messages",
+          "baseURL": "https://fedora.platypus-wall.ts.net:3425",
+          "models": [
+            {"id": "group/planner", "name": "Planner (magpie)", "contextWindow": 200000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/claude-fable-5-2", "name": "Claude Fable 5.2 (magpie)", "contextWindow": 1000000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/claude-opus-5-5", "name": "Claude Opus 5.5 (magpie)", "contextWindow": 300000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/claude-sonnet-5-5", "name": "Claude Sonnet 5.5 (magpie)", "contextWindow": 1000000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/claude-haiku-5-5", "name": "Claude Haiku 5.5 (magpie)", "contextWindow": 300000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}}
+          ]
+        },
+        "magpie-execution": {
+          "displayName": "Magpie (OpenAI Completions)",
+          "apiKeyEnv": "MAGPIE_GATEWAY_KEY",
+          "api": "openai-completions",
+          "baseURL": "https://fedora.platypus-wall.ts.net:3425/v1",
+          "models": [
+            {"id": "group/execution", "name": "Execution (magpie)", "contextWindow": 200000, "maxTokens": 65536, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "high": "high", "max": "max"}},
+            {"id": "group/kimi-k3.1", "name": "Kimi K3.1 (magpie)", "contextWindow": 1048576, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "high": "high", "max": "max"}},
+            {"id": "group/glm-5.3", "name": "GLM-5.3 (magpie)", "contextWindow": 1000000, "maxTokens": 128000, "input": ["text"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/grok-4.7", "name": "Grok 4.7 (magpie)", "contextWindow": 524288, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}},
+            {"id": "group/deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash (magpie)", "contextWindow": 1000000, "maxTokens": 384000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "high": "high", "max": "max"}},
+            {"id": "group/hy4", "name": "Hy4 (magpie)", "contextWindow": 1048576, "maxTokens": 65536, "input": ["text", "image"], "reasoningEfforts": {"high": "high"}}
+          ]
+        },
+        "magpie-responses": {
+          "displayName": "Magpie (OpenAI Responses)",
+          "apiKeyEnv": "MAGPIE_GATEWAY_KEY",
+          "api": "openai-responses",
+          "baseURL": "https://fedora.platypus-wall.ts.net:3425/v1",
+          "models": [
+            {"id": "group/gpt-6-luna", "name": "GPT-6 Luna (magpie)", "contextWindow": 1050000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/gpt-6.2-sol", "name": "GPT-6.2 Sol (magpie)", "contextWindow": 272000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/gpt-6.2-astra", "name": "GPT-6.2 Astra (magpie)", "contextWindow": 272000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/ergo-1.0", "name": "Ergo slot (Luna, magpie)", "contextWindow": 1050000, "maxTokens": 128000, "input": ["text"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}}
+          ]
+        }
+      }
+    }
+  },
+  {"id": "agent-default-model", "config": {"provider": "magpie-execution", "model": "group/execution"}},
+  {"id": "acp", "config": {"provider": "magpie-execution", "model": "group/execution"}}
+]

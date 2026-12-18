@@ -19,7 +19,7 @@ pub(crate) mod draft;
 mod jcode_track;
 mod ompsdk_track;
 mod dsh_track;
-pub use dsh_track::{recover as dsh_recover, EXECUTION_EFFORT, EXECUTION_ROUTE, PLANNER_EFFORT, PLANNER_ROUTE};
+pub use dsh_track::{catalog as dsh_catalog, choices as dsh_choices, recover as dsh_recover, DshModel, EXECUTION_EFFORT, EXECUTION_ROUTE, PLANNER_EFFORT, PLANNER_ROUTE};
 pub(crate) use ompsdk_track::run_audit;
 
 pub use jcode_track::Memo as JcodeMemo;
@@ -1450,16 +1450,11 @@ fn launch_dsh(
         .dsh_route_dir
         .clone()
         .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
-    // A standalone plan has no dsh form.
-    let plan_into = match start {
-        Start::Goal => false,
-        Start::PlanInto(..) => true,
-        Start::Plan => return Err("dsh has no plan start, use plan-into".to_owned()),
-    };
+    let choices = dsh_launch_choices(launch, start)?;
     let brief = brief()?;
     let run = format!("dsh:{}", brief.file_stem().unwrap_or_default().to_string_lossy());
     let (db_path, cwd, key) = (db.path().to_owned(), PathBuf::from(cwd), run.clone());
-    std::thread::spawn(move || dsh_track::launch(&db_path, &dsh_bin, &route_dir, &cwd, &brief, &key, plan_into, read_only));
+    std::thread::spawn(move || dsh_track::launch(&db_path, &dsh_bin, &route_dir, &cwd, &brief, &key, &choices, read_only));
     Ok(run)
 }
 
@@ -4414,16 +4409,21 @@ pub(crate) fn plan_into_choices(
     executor_effort(effort).map(|_| ())
 }
 
-/// Check a dsh launch's selectors. dsh pins a route and effort per phase. A client or a daemon
-/// flag may name only the ones the chosen mode runs. Exposed for `triage serve`.
-pub fn dsh_launch_choices(
-    mode: &str,
-    model: Option<&str>,
-    thinking: Option<&str>,
-    executor: Option<&str>,
-    executor_thinking: Option<&str>,
-) -> Result<(), String> {
-    dsh_track::validate(mode, model, thinking, executor, executor_thinking)
+/// Check a dsh launch's selectors against its catalog and resolve them into the model and
+/// effort each phase runs. A client or a daemon flag may name only the phases the mode runs.
+/// Exposed for `triage serve`.
+pub fn dsh_launch_choices(launch: &Launch, start: Start<'_>) -> Result<dsh_track::Choices, String> {
+    let route_dir = launch
+        .dsh_route_dir
+        .as_deref()
+        .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
+    let rows = dsh_track::catalog(route_dir)?;
+    let (mode, executor, executor_thinking) = match start {
+        Start::Goal => ("goal", None, None),
+        Start::PlanInto(executor, effort) => ("plan-into", executor, effort),
+        Start::Plan => ("plan", None, None),
+    };
+    dsh_track::choices(&rows, mode, launch.model.as_deref(), launch.thinking.as_deref(), executor, executor_thinking)
 }
 
 /// The thinking level an execution model runs at when the launch names no effort. A selector
