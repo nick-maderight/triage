@@ -1186,7 +1186,7 @@ fn run_executor(
 fn overlays(dir: &std::path::Path) {
     std::fs::write(
         dir.join(OVERLAY),
-        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner","reasoningEfforts":{"xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","reasoningEfforts":{"high":"high"}}]}}}}]"#,
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/claude-haiku-5-5","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","reasoningEfforts":{"high":"high"}},{"id":"group/deepseek-v4.1-flash","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
     )
     .unwrap();
 }
@@ -1341,6 +1341,7 @@ mod handoff_tests {
     fn fake_dsh(dir: &std::path::Path, planner_reply: &str) -> std::path::PathBuf {
         let path = dir.join("fake-dsh");
         let log = dir.join("prompts.log");
+        let config_log = dir.join("config.log");
         let count = dir.join("session-count");
         std::fs::write(
             &path,
@@ -1353,11 +1354,13 @@ case "$line" in
 *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
 *'"method":"session/new"'*)
   count=$(cat "$count_file" 2>/dev/null || echo 0); count=$((count + 1)); printf '%s' "$count" > "$count_file"
-  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-%s","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"[\\\"magpie-execution\\\",\\\"group/execution\\\"]","name":"Execution"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"[\\\"magpie-planner\\\",\\\"group/planner\\\"]","name":"Planner"}}]}}]}},{{"id":"reasoning_effort","options":[{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" "$count" ;;
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-%s","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"[\\\"magpie-execution\\\",\\\"group/execution\\\"]","name":"Execution"}},{{"value":"[\\\"magpie-execution\\\",\\\"group/deepseek-v4.1-flash\\\"]","name":"DeepSeek"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"[\\\"magpie-planner\\\",\\\"group/planner\\\"]","name":"Planner"}},{{"value":"[\\\"magpie-planner\\\",\\\"group/claude-haiku-5-5\\\"]","name":"Haiku"}}]}}]}},{{"id":"reasoning_effort","options":[{{"value":"low"}},{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" "$count" ;;
 *'"method":"session/set_config_option"'*)
   cfg=$(printf '%s' "$line" | sed 's/.*"configId":"\([^"]*\)".*/\1/')
   val=$(printf '%s' "$line" | sed -E 's/.*"value":"((\\.|[^"\\])*)".*/\1/')
-  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[{{"id":"%s","currentValue":"%s"}},{{"id":"reasoning_effort","currentValue":"high","options":[{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" "$cfg" "$val" ;;
+  printf '%s=%s\n' "$cfg" "$val" >> '{config_log}'
+  case "$val" in *haiku*) efforts='{{"value":"low"}},{{"value":"xhigh"}}' ;; *deepseek*) efforts='{{"value":"low"}},{{"value":"high"}}' ;; *) efforts='{{"value":"high"}},{{"value":"xhigh"}}' ;; esac
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[{{"id":"%s","currentValue":"%s"}},{{"id":"reasoning_effort","currentValue":"high","options":[%s]}}]}}}}\n' "$id" "$cfg" "$val" "$efforts" ;;
 *'"method":"session/prompt"'*)
   printf '%s\n' "$line" >> '{log}'
   case "$line" in
@@ -1373,6 +1376,7 @@ done
 "#,
                 count = count.display(),
                 log = log.display(),
+                config_log = config_log.display(),
                 planner_reply = planner_reply,
             ),
         )
@@ -1412,6 +1416,30 @@ done
         let executor_prompt = prompts.lines().last().unwrap();
         assert!(executor_prompt.contains("Step two."), "executor got no plan: {executor_prompt}");
         assert!(!executor_prompt.contains("TRIAGE_PLAN_READY"), "marker leaked into the executor: {executor_prompt}");
+    }
+    #[test]
+    fn plan_into_applies_each_phase_its_own_model_and_effort() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = scratch("choices");
+        let db_path = dir.join("triage.sqlite");
+        let brief = dir.join("brief.md");
+        std::fs::write(&brief, "# Fix: parser\n\nFix the parser.\n").unwrap();
+        overlays(&dir);
+        let bin = fake_dsh(&dir, "Step one.\\nTRIAGE_PLAN_READY");
+        let rows = catalog(&dir).unwrap();
+        let picked = choices(&rows, "plan-into", Some("magpie-planner/group/claude-haiku-5-5"), Some("low"), Some("magpie-execution/group/deepseek-v4.1-flash"), Some("high")).unwrap();
+        launch_plan_into(&db_path, &bin, &dir, &dir, &brief, "run-c", &picked, false).unwrap();
+        let config = std::fs::read_to_string(dir.join("config.log")).unwrap();
+        let lines: Vec<&str> = config.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                r#"model=[\"magpie-planner\",\"group/claude-haiku-5-5\"]"#,
+                "reasoning_effort=low",
+                r#"model=[\"magpie-execution\",\"group/deepseek-v4.1-flash\"]"#,
+                "reasoning_effort=high",
+            ]
+        );
     }
 
     #[test]
