@@ -9959,7 +9959,7 @@ fn ompsdk_cli_bin(root: &Path) -> PathBuf {
     let omp = bin.join("omp");
     fs::write(
         &omp,
-        "#!/bin/sh\nif [ -f \"$HOME/lease-held\" ]; then echo '{\"held\": [\"sid-1\"]}'; else echo '{\"held\": false}'; fi\n",
+        "#!/bin/sh\nif [ -f \"$HOME/lease-held\" ]; then echo '{\"held\":[\"sid-1\"],\"unknown\":[]}'; else echo '{\"held\":[],\"unknown\":[]}'; fi\n",
     )
     .unwrap();
     fs::set_permissions(&omp, fs::Permissions::from_mode(0o700)).unwrap();
@@ -10248,15 +10248,12 @@ fn ompsdk_reloaded_dispatch_child() {
 #[test]
 fn lease_report_holds_only_the_session_it_names() {
     let sid = "01a20a9f-4921-77b7-aa76-719bc592d7a5";
-    assert!(!ompsdk_track::held_by(
-        &json!({"held": [], "unknown": []}),
-        sid
-    ));
-    assert!(!ompsdk_track::held_by(
-        &json!({"held": ["01a20a9f-46c9-77e0-bb2e-3f4e43d6bcc1"]}),
-        sid
-    ));
-    assert!(ompsdk_track::held_by(&json!({"held": [sid]}), sid));
+    assert!(!ompsdk_track::held_by(&json!({"held": [], "unknown": []}), sid).unwrap());
+    assert!(!ompsdk_track::held_by(&json!({"held": ["other"], "unknown": []}), sid).unwrap());
+    assert!(ompsdk_track::held_by(&json!({"held": [sid], "unknown": []}), sid).unwrap());
+    for bad in [json!({}), json!({"held": []}), json!({"held": [], "unknown": [sid]}), json!({"held": [0], "unknown": []})] {
+        assert!(ompsdk_track::held_by(&bad, sid).is_err());
+    }
 }
 
 #[test]

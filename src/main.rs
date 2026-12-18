@@ -88,6 +88,12 @@ enum Commands {
         #[arg(long)]
         id: Option<String>,
     },
+    /// Run the nightly ompsdk audit against the serving Triage process.
+    /// Connects over a private Unix socket beside the database.
+    OmpsdkAudit {
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 fn main() {
@@ -196,6 +202,10 @@ async fn run() -> Result<(), String> {
                 }),
             };
             print_json(client::ingest(&event)?)
+        }
+        Commands::OmpsdkAudit { dry_run } => {
+            let written = server::audit::request(&default_db_path()?, dry_run).await?;
+            print_json(serde_json::json!({"cards_written":written,"dry_run":dry_run}))
         }
     }
 }

@@ -2,6 +2,10 @@
 //! Triage starts them, answers their questions and plan reviews, turns their replies into
 //! cards, and keeps what the poll loop needs in `ompsdk-sessions.json` beside the database.
 
+mod audit;
+mod bookkeeping;
+pub(crate) use audit::run_audit;
+
 use super::{
     DEFAULT_SESSION, Launch, Start, TickReport, brief_heading, brief_opening, default_executor_effort,
     dispatch_prompt, finish_cards, workdir, record_swipe, reply_turn, report_request, shell_quote,
@@ -24,6 +28,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+use uuid::Uuid;
 
 /// Continuation prompts a reply without a status line earns before triage reports it anyway.
 const MAX_CONTINUES: u32 = 5;
@@ -126,6 +131,8 @@ struct Entry {
     /// Whether a cut session waits for the user before the poll reopens it. A session cut
     /// while a question was open waits for the answer and costs the pool nothing until then.
     parked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audit_cut: Option<String>,
     /// Whether the session still plans. omp keeps plan mode in memory only, and a revive sets it again.
     planning: bool,
     /// The model and effort an approved plan runs on. A revive sets them again.
@@ -178,6 +185,8 @@ struct PlanInto {
 #[derive(Default, Serialize, Deserialize)]
 struct State {
     sessions: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    intents: Vec<audit::Intent>,
 }
 
 /// Serializes the read-modify-write of the state file across the poll and the card actions.
@@ -199,15 +208,25 @@ fn load(db: &Db) -> Result<State, String> {
 
 /// Apply `change` to the state under the lock, then write the state back in one rename.
 fn edit<R>(db: &Db, change: impl FnOnce(&mut State) -> R) -> Result<R, String> {
+    edit_state(db, false, change)
+}
+
+fn edit_state<R>(db: &Db, durable: bool, change: impl FnOnce(&mut State) -> R) -> Result<R, String> {
     let _guard = STATE_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     let mut state = load(db)?;
     let result = change(&mut state);
     let path = state_path(db);
     let temp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(&state).map_err(|error| error.to_string())?;
-    fs::write(&temp, bytes)
-        .and_then(|()| fs::rename(&temp, &path))
-        .map_err(|error| format!("ompsdk state: {error}"))?;
+    use std::io::Write;
+    (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(&bytes)?;
+        if durable { file.sync_all()?; }
+        fs::rename(&temp, &path)?;
+        if durable { fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()?; }
+        Ok(())
+    })().map_err(|error| format!("ompsdk state: {error}"))?;
     STATE_REV.fetch_add(1, Ordering::SeqCst);
     Ok(result)
 }
@@ -238,6 +257,7 @@ fn rebuilt(card: &Card, sid: &str) -> Result<Entry, String> {
 }
 
 fn adopt(db: &Db, card: &Card, sid: &str) -> Result<Entry, String> {
+    audit::available(db, sid)?;
     if let Some(entry) = lookup(db, sid) {
         return Ok(entry);
     }
@@ -632,7 +652,7 @@ pub(super) fn tick(memo: &mut Memo, db: &Db, launch: &Launch, now: i64) -> usize
             return 0;
         }
     };
-    let work: Vec<Entry> = state.sessions.into_iter().filter(Entry::polled).collect();
+    let work: Vec<Entry> = state.sessions.into_iter().filter(|e| e.polled() && !state.intents.iter().any(|i| i.sid == e.sid)).collect();
     if work.is_empty() {
         return 0;
     }
@@ -657,8 +677,11 @@ pub(super) fn tick(memo: &mut Memo, db: &Db, launch: &Launch, now: i64) -> usize
         memo.failures = 0;
         // A restart of the daemon or its pool took these sessions and cut their turns.
         for entry in &work {
-            if entry.loaded && !entry.closing && !held.contains(&entry.sid) {
-                written += cut(memo, db, entry, now, false);
+            let lock = db.answer_lock(&format!("ompsdk:{}", entry.sid));
+            let Ok(_guard) = lock.try_lock() else { memo.recheck = true; continue };
+            let Ok(Some(fresh)) = audit::poll_entry(db, &entry.sid) else { continue };
+            if fresh.loaded && !fresh.closing && !held.contains(&fresh.sid) && serde_json::to_value(entry).ok() == serde_json::to_value(&fresh).ok() {
+                written += cut(memo, db, &fresh, now, false);
             }
         }
         return written;
@@ -674,20 +697,11 @@ pub(super) fn tick(memo: &mut Memo, db: &Db, launch: &Launch, now: i64) -> usize
             Err(std::sync::TryLockError::Poisoned(poison)) => poison.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => continue,
         };
-        // A card action may have changed the session since the poll read the state.
-        let changed;
-        let entry = if STATE_REV.load(Ordering::SeqCst) == revision {
-            entry
-        } else {
-            match lookup(db, &entry.sid) {
-                Some(fresh) if fresh.polled() => {
-                    changed = fresh;
-                    &changed
-                }
-                _ => continue,
-            }
-        };
-        written += step(memo, db, &client, entry, now, &mut called);
+        if STATE_REV.load(Ordering::SeqCst) == revision {
+            written += step(memo, db, &client, entry, now, &mut called);
+        } else if let Ok(Some(fresh)) = audit::poll_entry(db, &entry.sid) {
+            written += step(memo, db, &client, &fresh, now, &mut called);
+        }
     }
     written
 }
@@ -1410,6 +1424,7 @@ pub(super) fn launch_brief(
         entry.loaded = true;
         entry.cut = false;
         entry.parked = false;
+        entry.audit_cut = None;
         entry.closing = false;
         entry.continues = 0;
         entry.rechecked = false;
@@ -1535,6 +1550,7 @@ fn content_of(schema: &Value, answers: &[Answer]) -> Result<serde_json::Map<Stri
 /// question. An answer whose question is out of reach, after a restart or before the poll bound
 /// the session again, is kept and returns at once. The poll sends it.
 pub(super) fn answer_ask(db: &Db, card: &Card, sid: &str, req: &AnswerReq, launch: &Launch) -> Result<(), String> {
+    audit::available(db, sid)?;
     let key = card.tool_call_id.as_deref().ok_or("ask card has no question")?;
     let answers = if req.answers.is_empty() {
         vec![Answer {
@@ -1602,6 +1618,7 @@ pub(super) fn answer_plan(
     choice: PlanChoice<'_>,
     launch: &Launch,
 ) -> Result<(), String> {
+    audit::available(db, sid)?;
     let PlanChoice { option, refinement, executor, executor_effort } = choice;
     let key = card.tool_call_id.as_deref().ok_or("plan card has no review")?;
     let feedback = match option {
@@ -1647,6 +1664,7 @@ pub(super) fn answer_plan(
 /// Close an ompsdk session and resolve the cards it still has open. The close returns at
 /// once. The poll tells the daemon, and waits before each further try when the pool does not answer.
 pub(super) fn close(db: &Db, card: &Card, sid: &str, note: Option<&str>) -> Result<(), String> {
+    audit::available(db, sid)?;
     let open = db.unresolved_cards().map_err(|error| error.to_string())?;
     let reason = format!("closed ompsdk:{sid}");
     if !record_swipe(
@@ -1716,11 +1734,12 @@ pub(super) fn request_report(db: &Db, card: &Card, sid: &str, launch: &Launch) -
 /// that was still running, or that a restart cut, resumes with the cut prompt. The work then
 /// goes on where it stopped.
 pub(super) fn open_cli(db: &Db, card: &Card, sid: &str, launch: &Launch) -> Result<(), String> {
+    audit::available(db, sid)?;
     let entry = match lookup(db, sid) {
         Some(entry) => entry,
         None => rebuilt(card, sid)?,
     };
-    let mut running = entry.cut;
+    let mut running = entry.cut && entry.audit_cut.is_none();
     if entry.loaded {
         running |= retrying(|| {
             let client = ompsdk::client(socket(launch)?)?;
@@ -1789,13 +1808,18 @@ fn lease_held(sid: &str) -> Result<bool, String> {
     }
     let lease: Value =
         serde_json::from_slice(&output.stdout).map_err(|error| format!("omp session lease: {error}"))?;
-    Ok(held_by(&lease, sid))
+    held_by(&lease, sid)
 }
 
-/// Whether omp's lease report lists `sid` as held. An empty `held` list means nothing holds it.
-pub(super) fn held_by(lease: &Value, sid: &str) -> bool {
-    lease
-        .get("held")
-        .and_then(Value::as_array)
-        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(sid)))
+/// Whether omp's lease report lists `sid` as held. A complete, valid `held` array is required;
+/// a malformed report is not an empty inventory. Returns Err when the report cannot be read.
+pub(super) fn held_by(lease: &Value, sid: &str) -> Result<bool, String> {
+    for field in ["held", "unknown"] {
+        let ids = lease[field].as_array().ok_or_else(|| format!("lease report has no {field} array"))?;
+        if ids.iter().any(|id| !id.as_str().is_some_and(|s| !s.is_empty())) {
+            return Err(format!("invalid {field} lease ID"));
+        }
+    }
+    if !lease["unknown"].as_array().unwrap().is_empty() { return Err("lease inventory incomplete".into()); }
+    Ok(lease["held"].as_array().unwrap().iter().any(|id| id == sid))
 }

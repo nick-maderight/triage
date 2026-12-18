@@ -4,6 +4,7 @@
 //! Every write broadcasts on `bus` after it commits.
 
 use crate::cards::Tracker;
+pub(crate) mod audit;
 use crate::db::Db;
 use axum::{extract::State, response::IntoResponse};
 use tower_http::compression::{predicate::NotForContentType, CompressionLayer, DefaultPredicate, Predicate};
@@ -1817,6 +1818,11 @@ pub async fn serve(
     if let Err(error) = crate::cards::write_report_format(&state.db) {
         eprintln!("triage: {error}");
     }
+
+    if let Err(error) = audit::start(Arc::clone(&state)).await {
+        eprintln!("triage: audit endpoint unavailable: {error}");
+    }
+
     std::sync::LazyLock::force(&MODELS_LOAD);
     let poll_state = Arc::clone(&state);
     tokio::spawn(async move {
