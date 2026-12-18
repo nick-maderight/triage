@@ -60,7 +60,7 @@ impl Drop for Workspace {
     }
 }
 
-fn socket() -> PathBuf {
+pub(super) fn socket() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)

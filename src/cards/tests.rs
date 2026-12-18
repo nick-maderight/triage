@@ -748,6 +748,32 @@ fn briefs_forbid_asking_for_a_send_and_shape_the_report_as_star() {
     );
 }
 
+// Regression. On 2026-12-17 the report format spelled out the wording a `Remaining:` line must
+// avoid. omp's `brief-is-the-approval` rule stops a reply or a file write in which a hold or
+// wait word comes before "for" or "on", then Nick, "your" or "the user", then a decision or an
+// approval. It stopped 22 plan and report writes that copied the bullet.
+#[test]
+fn a_brief_never_words_a_step_as_waiting_on_approval() {
+    let mut phrases = Vec::new();
+    for verb in ["held", "hold", "holds", "holding", "wait", "waits", "waiting"] {
+        for owner in ["nick", "nick's", "your", "the user", "the user's"] {
+            for noun in ["decision", "approval", "go-ahead", "sign-off"] {
+                phrases.push(format!("{verb} for {owner} {noun}"));
+                phrases.push(format!("{verb} on {owner} {noun}"));
+            }
+        }
+    }
+    let card = finding_card(Path::new("/tmp"));
+    for start in [Start::Goal, Start::Plan, Start::PlanInto(None, None)] {
+        for task in [Task::Investigate, Task::Fix, Task::Act, Task::Verify, Task::Simplify] {
+            let brief = dispatch_brief(&card, start, task, None).to_lowercase();
+            let brief = brief.split_whitespace().collect::<Vec<_>>().join(" ");
+            let said = phrases.iter().find(|phrase| brief.contains(phrase.as_str()));
+            assert_eq!(said, None, "in the {start:?} brief of {task:?}");
+        }
+    }
+}
+
 #[test]
 fn a_headline_shows_a_link_label_and_ends_at_a_sentence() {
     // A reply that opens with a link. Its 80-character cut ended inside the link.
@@ -9890,7 +9916,8 @@ fn ompsdk_card(db: &Db, id: &str, kind: Kind) -> Card {
     card
 }
 
-/// A bin directory with fake tmux and omp, which can report a lease for sid-1.
+/// A bin directory with fake tmux and omp. The fake omp reports the lease of sid-1 as free, as
+/// held, or as one it could not probe.
 #[cfg(unix)]
 fn ompsdk_cli_bin(root: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -9899,7 +9926,7 @@ fn ompsdk_cli_bin(root: &Path) -> PathBuf {
     let omp = bin.join("omp");
     fs::write(
         &omp,
-        "#!/bin/sh\nif [ -f \"$HOME/lease-held\" ]; then echo '{\"held\": [\"sid-1\"]}'; else echo '{\"held\": false}'; fi\n",
+        "#!/bin/sh\nif [ -f \"$HOME/lease-unknown\" ]; then echo '{\"held\":[],\"unknown\":[\"sid-1\"]}'; elif [ -f \"$HOME/lease-held\" ]; then echo '{\"held\":[\"sid-1\"],\"unknown\":[]}'; else echo '{\"held\":[],\"unknown\":[]}'; fi\n",
     )
     .unwrap();
     fs::set_permissions(&omp, fs::Permissions::from_mode(0o700)).unwrap();
@@ -10185,18 +10212,76 @@ fn ompsdk_reloaded_dispatch_child() {
     ompsdk_poll_until(&mut memo, &db, &launch, |db| db.card("done:ompsdk:sid-1:e2").unwrap().is_some());
 }
 
+/// A reloaded copy of the card of a finished ompsdk session that triage closed and forgot.
+#[cfg(unix)]
+fn ompsdk_forgotten_session(root: &Path) -> (Db, FakeOmpsdk, Launch, Card) {
+    write_ompsdk_transcript(&root.join("home"), &[ompsdk_entry("e1", "ENVOY_STATUS: complete\n\nDone.")]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(root, "brief.md", "SCENARIO plain");
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, Start::Goal, None, "Reload it").unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| db.card("done:ompsdk:sid-1:e1").unwrap().is_some());
+    let (card, _) = db.card("done:ompsdk:sid-1:e1").unwrap().unwrap();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        let state: Value = serde_json::from_str(&fs::read_to_string(root.join("ompsdk-sessions.json")).unwrap()).unwrap();
+        state["sessions"][0]["loaded"] == false && state["sessions"][0]["closing"] == false
+    });
+    super::close(&db, &card, &Launch::default(), None).unwrap();
+    let copy = reload_ompsdk_card(&db, &card);
+    (db, fake, launch, copy)
+}
+
+// omp lists a session under `unknown` when it cannot probe the lease. A person's own action on
+// a card still goes ahead.
+
+#[test]
+fn ompsdk_open_cli_opens_a_session_whose_lease_omp_cannot_probe() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("ompsdk_unprobed_cli_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn ompsdk_unprobed_cli_child() {
+    let Some(root) = child_root("ompsdk_unprobed_cli_child") else { return };
+    let (db, _fake, launch, copy) = ompsdk_forgotten_session(&root);
+    fs::write(root.join("home/lease-unknown"), "").unwrap();
+    ompsdk_track::open_cli(&db, &copy, "sid-1", &launch).unwrap();
+    let log = fs::read_to_string(root.join("home/tmux.log")).unwrap();
+    assert!(log.contains("omp --resume='"), "{log}");
+}
+
+#[test]
+fn ompsdk_reloaded_card_dispatch_retracks_a_session_whose_lease_omp_cannot_probe() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("ompsdk_unprobed_dispatch_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn ompsdk_unprobed_dispatch_child() {
+    let Some(root) = child_root("ompsdk_unprobed_dispatch_child") else { return };
+    let (db, _fake, launch, copy) = ompsdk_forgotten_session(&root);
+    let next = ompsdk_brief(&root, "next.md", "SCENARIO plain");
+    fs::write(root.join("home/lease-unknown"), "").unwrap();
+    assert_eq!(ompsdk_track::launch_brief(&db, &copy, &launch, &next, Start::Goal, None).unwrap(), "ompsdk:sid-1");
+    assert!(ompsdk_track::tracked(&db, "sid-1"));
+}
+
 #[test]
 fn lease_report_holds_only_the_session_it_names() {
     let sid = "01a20a9f-4921-77b7-aa76-719bc592d7a5";
-    assert!(!ompsdk_track::held_by(
-        &json!({"held": [], "unknown": []}),
-        sid
-    ));
-    assert!(!ompsdk_track::held_by(
-        &json!({"held": ["01a20a9f-46c9-77e0-bb2e-3f4e43d6bcc1"]}),
-        sid
-    ));
-    assert!(ompsdk_track::held_by(&json!({"held": [sid]}), sid));
+    assert_eq!(ompsdk_track::held_by(&json!({"held": [], "unknown": []}), sid), Ok(Some(false)));
+    assert_eq!(ompsdk_track::held_by(&json!({"held": ["other"], "unknown": []}), sid), Ok(Some(false)));
+    assert_eq!(ompsdk_track::held_by(&json!({"held": [sid], "unknown": []}), sid), Ok(Some(true)));
+    assert_eq!(ompsdk_track::held_by(&json!({"held": [], "unknown": [sid]}), sid), Ok(None));
+    for bad in [json!({}), json!({"held": []}), json!({"held": [0], "unknown": []})] {
+        assert!(ompsdk_track::held_by(&bad, sid).is_err());
+    }
 }
 
 #[test]

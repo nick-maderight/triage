@@ -2,6 +2,9 @@
 //! session triage holds. A reader thread routes the daemon's replies, agent requests and turn
 //! ends into the state each session's calls and tracker read.
 
+#[cfg(test)]
+mod audit_tests;
+
 use crate::cards::THINKING_LEVELS;
 use crate::events::Card;
 use serde_json::{Value, json};
@@ -103,6 +106,44 @@ pub struct Resumed {
     pub held: bool,
 }
 
+/// One session the daemon's status reports, with its audit identity.
+pub struct AuditSession {
+    pub sid: String,
+    /// The pool row the session came from.
+    pub pool: String,
+    /// Whether the row's child is a stale (old) child.
+    pub stale: bool,
+    /// The audit token, bound to boot, worker generation, incarnation, promptId and revision.
+    /// Present only when the daemon considers the session eligible.
+    pub token: Option<String>,
+    /// The session incarnation, a string as the worker reports it.
+    pub incarnation: Option<String>,
+    /// The prompt the hub still waits on, which the retire must target.
+    pub prompt_id: Option<String>,
+    /// The session's last-work revision the token binds.
+    pub revision: Option<u64>,
+    /// Seconds since the session's last reliable work, from the daemon's probe.
+    pub quiet_s: Option<u64>,
+    /// The daemon boot id, a string as `status.boot` reports it.
+    pub boot: String,
+}
+
+/// The daemon's answer to one `_ompsdk/retireStalled` call.
+pub struct AuditCut {
+    /// `retired`, `eligible` (a dry run) or `refused`.
+    pub outcome: String,
+    pub sid: String,
+    pub prompt_id: Option<String>,
+    pub cut_id: String,
+    /// The session incarnation, a string as the worker reports it.
+    pub incarnation: Option<String>,
+    pub revision: Option<u64>,
+    pub transcript: Option<String>,
+    /// The cut time as an ISO-8601 string.
+    pub cut_at: Option<String>,
+    pub reason: Option<String>,
+}
+
 /// Whether an error came from the daemon, its pool or the socket, and not from the session.
 /// A later try can succeed after such an error. An error omp itself gave will repeat.
 pub fn transient(error: &str) -> bool {
@@ -111,6 +152,198 @@ pub fn transient(error: &str) -> bool {
         .any(|start| error.starts_with(start))
         || error.ends_with(" timed out")
 }
+/// The audit protocol version the hub reports. A hub that omits it or reports another version
+/// does not support the destructive audit path, and its unknown policy protects mixed versions.
+pub const AUDIT_PROTOCOL: u64 = 1;
+
+/// One admin `_ompsdk/*` request over a private daemon socket, sent as newline-delimited JSON
+/// with no `initialize`, so it never binds a pool or starts a worker. It returns the reply's
+/// `result`, or the error the daemon gave.
+pub(crate) fn admin_rpc(socket: &Path, method: &str, params: Value) -> Result<Value, String> {
+    let mut stream = UnixStream::connect(socket)
+        .map_err(|error| format!("could not reach ompsdk at {}: {error}", socket.display()))?;
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    #[cfg(target_os = "linux")]
+    let uid = unsafe {
+        let mut cred: libc::ucred = std::mem::zeroed();
+        let mut size = std::mem::size_of_val(&cred) as libc::socklen_t;
+        if libc::getsockopt(stream.as_raw_fd(),libc::SOL_SOCKET,libc::SO_PEERCRED,(&raw mut cred).cast(),&mut size) != 0 || size as usize != std::mem::size_of_val(&cred) { return Err("unknown daemon UID".into()); }
+        cred.uid
+    };
+    #[cfg(not(target_os = "linux"))]
+    let uid = unsafe {
+        let (mut uid,mut gid) = (0,0);
+        if libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) != 0 { return Err("unknown daemon UID".into()); }
+        uid
+    };
+    if uid != unsafe { libc::geteuid() } { return Err("daemon has another UID".into()); }
+    let limit = Some(Duration::from_secs(15));
+    stream.set_read_timeout(limit).and_then(|()| stream.set_write_timeout(limit)).map_err(|e| e.to_string())?;
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let line = serde_json::to_string(&request).map_err(|error| error.to_string())?;
+    stream
+        .write_all(line.as_bytes())
+        .and_then(|()| stream.write_all(b"\n"))
+        .map_err(|error| error.to_string())?;
+    let mut reply = String::new();
+    BufReader::new(stream.take(4 * 1024 * 1024))
+        .read_line(&mut reply)
+        .map_err(|error| format!("ompsdk admin read failed: {error}"))?;
+    if !reply.ends_with('\n') { return Err("incomplete or oversized daemon reply".into()); }
+    let message: Value = serde_json::from_str(reply.trim())
+        .map_err(|error| format!("ompsdk admin reply malformed: {error}"))?;
+    if message["jsonrpc"] != "2.0" || message["id"] != 1 { return Err("wrong daemon response ID or protocol".into()); }
+    if let Some(error) = message.get("error") {
+        return Err(rpc_error(error));
+    }
+    message
+        .get("result")
+        .cloned()
+        .ok_or_else(|| "ompsdk admin reply carried no result".to_owned())
+}
+
+/// The `_ompsdk/status` reply, validated as a complete pool and session inventory. A malformed
+/// row is not an empty inventory, and a legacy held-only report reads as unsupported.
+fn admin_status(socket: &Path, audit: bool) -> Result<Value, String> {
+    let params = if audit { json!({"audit": true}) } else { Value::Null };
+    let status = admin_rpc(socket, "_ompsdk/status", params)?;
+    if status["audit_protocol"].as_u64() != Some(AUDIT_PROTOCOL) { return Err("hub does not support the audit protocol".into()); }
+    Ok(status)
+}
+
+/// The daemon boot id a status row reports.
+pub(crate) fn boot_of(status: &Value) -> Result<String, String> {
+    status
+        .get("boot")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "status has no boot id".to_owned())
+}
+
+/// Every session row of a validated status, with its audit identity.
+fn audit_rows(status: &Value) -> Result<Vec<AuditSession>, String> {
+    let boot = boot_of(status)?;
+    let pools = status
+        .get("pools")
+        .and_then(Value::as_array)
+        .ok_or("status has no pools array")?;
+    let mut found = Vec::new();
+    for pool in pools {
+        let pool_name = pool
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .ok_or("status pool has no name")?
+            .to_owned();
+        let stale = pool.get("stale").and_then(Value::as_bool).ok_or("status has no generation state")?;
+        let sessions = pool
+            .get("sessions")
+            .and_then(Value::as_array)
+            .ok_or("status pool has no sessions array")?;
+        for session in sessions {
+            if let Some(token) = session.get("audit_token") && (token.as_str().is_none_or(str::is_empty) || ["incarnation","promptId"].iter().any(|k| session[*k].as_str().is_none_or(str::is_empty)) || session["revision"].as_u64().is_none() || session["quiet_s"].as_u64().is_none_or(|n| n < 86_400)) { return Err("incomplete audit grant".into()); }
+            found.push(AuditSession {
+                sid: session
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .ok_or("status session has no string id")?
+                    .to_owned(),
+                pool: pool_name.clone(),
+                stale,
+                token: session.get("audit_token").and_then(Value::as_str).map(str::to_owned),
+                incarnation: session.get("incarnation").and_then(Value::as_str).map(str::to_owned),
+                prompt_id: session.get("promptId").and_then(Value::as_str).map(str::to_owned),
+                revision: session.get("revision").and_then(Value::as_u64),
+                quiet_s: session.get("quiet_s").and_then(Value::as_u64),
+                boot: boot.clone(),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Bookkeeping inventory: the boot id and every session row from an ordinary status, which
+/// sends no probe. Requires the audit protocol marker, so a legacy or mixed-version hub reads
+/// as unsupported rather than an empty inventory that bookkeeping could wrongly clear.
+pub(crate) fn admin_inventory(socket: &Path) -> Result<(String, Vec<AuditSession>), String> {
+    let status = admin_status(socket, false)?;
+    Ok((boot_of(&status)?, audit_rows(&status)?))
+}
+
+/// Audited scan for the destructive audit: probes the hub's current candidates and returns
+/// every session row with its audit identity. A hub that does not report a supported audit
+/// protocol is refused, which keeps an unsupported hub from ever being cut.
+pub(crate) fn admin_audit_sessions(socket: &Path) -> Result<Vec<AuditSession>, String> {
+    let status = admin_status(socket, true)?;
+    audit_rows(&status)
+}
+
+/// Ask the daemon to route a retire of `sid` to its worker. A token the daemon no longer
+/// matches returns `outcome: refused` with `reason: stale_token`.
+pub(crate) fn admin_retire_stalled(
+    socket: &Path,
+    pool: &str,
+    sid: &str,
+    token: &str,
+    cut_id: &str,
+    dry_run: bool,
+) -> Result<AuditCut, String> {
+    let result = admin_rpc(
+        socket,
+        "_ompsdk/retireStalled",
+        json!({
+            "pool": pool,
+            "sessionId": sid,
+            "token": token,
+            "cutId": cut_id,
+            "dryRun": dry_run,
+        }),
+    )?;
+    Ok(AuditCut {
+        outcome: result["outcome"].as_str().unwrap_or_default().to_owned(),
+        sid: result["sessionId"].as_str().unwrap_or_default().to_owned(),
+        prompt_id: result["promptId"].as_str().map(str::to_owned),
+        cut_id: result["cutId"].as_str().unwrap_or_default().to_owned(),
+        incarnation: result["incarnation"].as_str().map(str::to_owned),
+        revision: result["revision"].as_u64(),
+        transcript: result["transcript"].as_str().map(str::to_owned),
+        cut_at: result["cutAt"].as_str().map(str::to_owned),
+        reason: result["reason"].as_str().map(str::to_owned),
+    })
+}
+
+/// The session ids the daemon holds in the triage pool, as the union of its current and stale
+/// child rows. Every pool and session must describe itself, so a malformed report is not an
+/// empty inventory and never clears a tracked session.
+pub(crate) fn held_ids(status: &Value) -> Result<HashSet<String>, String> {
+    let pools = status
+        .get("pools")
+        .and_then(Value::as_array)
+        .ok_or("status has no pools array")?;
+    let mut ids = HashSet::new();
+    for pool in pools {
+        let sessions = pool
+            .get("sessions")
+            .and_then(Value::as_array)
+            .ok_or("status pool has no sessions array")?;
+        let is_triage = pool["name"].as_str().filter(|s| !s.is_empty()).ok_or("status pool has no name")? == POOL;
+        for session in sessions {
+            let id = session
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .ok_or("status session has no string id")?;
+            if is_triage {
+                ids.insert(id.to_owned());
+            }
+        }
+    }
+    Ok(ids)
+}
+
 
 /// Where a session's turn stands, as the daemon reports it.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -169,13 +402,20 @@ impl Client {
             id: CLIENTS_MADE.fetch_add(1, Ordering::SeqCst),
             link,
         };
+        let mut meta = json!({"ompsdk": {"pool": pool, "lifetime": if draft { "attached" } else { "durable" }}});
+        // The audit opt-in is a sibling of `ompsdk`. A draft pool never opts in.
+        if let Some(fields) = meta.as_object_mut()
+            && !draft
+        {
+            fields.insert("ompsdkAudit".to_owned(), json!({}));
+        }
         let init = client.call(
             "initialize",
             json!({
                 "protocolVersion": 1,
                 "clientCapabilities": {"elicitation": {"form": {}}},
                 "clientInfo": {"name": "triage", "version": env!("CARGO_PKG_VERSION")},
-                "_meta": {"ompsdk": {"pool": pool, "lifetime": if draft { "attached" } else { "durable" }}},
+                "_meta": meta,
             }),
         )?;
         if draft && init["_meta"]["ompsdk"]["pool"] != pool {
@@ -216,18 +456,13 @@ impl Client {
         Ok(Resumed { running, held: meta["held"].as_bool().unwrap_or(true) })
     }
 
-    /// The sessions the daemon holds in the triage pool. The daemon answers this itself, and a
-    /// busy or wedged pool does not delay it.
+    /// The sessions the daemon holds in the triage pool, as the union of its current and stale
+    /// child rows. The daemon answers this itself, so a busy or wedged pool does not delay it.
+    /// A complete, valid `pools` and `sessions` inventory is required: a malformed row is not an
+    /// empty inventory, and an incomplete report never clears a tracked session.
     pub fn held(&self) -> Result<HashSet<String>, String> {
         let status = self.call("_ompsdk/status", Value::Null)?;
-        Ok(status["pools"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|pool| pool["name"] == POOL)
-            .flat_map(|pool| pool["sessions"].as_array().into_iter().flatten())
-            .filter_map(|session| session["id"].as_str().map(str::to_owned))
-            .collect())
+        held_ids(&status)
     }
 
     /// Whether this connection started or resumed the session. A reconnect knows none.
