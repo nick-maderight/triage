@@ -534,6 +534,7 @@ fn apply_launch_choices(
         if !engine.shares_selectors(launch.engine) {
             launch.model = None;
             launch.thinking = None;
+            launch.executor = None;
         }
         launch.engine = engine;
     }
@@ -558,26 +559,17 @@ fn apply_launch_choices(
 /// and its choices are checked here for every caller, clients and direct API alike.
 fn check_start(
     launch: &crate::cards::Launch,
-    mode: Option<&str>,
+    _mode: Option<&str>,
     start: crate::cards::Start<'_>,
-    executor_thinking: Option<&str>,
+    _executor_thinking: Option<&str>,
 ) -> Result<(), String> {
+    // dsh resolves its phases from its own catalog, and the start carries each phase's choice.
+    if launch.engine == crate::cards::Engine::Dsh {
+        crate::cards::dsh_launch_choices(launch, start)?;
+        return Ok(());
+    }
     if let crate::cards::Start::PlanInto(executor, effort) = start {
         crate::cards::plan_into_choices(executor, effort)?;
-    }
-    if launch.engine == crate::cards::Engine::Dsh {
-        let mode = mode.unwrap_or(launch.engine.default_mode());
-        let executor = match start {
-            crate::cards::Start::PlanInto(executor, _) => executor,
-            _ => None,
-        };
-        crate::cards::dsh_launch_choices(
-            mode,
-            launch.model.as_deref(),
-            launch.thinking.as_deref(),
-            executor,
-            executor_thinking,
-        )?;
     }
     Ok(())
 }
@@ -924,6 +916,8 @@ struct Model {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     level: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    efforts: Option<Vec<String>>,
 }
 
 #[derive(Clone, Default)]
@@ -1040,7 +1034,7 @@ fn roles_from_config(stdout: &str, chat: Option<&[Model]>) -> Vec<Model> {
     roles.sort();
     roles
         .into_iter()
-        .map(|(role, name, level)| Model { selector: format!("@{role}"), name, level })
+        .map(|(role, name, level)| Model { selector: format!("@{role}"), name, level, efforts: None })
         .collect()
 }
 
@@ -1092,7 +1086,7 @@ fn execution_models(models: &[Model], cycle: &[String]) -> Vec<Model> {
                 .iter()
                 .find(|model| model.selector == selector)
                 .cloned()
-                .unwrap_or_else(|| Model { selector, name: format!("{role} role"), level: None })
+                .unwrap_or_else(|| Model { selector, name: format!("{role} role"), level: None, efforts: None })
         })
         .collect()
 }
@@ -1153,7 +1147,7 @@ fn parse_catalog(stdout: &str, enabled: &[String]) -> Option<Vec<Model>> {
                     return None;
                 }
                 let name = m["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(selector);
-                Some(Model { selector: selector.to_owned(), name: name.to_owned(), level: None })
+                Some(Model { selector: selector.to_owned(), name: name.to_owned(), level: None, efforts: None })
             })
             .collect(),
     )
@@ -1191,16 +1185,35 @@ async fn models(
         (None, None)
     };
     if engine == crate::cards::Engine::Dsh {
-        let route = |selector: &str| Model { selector: selector.to_owned(), name: selector.to_owned(), level: None };
+        let rows = match state.launch.dsh_route_dir.as_deref() {
+            Some(dir) => crate::cards::dsh_catalog(dir),
+            None => Err("dsh needs --dsh-route-dir for its Magpie routes".to_owned()),
+        };
+        let rows = match rows {
+            Ok(rows) => rows,
+            Err(error) => return error_response(axum::http::StatusCode::SERVICE_UNAVAILABLE, &error),
+        };
+        let row = |row: &crate::cards::DshModel| Model {
+            selector: row.selector.clone(),
+            name: row.name.clone(),
+            level: None,
+            efforts: Some(row.efforts.clone()),
+        };
+        let mut thinking: Vec<String> = rows.iter().flat_map(|row| row.efforts.iter().cloned()).collect();
+        thinking.sort();
+        thinking.dedup();
         let body = serde_json::json!({
             "engine": engine.name(),
-            "models": [route(crate::cards::PLANNER_ROUTE)],
-            "execution_models": [route(crate::cards::EXECUTION_ROUTE)],
-            "thinking": [crate::cards::PLANNER_EFFORT, crate::cards::EXECUTION_EFFORT],
+            "models": rows.iter().map(row).collect::<Vec<_>>(),
+            "execution_models": rows.iter().map(row).collect::<Vec<_>>(),
+            "thinking": thinking,
             "default_mode": engine.default_mode(),
             "default": crate::cards::PLANNER_ROUTE,
             "default_thinking": crate::cards::PLANNER_EFFORT,
+            "goal_default": crate::cards::EXECUTION_ROUTE,
+            "goal_default_thinking": crate::cards::EXECUTION_EFFORT,
             "default_executor": crate::cards::EXECUTION_ROUTE,
+            "default_executor_thinking": crate::cards::EXECUTION_EFFORT,
         });
         return axum::Json(body).into_response();
     }
@@ -1211,7 +1224,7 @@ async fn models(
             .await
             .unwrap_or_default()
             .into_iter()
-            .map(|(selector, name)| Model { selector, name, level: None })
+            .map(|(selector, name)| Model { selector, name, level: None, efforts: None })
             .collect::<Vec<_>>();
         serde_json::json!({
             "engine": engine.name(),

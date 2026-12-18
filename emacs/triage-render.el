@@ -519,18 +519,21 @@ An info card with no action holds only its note, under no heading."
       (when (triage-render--present-p action)
         (triage-render--insert-markdown action)
         (triage-render--gap))
-      (cond
-       ((equal kind "info"))
-       ((not (triage-card-answerable-p card))
-        (triage-render--readonly-options card))
-       ((and asking (< (triage-draft-step draft) (length questions)))
-        (triage-render--question-step card draft actions-fn))
-       (asking (triage-render--review card draft actions-fn))
-       (t
-        (triage-render--plain-options card draft actions-fn)
-        (when (equal kind "plan")
-          (triage-render--execution draft actions-fn))))
-      (triage-render--note draft actions-fn))))
+      ;; The deck pins the card from here when the whole section is too tall.
+      (let ((from (point)))
+        (cond
+         ((equal kind "info"))
+         ((not (triage-card-answerable-p card))
+          (triage-render--readonly-options card))
+         ((and asking (< (triage-draft-step draft) (length questions)))
+          (triage-render--question-step card draft actions-fn))
+         (asking (triage-render--review card draft actions-fn))
+         (t
+          (triage-render--plain-options card draft actions-fn)
+          (when (equal kind "plan")
+            (triage-render--execution draft actions-fn))))
+        (triage-render--note draft actions-fn)
+        (put-text-property from (point) 'triage-choices t)))))
 
 (defun triage-render--separate (columns separator)
   "Insert SEPARATOR before the next item of a line, COLUMNS wide.

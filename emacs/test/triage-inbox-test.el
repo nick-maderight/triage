@@ -336,5 +336,118 @@ The edit goes out as the answer's `draft', apart from Your text."
           (should-not (gethash "lf-1.v1" triage-queue--drafts)))
       (with-current-buffer editor (set-buffer-modified-p nil))
       (kill-buffer editor))))
+
+(defun triage-inbox-test--tall-card (id lines &optional action)
+  "Return a finding card ID whose Situation is LINES lines long.
+Its Action section holds the text ACTION above two options."
+  `((id . ,id) (kind . "finding") (title . ,id)
+    (star . ((situation . ,(mapconcat (lambda (n) (format "- Line %d" n))
+                                      (number-sequence 1 lines) "\n"))
+             ,@(and action `((action . ,action)))))
+    (options . (((label . "Send") (recommended . t)) ((label . "Skip"))))))
+
+(defmacro triage-inbox-test--with-window (cards &rest body)
+  "Run BODY in a deck with the first of CARDS drawn in the selected window.
+BODY sees that window as `window' and the deck buffer as `deck'."
+  (declare (indent 1))
+  `(let* ((triage-queue-cards ,cards)
+          (triage-queue-shown-id nil)
+          (triage-queue--inflight (make-hash-table :test #'equal))
+          (triage-queue--drafts (make-hash-table :test #'equal))
+          (triage-queue-update-hook nil)
+          (triage-queue-client-stale nil)
+          (window (selected-window))
+          (previous (window-buffer window))
+          (deck (get-buffer-create "*triage*")))
+     (unwind-protect
+         (progn
+           (set-window-buffer window deck)
+           (with-current-buffer deck
+             (triage-inbox-mode)
+             (triage-inbox--render)
+             ,@body))
+       ;; Killing the deck deletes its pinned window, which is dedicated.
+       (kill-buffer deck)
+       (select-window window)
+       (set-window-buffer window previous))))
+
+(ert-deftest triage-inbox-test-tall-card-keeps-its-actions-on-screen ()
+  "A card taller than its window shows its Action section in a window below.
+The deck window hides that part, so the card shows it once."
+  (triage-inbox-test--with-window (list (triage-inbox-test--tall-card "tall" 60))
+    (let* ((pin (triage-inbox--pin-of window))
+           (tail (and pin (window-start pin))))
+      (should pin)
+      (should (string-prefix-p "Action" (buffer-substring tail (point-max))))
+      (should (<= 1 (cdr (window-text-pixel-size pin tail (point-max)))
+                  (window-body-height pin t)))
+      (should (= 0 (cdr (window-text-pixel-size window tail (point-max)))))
+      (should (< 0 (cdr (window-text-pixel-size window (point-min) tail)))))))
+
+(ert-deftest triage-inbox-test-card-that-fits-closes-the-pinned-window ()
+  "Moving from a tall card to one that fits leaves the deck one window."
+  (triage-inbox-test--with-window
+      (list (triage-inbox-test--tall-card "tall" 60)
+            (triage-inbox-test--tall-card "short" 2))
+    (should (triage-inbox--pin-of window))
+    (triage-inbox-next)
+    (should (equal triage-inbox--shown-id "short"))
+    (should (equal (get-buffer-window-list deck nil t) (list window)))))
+
+(ert-deftest triage-inbox-test-long-action-pins-from-its-first-choice ()
+  "An Action section too tall to pin whole is pinned from its first choice.
+One whose choices are too tall as well is left to scroll with the card."
+  (let ((text (lambda (lines)
+                (mapconcat #'identity (make-list lines "Basis.") "\n\n"))))
+    ;; This section fits the window and is taller than two thirds of it.
+    (triage-inbox-test--with-window
+        (list (triage-inbox-test--tall-card "long" 60 (funcall text 5)))
+      (let ((pin (triage-inbox--pin-of window)))
+        (should pin)
+        (should (string-match-p "\\`[ \n]*1 Send"
+                                (buffer-substring (window-start pin) (point-max))))))
+    (triage-inbox-test--with-window
+        (list `((options . ,(mapcar (lambda (n)
+                                      `((label . ,(format "Choice %d" n))
+                                        (description . ,(funcall text 2))))
+                                    (number-sequence 1 8)))
+                ,@(triage-inbox-test--tall-card "choices" 60)))
+      (should (equal (get-buffer-window-list deck nil t) (list window))))))
+
+(ert-deftest triage-inbox-test-key-in-the-pinned-window-runs-in-the-deck-window ()
+  "A key pressed in the pinned window selects the deck window first.
+A click leaves the pinned window selected, and so does marked text."
+  (triage-inbox-test--with-window (list (triage-inbox-test--tall-card "tall" 60))
+    (let ((pin (triage-inbox--pin-of window))
+          (transient-mark-mode t))
+      (select-window pin)
+      (let ((last-command-event `(mouse-1 (,pin 1 (0 . 0) 0))))
+        (run-hooks 'pre-command-hook))
+      (should (eq (selected-window) pin))
+      (let ((last-command-event ?j))
+        (push-mark (point-max) t t)
+        (run-hooks 'pre-command-hook)
+        (should (eq (selected-window) pin))
+        (deactivate-mark)
+        (run-hooks 'pre-command-hook))
+      (should (eq (selected-window) window)))))
+
+(ert-deftest triage-inbox-test-quitting-the-deck-closes-its-pinned-window ()
+  "Quitting the deck window leaves no window on the deck."
+  (triage-inbox-test--with-window (list (triage-inbox-test--tall-card "tall" 60))
+    (should (triage-inbox--pin-of window))
+    (quit-window)
+    (should-not (get-buffer-window-list deck nil t))))
+
+(ert-deftest triage-inbox-test-wheel-over-the-pinned-window-scrolls-the-card ()
+  "A wheel turned over the pinned window scrolls the deck window above it."
+  (require 'mwheel)
+  (triage-inbox-test--with-window (list (triage-inbox-test--tall-card "tall" 60))
+    (let* ((pin (triage-inbox--pin-of window))
+           (tail (window-start pin)))
+      (triage-inbox-wheel `(wheel-down (,pin ,tail (0 . 0) 0)))
+      (should (> (window-start window) (point-min)))
+      (should (= (window-start pin) tail)))))
+
 (provide 'triage-inbox-test)
 ;;; triage-inbox-test.el ends here

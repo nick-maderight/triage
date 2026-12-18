@@ -182,12 +182,8 @@ const S = {
     plan: 'Read-only planning. The plan arrives here for review before anything runs.',
     'plan-into': 'Plans read-only, then runs the plan without review.',
   };
-  // dsh pins one route per phase. Goal runs the executor. Plan into runs a planner then an executor.
-  const DSH_MODES = ['goal', 'plan-into'],
-    DSH_ROUTES = {
-      goal: { model: 'magpie-execution', thinking: 'high' },
-      'plan-into': { model: 'magpie-planner', thinking: 'xhigh', executor: 'magpie-execution', executorThinking: 'high' },
-    };
+  // dsh runs two modes. Goal runs the executor. Plan into runs a planner then an executor.
+  const DSH_MODES = ['goal', 'plan-into'];
   // What a session is asked to do. The daemon keeps each task's direction text. The sheet
   // shows its help line, and the result message names the launch by its verb.
   const TASKS = {
@@ -2715,7 +2711,6 @@ const S = {
         data = await load(engine);
       if (run !== modelLoad) return;
       const model = PICKERS['compose-model'],
-        thinking = PICKERS['compose-thinking'],
         executor = PICKERS['compose-executor'];
       model.data = data;
       if ($('#compose')?.open) {
@@ -2724,13 +2719,6 @@ const S = {
       }
       PICKERS['compose-engine'].fallback = daemon;
       model.options = executor.options = options(data.models);
-      model.fallback = data.default
-        ? model.options.find((option) => option.value === data.default)?.label || data.default
-        : `${engine} default`;
-      thinking.fallback = data.default_thinking ?? `${engine} default`;
-      executor.fallback = data.default_executor
-        ? executor.options.find((option) => option.value === data.default_executor)?.label || data.default_executor
-        : 'omp smol role';
       showSheetTarget(sheetCard(), engine);
       refreshEfforts('compose');
       for (const id of ['engine', 'model', 'thinking', 'executor', 'executor-effort'])
@@ -2752,13 +2740,21 @@ const S = {
   }
   // A model decides which thinking levels it accepts. A model with no reasoning control offers
   // only Default, which sends no effort, and an engine that names none offers its whole list.
-  // An execution effort belongs to the model it changes. An unset effort names the level the
-  // launch runs at, which the daemon applies the same way.
+  // The execution effort belongs to the model it changes. Leaving it unset names the level the
+  // launch runs at, which the daemon applies the same way. The shown mode decides which of
+  // those defaults a blank field names.
   function refreshEfforts(sheet) {
     const data =
-      sheet === 'plan' ? PICKERS['plan-executor'].data : PICKERS[`${sheet}-model`]?.data;
+        sheet === 'plan' ? PICKERS['plan-executor'].data : PICKERS[`${sheet}-model`]?.data,
+      engine =
+        sheet === 'plan'
+          ? PICKERS['plan-executor']?.engine || 'omp'
+          : $('#compose-engine')?.value || PICKERS['compose-engine'].fallback;
     if (!data) return;
-    const levels = (selector) => effortLevels(data, selector),
+    // dsh runs the execution row in Goal. A blank field names the goal rows there.
+    const goal = sheet === 'compose' && shownSheetMode() === 'goal',
+      pair = goal && data.goal_default ? data.goal_default : data.default,
+      launchLevel = goal && data.goal_default ? data.goal_default_thinking : data.default_thinking,
       value = (id) => $(`#${id}`)?.value.trim() || '';
     const fit = (id, allowed) => {
       const cfg = PICKERS[id];
@@ -2772,33 +2768,69 @@ const S = {
     const fitExecutorEffort = (id, executor) => {
       const cfg = PICKERS[id];
       if (!cfg) return;
-      cfg.fallback = executorEffortDefault(data, executor);
-      fit(id, levels(executor || ''));
+      cfg.fallback = executorEffortDefault(data, executor, engine);
+      fit(id, effortLevels(data, executor, data.default_executor));
     };
     if (sheet === 'plan') {
       fitExecutorEffort('plan-executor-effort', value('plan-executor'));
       return;
     }
-    fit(`${sheet}-thinking`, levels(value(`${sheet}-model`)));
+    const model = value(`${sheet}-model`),
+      row = effortRow(data, model, pair),
+      levels = row ? row.efforts : data.thinking || [];
+    fit(`${sheet}-thinking`, levels);
+    // Every Default row names the launch's own row. A model that lists efforts keeps the
+    // launch level only when it accepts it.
+    const modelCfg = PICKERS[`${sheet}-model`],
+      thinkingCfg = PICKERS[`${sheet}-thinking`],
+      executorCfg = PICKERS[`${sheet}-executor`];
+    if (modelCfg) modelCfg.fallback = rowLabel(data, pair) || `${engine} default`;
+    if (thinkingCfg)
+      thinkingCfg.fallback = row
+        ? levels.includes(launchLevel)
+          ? launchLevel
+          : `${engine} default`
+        : data.default_thinking ?? `${engine} default`;
+    if (executorCfg) executorCfg.fallback = rowLabel(data, data.default_executor) || 'omp smol role';
     fitExecutorEffort(`${sheet}-executor-effort`, value(`${sheet}-executor`));
   }
-  // The thinking levels a model accepts. An engine that reports none for a model means
-  // it has no reasoning control, so only Default is left; an engine that reports no
-  // per-model list at all offers its whole list.
-  function effortLevels(data, selector) {
+  // The mode the sheet shows, for the fields whose defaults follow it.
+  function shownSheetMode() {
+    const c = sheetCard();
+    return sheetMode(c ? draft(c).dispatchMode : S.composeMode);
+  }
+  // A model that lists its own efforts. A model without that list has no reasoning control, and
+  // the engine's whole level list stands for it.
+  function effortRow(data, selector, fallback) {
     const models = data?.models || [],
-      model =
+      row =
         models.find((entry) => entry.selector === selector) ||
-        models.find((entry) => entry.selector === data?.default);
-    return model && Array.isArray(model.efforts) ? model.efforts : data?.thinking || [];
+        models.find((entry) => entry.selector === fallback);
+    return row && Array.isArray(row.efforts) ? row : null;
+  }
+  // The thinking levels a model accepts. An engine that reports none for a model leaves only
+  // Default. One with no per-model list at all offers its whole list.
+  function effortLevels(data, selector, fallback) {
+    return effortRow(data, selector, fallback)?.efforts || data?.thinking || [];
+  }
+  // The name a catalog row carries, or null when the catalog lists none for that selector.
+  function rowLabel(data, selector) {
+    return (data?.models || []).find((model) => model.selector === selector)?.name || null;
   }
   // The level an unset execution effort runs at, as the daemon applies it. A selector that names
-  // a level keeps it, a role takes the level omp's config gives it, and anything else runs at high.
-  function executorEffortDefault(data, selector) {
+  // a level keeps it, a model that lists efforts takes the launch level only when it accepts it,
+  // a role takes the level omp's config gives it, and anything else runs at high.
+  function executorEffortDefault(data, selector, engine = 'omp') {
     const executor = selector || data?.default_executor || '@smol',
       named = executor.includes(':') ? executor.slice(executor.lastIndexOf(':') + 1) : null;
     if (named && data?.thinking?.includes(named)) return named;
-    return data?.models?.find((model) => model.selector === executor)?.level || 'high';
+    const row = data?.models?.find((model) => model.selector === executor),
+      level = data?.default_executor_thinking || row?.level || 'high';
+    return row && Array.isArray(row.efforts)
+      ? row.efforts.includes(level)
+        ? level
+        : `${engine} default`
+      : level;
   }
   // An image attached in the session sheet. It is read as base64 and sent with the prompt or the
   // dispatch; the daemon stores one copy for both engines.
@@ -3064,29 +3096,15 @@ const S = {
     if (!Object.hasOwn(MODES, mode)) mode = null;
     if (c) draft(c).dispatchMode = mode;
     else S.composeMode = mode;
-    const shown = sheetMode(mode),
-      dsh = ($('#compose-engine').value || PICKERS['compose-engine'].fallback) === 'dsh',
-      route = DSH_ROUTES[shown] || DSH_ROUTES['plan-into'];
+    const shown = sheetMode(mode);
     selectSegment($('#compose-mode'), shown);
-    $('#compose-mode-help').textContent = dsh
-      ? shown === 'goal'
-        ? 'Runs magpie-execution at high until it reports done.'
-        : 'Plans with magpie-planner at xhigh, then runs magpie-execution at high.'
-      : MODES[shown];
+    $('#compose-mode-help').textContent = MODES[shown];
     // Plan into is the only mode with an execution model and an execution effort.
     $('#compose-executor-pair').hidden = $('#compose-executor-effort-pair').hidden =
       shown !== 'plan-into';
-    // dsh pins one route per phase. Its fields show that route and take no other.
-    for (const id of ['compose-model', 'compose-thinking', 'compose-executor', 'compose-executor-effort']) {
-      const field = $(`#${id}`);
-      if (field) field.disabled = dsh;
-    }
-    if (!dsh) return;
-    setPickerValue('compose-model', route.model);
-    setPickerValue('compose-thinking', route.thinking);
-    if (shown !== 'plan-into') return;
-    setPickerValue('compose-executor', route.executor);
-    setPickerValue('compose-executor-effort', route.executorThinking);
+    // Goal runs a different model than Plan into. Its Default rows are named again.
+    refreshEfforts('compose');
+    for (const id of ['model', 'executor']) refreshPicker(`compose-${id}`);
   }
   // Task says what the session is asked to do. A task the context does not offer falls back to Act.
   function setSheetTask(task, c = sheetCard()) {

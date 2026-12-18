@@ -255,25 +255,46 @@ catalog loads it is Plan into, or Goal on jcode, which offers Goal only."
        (seq-find (lambda (model) (equal (alist-get 'selector model) selector))
                  (alist-get 'models catalog))))
 
-(defun triage-launch--model-fallback (catalog)
-  "Return the Default model name in CATALOG, or the selector."
-  (let* ((default (alist-get 'default catalog))
-         (model (triage-launch--find-model catalog default)))
+(defun triage-launch--model-fallback (catalog selector)
+  "Return the name of the model SELECTOR names in CATALOG.
+Without such a row, return SELECTOR, or the engine's Default name when nil."
+  (let ((model (triage-launch--find-model catalog selector)))
     (cond (model (alist-get 'name model))
-          (default default)
+          (selector selector)
           (t (format "%s default" (triage-launch--engine-name))))))
+
+(defun triage-launch--default-pick (catalog)
+  "Return the (SELECTOR . THINKING) that unset model and thinking run at.
+CATALOG supplies them.  In Goal on dsh that is the goal_default row; every
+other mode takes the default and default_thinking."
+  (if (and (equal (triage-launch--effective-mode) "goal")
+           (alist-get 'goal_default catalog))
+      (cons (alist-get 'goal_default catalog)
+            (alist-get 'goal_default_thinking catalog))
+    (cons (alist-get 'default catalog) (alist-get 'default_thinking catalog))))
 
 (defun triage-launch--model-default ()
   "Return the Default row label for the model."
-  (triage-launch--default-label
-   (triage-launch--model-fallback (triage-launch--cached-catalog triage-launch--engine))))
-
-(defun triage-launch--thinking-default ()
-  "Return the Default row label for the thinking level."
   (let ((catalog (triage-launch--cached-catalog triage-launch--engine)))
     (triage-launch--default-label
-     (or (alist-get 'default_thinking catalog)
-         (format "%s default" (triage-launch--engine-name))))))
+     (triage-launch--model-fallback catalog
+                                    (car (triage-launch--default-pick catalog))))))
+
+(defun triage-launch--thinking-default ()
+  "Return the Default row label for the thinking level.
+On a row that lists its efforts, the default level names itself only when the
+row lists it; otherwise dsh's own default applies.  A row without efforts takes
+the catalog's default level."
+  (let* ((catalog (triage-launch--cached-catalog triage-launch--engine))
+         (pick (triage-launch--default-pick catalog))
+         (row (triage-launch--find-model
+               catalog (or triage-launch--model (car pick))))
+         (level (cdr pick))
+         (engine-default (format "%s default" (triage-launch--engine-name))))
+    (triage-launch--default-label
+     (cond ((not (assq 'efforts row)) (or level engine-default))
+           ((member level (alist-get 'efforts row)) level)
+           (t engine-default)))))
 
 (defun triage-launch--executor-default ()
   "Return the Default row label for the execution model.
@@ -319,19 +340,28 @@ only then.  It stays as it was from one sheet to the next.")
 
 (defun triage-launch--executor-effort-default ()
   "Return the Default row label for the execution effort.
-It names the level a Plan into launch runs at.  A selector that names a
-level keeps it, a role takes the level omp's config gives it, and any
-other model runs at high.  The daemon applies the same rule."
+It names the level a Plan into launch runs at.  On a row that lists its
+efforts, the level is default_executor_thinking, else the row's level, else
+high.  It names itself only when the row lists it; otherwise dsh's own default
+applies.  Other rows keep omp's rule: a selector that names a level keeps it,
+a role takes the level omp's config gives it, and any other model runs at high."
   (let* ((catalog (triage-launch--cached-catalog triage-launch--engine))
          (executor (or triage-launch--executor
                        (alist-get 'default_executor catalog)
                        "@smol"))
+         (row (triage-launch--find-model catalog executor))
          (named (and (string-search ":" executor)
                      (car (last (split-string executor ":"))))))
     (triage-launch--default-label
-     (if (member named (alist-get 'thinking catalog))
-         named
-       (or (alist-get 'level (triage-launch--find-model catalog executor)) "high")))))
+     (cond ((assq 'efforts row)
+            (let ((level (or (alist-get 'default_executor_thinking catalog)
+                             (alist-get 'level row)
+                             "high")))
+              (if (member level (alist-get 'efforts row))
+                  level
+                (format "%s default" (triage-launch--engine-name)))))
+           ((member named (alist-get 'thinking catalog)) named)
+           (t (or (alist-get 'level row) "high"))))))
 
 (defun triage-launch--executor-effort-text ()
   "Return the value shown in the Exec effort row."
@@ -384,7 +414,6 @@ The Advanced keys name an option only while Advanced is shown."
        (pcase key
          ((or "x" "X") (equal (triage-launch--effective-mode) "plan-into"))
          ("d" (memq triage-launch--kind '(compose context)))
-         ((or "M" "t" "x" "X") (not (equal (triage-launch--effective-engine) "dsh")))
          ("s" (and (memq triage-launch--kind '(compose context))
                    (not (member (triage-launch--effective-engine)
                                 '("ompsdk" "jcode" "dsh")))))
@@ -940,11 +969,12 @@ A sheet with answers cannot investigate, because each question decides that."
      engine
      (lambda (catalog)
        (when (equal engine triage-launch--engine)
-         (let ((model (triage-launch--read-model
-                       "Model: " (triage-launch--model-default) catalog)))
+         (let* ((model (triage-launch--read-model
+                        "Model: " (triage-launch--model-default) catalog))
+                (selector (or model (car (triage-launch--default-pick catalog)))))
            (setq triage-launch--model model)
            (unless (member triage-launch--thinking
-                           (triage-card-effort-levels catalog model))
+                           (triage-card-effort-levels catalog selector))
              (setq triage-launch--thinking nil))
            (triage-launch--draw)))))))
 
@@ -959,7 +989,9 @@ A sheet with answers cannot investigate, because each question decides that."
        (when (equal engine triage-launch--engine)
          (let ((choice (triage-launch--read-level
                         "Thinking: " (triage-launch--thinking-default)
-                        (triage-card-effort-levels catalog triage-launch--model))))
+                        (triage-card-effort-levels
+                         catalog (or triage-launch--model
+                                     (car (triage-launch--default-pick catalog)))))))
            (setq triage-launch--thinking choice)
            (triage-launch--draw)))))))
 
@@ -972,11 +1004,12 @@ A sheet with answers cannot investigate, because each question decides that."
      engine
      (lambda (catalog)
        (when (equal engine triage-launch--engine)
-         (let ((executor (triage-launch--read-model
-                          "Execution model: " (triage-launch--executor-default) catalog)))
+         (let* ((executor (triage-launch--read-model
+                           "Execution model: " (triage-launch--executor-default) catalog))
+                (selector (or executor (alist-get 'default_executor catalog))))
            (setq triage-launch--executor executor)
            (unless (member triage-launch--executor-thinking
-                           (triage-card-effort-levels catalog executor))
+                           (triage-card-effort-levels catalog selector))
              (setq triage-launch--executor-thinking nil))
            (triage-launch--draw)))))))
 
@@ -991,7 +1024,9 @@ A sheet with answers cannot investigate, because each question decides that."
        (when (equal engine triage-launch--engine)
          (let ((choice (triage-launch--read-level
                         "Execution effort: " (triage-launch--executor-effort-default)
-                        (triage-card-effort-levels catalog triage-launch--executor))))
+                        (triage-card-effort-levels
+                         catalog (or triage-launch--executor
+                                     (alist-get 'default_executor catalog))))))
            (setq triage-launch--executor-thinking choice)
            (triage-launch--draw)))))))
 

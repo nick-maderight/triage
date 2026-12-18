@@ -87,7 +87,7 @@ test('a strict field never offers typed text', () => {
 
 const effortContext = vm.createContext({});
 vm.runInContext(
-  `${functionSource('effortLevels')}\nObject.assign(globalThis, { effortLevels });`,
+  `${functionSource('effortRow')}\n${functionSource('effortLevels')}\nObject.assign(globalThis, { effortRow, effortLevels });`,
   effortContext,
 );
 
@@ -112,7 +112,7 @@ test('an engine without per-model efforts keeps its whole list', () => {
   assert.deepEqual([...effortContext.effortLevels(omp, '')], ['low', 'high', 'xhigh', 'max']);
 });
 
-test('an unchosen model takes the default model efforts', () => {
+test('an unchosen model takes the default row efforts', () => {
   const catalog = {
     default: 'opencode-go/deepseek-v4.1-flash',
     thinking: ['off', 'low', 'high', 'max'],
@@ -121,9 +121,68 @@ test('an unchosen model takes the default model efforts', () => {
       { selector: 'opencode-go/beam-free', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     ],
   };
-  assert.deepEqual([...effortContext.effortLevels(catalog, '')], ['low', 'high', 'max']);
   assert.deepEqual(
-    [...effortContext.effortLevels(catalog, 'opencode-go/beam-free')],
+    [...effortContext.effortLevels(catalog, '', catalog.default)],
+    ['low', 'high', 'max'],
+  );
+  assert.deepEqual(
+    [...effortContext.effortLevels(catalog, 'opencode-go/beam-free', catalog.default)],
     ['low', 'medium', 'high', 'xhigh', 'max'],
+  );
+});
+
+const dshEffortContext = vm.createContext({});
+vm.runInContext(
+  `${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n` +
+    `Object.assign(globalThis, { effortLevels, rowLabel, executorEffortDefault });`,
+  dshEffortContext,
+);
+// A dsh catalog carries its own efforts per row, and Goal falls back to the execution rows.
+const dsh = {
+    engine: 'dsh',
+    thinking: ['low', 'medium', 'high', 'xhigh', 'max'],
+    models: [
+      { selector: 'magpie-planner/group/planner', name: 'Planner (magpie)', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { selector: 'magpie-execution/group/execution', name: 'Execution (magpie)', efforts: ['low', 'high', 'max'] },
+      { selector: 'magpie-execution/group/hy4', name: 'Hy4 (magpie)', efforts: ['high'] },
+      { selector: 'magpie-execution/group/kimi-k3.1', name: 'Kimi K3.1 (magpie)', efforts: ['low', 'max'] },
+    ],
+    default: 'magpie-planner/group/planner',
+    default_thinking: 'xhigh',
+    default_executor: 'magpie-execution/group/execution',
+    default_executor_thinking: 'high',
+    goal_default: 'magpie-execution/group/execution',
+    goal_default_thinking: 'high',
+  },
+  goalRow = dsh.models[1];
+
+test('a blank Goal model and executor offer the goal and execution rows efforts', () => {
+  assert.deepEqual(
+    [...dshEffortContext.effortLevels(dsh, '', goalRow.selector)],
+    ['low', 'high', 'max'],
+  );
+  assert.deepEqual(
+    [...dshEffortContext.effortLevels(dsh, '', dsh.default_executor)],
+    ['low', 'high', 'max'],
+  );
+  assert.deepEqual(
+    [...dshEffortContext.effortLevels(dsh, 'magpie-execution/group/hy4', dsh.default_executor)],
+    ['high'],
+  );
+});
+
+test('an execution effort the row does not list names the engine default', () => {
+  assert.equal(
+    dshEffortContext.executorEffortDefault(dsh, 'magpie-execution/group/hy4', 'dsh'),
+    'high',
+  );
+  assert.equal(
+    dshEffortContext.executorEffortDefault(dsh, 'magpie-execution/group/kimi-k3.1', 'dsh'),
+    'dsh default',
+  );
+  assert.equal(
+    dshEffortContext.executorEffortDefault(dsh, '', 'dsh'),
+    'high',
+    'a blank executor takes the execution row level',
   );
 });

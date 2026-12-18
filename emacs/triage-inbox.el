@@ -24,6 +24,8 @@
 (require 'triage-history)
 (require 'triage-settings)
 
+(declare-function mwheel-scroll "mwheel" (event &optional arg))
+
 (defmacro triage-inbox--with-deck (&rest body)
   "Run BODY in the `*triage*' buffer when it is a live deck."
   (declare (indent 0) (debug t))
@@ -72,6 +74,7 @@ A plist with :today (the count), :last-at (milliseconds), :error,
     (keymap-set map "E" #'triage-inbox-edit-draft)
     (keymap-set map "?" #'triage-inbox-menu)
     (keymap-set map "q" #'quit-window)
+    (keymap-set map "<remap> <mwheel-scroll>" #'triage-inbox-wheel)
     map)
   "Keymap for `triage-inbox-mode'.
 Every card key comes from `triage-card-actions', so the keys match the table.")
@@ -81,6 +84,9 @@ Every card key comes from `triage-card-actions', so the keys match the table.")
   (triage-render-setup-view)
   ;; This uses the size hook alone, as `triage-render-setup-view' explains.
   (add-hook 'window-size-change-functions #'triage-inbox--resized 90 t)
+  (add-hook 'window-configuration-change-hook #'triage-inbox--pin-later nil t)
+  (add-hook 'pre-command-hook #'triage-inbox--pin-leave nil t)
+  (add-hook 'quit-window-hook #'triage-inbox--pin-quit nil t)
   ;; The stretch lines the header up with the centered text below it.
   (setq-local header-line-format
               (list (propertize " " 'display '(space :align-to 0))
@@ -356,7 +362,148 @@ redraw starts at the top."
       (goto-char (point-min))
       (dolist (window windows)
         (set-window-start window (point-min) t)))
+    (if inhibit-redisplay
+        (triage-inbox--pin-later)
+      (triage-inbox--pin-sync))
     (force-mode-line-update)))
+
+;;; Pinned actions
+
+(defvar tab-bar-history-omit)
+
+(defvar-local triage-inbox--pin-timer nil
+  "Timer that updates the pinned windows, or nil when none waits.")
+
+(defconst triage-inbox--pin-parameters
+  '((no-other-window . t) (no-delete-other-windows . t)
+    (mode-line-format . none) (header-line-format . none))
+  "Window parameters of a pinned window, besides `triage-pin'.")
+
+(defun triage-inbox--pin-of (deck)
+  "Return the pinned window under the window DECK, or nil."
+  (let ((pin (window-next-sibling deck)))
+    (and pin (eq (window-parameter pin 'triage-pin) deck) pin)))
+
+(defun triage-inbox--pin-open (deck)
+  "Split a pinned window off the bottom of the window DECK and return it.
+Return nil when DECK is too small to split."
+  (when-let* ((pin (let ((window-combination-limit t))
+                     (ignore-errors (split-window deck nil 'below)))))
+    (setq tab-bar-history-omit t)
+    (set-window-parameter pin 'triage-pin deck)
+    (pcase-dolist (`(,parameter . ,value) triage-inbox--pin-parameters)
+      (set-window-parameter pin parameter value))
+    (set-window-dedicated-p pin t)
+    (set-window-cursor-type pin nil)
+    pin))
+
+(defun triage-inbox--pin-close (pin)
+  "Delete the pinned window PIN.
+Make it a plain window instead when it is the last one on its frame."
+  (setq tab-bar-history-omit t)
+  (if (eq (window-deletable-p pin) t)
+      (delete-window pin)
+    (set-window-parameter pin 'triage-pin nil)
+    (pcase-dolist (`(,parameter . ,_) triage-inbox--pin-parameters)
+      (set-window-parameter pin parameter nil))
+    (set-window-dedicated-p pin nil)
+    (set-window-cursor-type pin t)))
+
+(defun triage-inbox--pin-fit (deck starts)
+  "Pin the end of the card under the window DECK when the card is too tall.
+STARTS are the places the pinned part may start, the earliest first.  The
+pinned part takes at most two thirds of the height, so the card keeps room
+to scroll."
+  (let* ((pin (triage-inbox--pin-of deck))
+         (room (+ (window-body-height deck t) (if pin (window-pixel-height pin) 0)))
+         (height (lambda (from)
+                   (cdr (window-text-pixel-size deck from (point-max)))))
+         (tail (and (> (funcall height (point-min)) room)
+                    (seq-find (lambda (start)
+                                (<= (funcall height start) (/ (* room 2) 3)))
+                              starts)))
+         (window-min-height 1))
+    (cond
+     ((not tail) (when pin (triage-inbox--pin-close pin)))
+     ((setq pin (or pin (triage-inbox--pin-open deck)))
+      (let* ((delta (- (ceiling (funcall height tail)
+                                (frame-char-height (window-frame pin)))
+                       (window-total-height pin)))
+             (overlay (make-overlay tail (point-max))))
+        (unless (zerop delta)
+          (setq tab-bar-history-omit t)
+          (window-resize-no-error pin delta))
+        ;; The pinned window starts at the pinned part, so the deck window
+        ;; alone hides it.  An invisible overlay would move point in the
+        ;; pinned window as well, where a click has to land on a button.
+        (overlay-put overlay 'triage-pin t)
+        (overlay-put overlay 'window deck)
+        (overlay-put overlay 'display "")
+        (set-window-point pin tail)
+        (set-window-start pin tail))))))
+
+(defun triage-inbox--pin-sync ()
+  "Keep the actions of a tall card on screen in every window of the deck.
+A pinned window under the deck window shows the Action section and the
+dock, and the deck window scrolls the rest of the card above it."
+  (remove-overlays nil nil 'triage-pin t)
+  (let* ((windows (get-buffer-window-list nil nil t))
+         (section (magit-get-section
+                   `((triage-star . action) (triage-card . ,triage-inbox--shown-id)
+                     (triage-inbox-root))))
+         (start (and section (oref section start)))
+         (starts (and start
+                      (delq nil (list start
+                                      (text-property-any start (point-max)
+                                                         'triage-choices t)))))
+         decks)
+    (dolist (window windows)
+      (let ((deck (window-parameter window 'triage-pin)))
+        (cond
+         ((not deck) (push window decks))
+         ((not (and (memq deck windows) (eq (window-prev-sibling window) deck)))
+          (triage-inbox--pin-close window)
+          (when (window-live-p window)
+            (push window decks))))))
+    (dolist (deck decks)
+      (triage-inbox--pin-fit deck starts))))
+
+(defun triage-inbox--pin-later ()
+  "Update the pinned windows once the window change under way is over."
+  (unless triage-inbox--pin-timer
+    (setq triage-inbox--pin-timer
+          (run-at-time 0 nil
+                       (lambda ()
+                         (triage-inbox--with-deck
+                           (setq triage-inbox--pin-timer nil)
+                           (triage-inbox--pin-sync)))))))
+
+(defun triage-inbox--pin-leave ()
+  "Select the deck window for a key pressed in its pinned window.
+A click on a pinned button selects the pinned window.  The window stays
+selected while text is marked there, so a key can copy that text."
+  (when-let* ((deck (window-parameter nil 'triage-pin))
+              ((window-live-p deck))
+              ((not (mouse-event-p last-command-event)))
+              ((not (region-active-p))))
+    (select-window deck)))
+
+(defun triage-inbox--pin-quit ()
+  "Close the pinned window of the selected window before it quits."
+  (when-let* ((pin (triage-inbox--pin-of (selected-window))))
+    (triage-inbox--pin-close pin)))
+
+(defun triage-inbox-wheel (event &optional arg)
+  "Scroll as `mwheel-scroll' does for EVENT and ARG.
+A wheel turned over a pinned window scrolls the card above it."
+  (interactive (list last-input-event current-prefix-arg))
+  (let* ((position (event-start event))
+         (deck (window-parameter (posn-window position) 'triage-pin)))
+    ;; `mwheel-scroll' scrolls the window that the event names.
+    (mwheel-scroll (if (window-live-p deck)
+                       `(,(car event) (,deck ,@(cdr position)) ,@(cddr event))
+                     event)
+                   arg)))
 
 (defun triage-inbox--resized (window)
   "Redraw the deck in WINDOW for a changed text width.

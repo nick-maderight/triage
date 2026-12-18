@@ -117,18 +117,20 @@ async fn run() -> Result<(), String> {
         Commands::Draft(args) => cards::draft::run(args),
         Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, ompsdk_socket, jcode_socket, dsh_bin, dsh_route_dir } => {
             // Validate before opening the DB so a bad flag exits 1 before anything is created.
-            // omp's flags and thinking levels do not apply to jcode, which discovers its own,
-            // or to dsh, which pins a route and effort per phase.
+            // omp's flags and thinking levels do not apply to jcode, which discovers its own.
+            // dsh's selectors are checked against its catalog, the same way a launch checks them.
             if engine == cards::Engine::Dsh {
-                cards::dsh_launch_choices(engine.default_mode(), model.as_deref(), thinking.as_deref(), None, None)?;
+                let route_dir = dsh_route_dir
+                    .as_deref()
+                    .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
+                let rows = cards::dsh_catalog(route_dir)?;
+                cards::dsh_choices(&rows, engine.default_mode(), model.as_deref(), thinking.as_deref(), None, None)?;
             } else if engine != cards::Engine::Jcode {
                 cards::launch_flags(model.as_deref(), thinking.as_deref())?;
             } else {
                 cards::model_selector(model.as_deref())?;
             }
-            if engine != cards::Engine::Dsh {
-                cards::model_selector(executor.as_deref())?;
-            }
+            cards::model_selector(executor.as_deref())?;
             let path = match db {
                 Some(path) => path,
                 None => default_db_path()?,

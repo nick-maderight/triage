@@ -81,7 +81,15 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
     },
     context = vm.createContext({
       S: state,
-      PICKERS: { 'compose-engine': { fallback: 'omp' }, 'compose-model': { options: [] } },
+      PICKERS: {
+        'compose-engine': { fallback: 'omp', options: [] },
+        'compose-model': { options: [], fallback: '', data: null },
+        'compose-thinking': { options: [], fallback: '' },
+        'compose-executor': { options: [], fallback: '' },
+        'compose-executor-effort': { options: [], fallback: '' },
+      },
+      pickerOption: (value, label = value, hint = null) => ({ value, label, hint }),
+      refreshPicker() {},
       loadModels() {},
       loadComposeSessions() {},
       clearModels() {},
@@ -115,7 +123,7 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
       openSettings: () => actions.push(['settings']),
     });
   vm.runInContext(
-    `${tableSources}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('openCompose')}\n${keydownSource}`,
+    `${tableSources}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('shownSheetMode')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('openCompose')}\n${functionSource('refreshEfforts')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${keydownSource}`,
     context,
   );
 
@@ -400,9 +408,14 @@ test('finding options open the session sheet and answer with its choices', async
       },
       S: state,
       PICKERS: {
-        'compose-engine': { fallback: 'omp' },
-        'compose-model': { options: [{ value: 'provider/chosen' }] },
+        'compose-engine': { fallback: 'omp', options: [] },
+        'compose-model': { options: [{ value: 'provider/chosen' }], fallback: '', data: null },
+        'compose-thinking': { options: [], fallback: '' },
+        'compose-executor': { options: [], fallback: '' },
+        'compose-executor-effort': { options: [], fallback: '' },
       },
+      pickerOption: (value, label = value, hint = null) => ({ value, label, hint }),
+      refreshPicker() {},
       Date: { now: () => 1000 },
       window: { matchMedia: () => ({ matches: true }) },
       document: { activeElement: null },
@@ -439,7 +452,7 @@ test('finding options open the session sheet and answer with its choices', async
     });
   const dshRoutes = app.slice(app.indexOf('  const DSH_MODES'), app.indexOf('  // What a session is asked'));
   vm.runInContext(
-    `${dshRoutes}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
+    `${dshRoutes}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('shownSheetMode')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('refreshEfforts')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
     context,
   );
   context.pick(card, 0);
@@ -555,7 +568,7 @@ test('plan picker loads cycle roles without replacing the general model catalog'
       current: () => null,
     });
   vm.runInContext(
-    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('effortLevels')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
+    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('sheetMode')}\n${functionSource('shownSheetMode')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
     context,
   );
   await context.loadModels();
@@ -605,7 +618,7 @@ test('the session sheet lists the models of the engine its Engine field picks', 
       current: () => null,
     });
   vm.runInContext(
-    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('effortLevels')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
+    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('sheetMode')}\n${functionSource('shownSheetMode')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
     context,
   );
   await context.loadModels();
@@ -688,7 +701,7 @@ test('a catalog that answers late never fills the model field of another engine'
     }),
     values = (id) => Array.from(pickers[id].options, (option) => option.value);
   vm.runInContext(
-    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('effortLevels')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
+    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('sheetMode')}\n${functionSource('shownSheetMode')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
     context,
   );
 
@@ -755,4 +768,93 @@ test('plan approval sends chosen role while Default and Refine keep their reques
     { option: 1, text: 'Add a rollback step', note: null },
     { option: 0, text: null, note: null },
   ]);
+});
+
+test('a dsh catalog labels and levels follow the mode the sheet shows', () => {
+  const pickers = {
+      'compose-engine': { options: [], fallback: 'dsh' },
+      'compose-model': { options: [], fallback: '', data: null },
+      'compose-thinking': { options: [], fallback: '' },
+      'compose-executor': { options: [], fallback: '' },
+      'compose-executor-effort': { options: [], fallback: '' },
+      'plan-executor': { options: [], fallback: '', data: null, engine: 'dsh' },
+      'plan-executor-effort': { options: [], fallback: '' },
+    },
+    fields = {
+      '#compose-engine': { value: '' },
+      '#compose-model': { value: '' },
+      '#compose-thinking': { value: '' },
+      '#compose-executor': { value: '' },
+      '#compose-executor-effort': { value: '' },
+      '#compose-mode-help': { textContent: '' },
+      '#compose-executor-pair': { hidden: true },
+      '#compose-executor-effort-pair': { hidden: true },
+    },
+    modes = ['goal', 'plan', 'plan-into'].map((value) => ({
+        dataset: { value },
+        attrs: {},
+        setAttribute(name, next) {
+          this.attrs[name] = next;
+        },
+      })),
+    catalog = {
+      engine: 'dsh',
+      thinking: ['low', 'medium', 'high', 'xhigh', 'max'],
+      models: [
+        { selector: 'magpie-planner/group/planner', name: 'Planner (magpie)', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+        { selector: 'magpie-execution/group/execution', name: 'Execution (magpie)', efforts: ['low', 'high', 'max'] },
+        { selector: 'magpie-execution/group/hy4', name: 'Hy4 (magpie)', efforts: ['high'] },
+        { selector: 'magpie-execution/group/kimi-k3.1', name: 'Kimi K3.1 (magpie)', efforts: ['low', 'max'] },
+      ],
+      default: 'magpie-planner/group/planner',
+      default_thinking: 'xhigh',
+      default_executor: 'magpie-execution/group/execution',
+      default_executor_thinking: 'high',
+      goal_default: 'magpie-execution/group/execution',
+      goal_default_thinking: 'high',
+    },
+    state = { cards: [], sheetCardId: null, composeMode: 'goal' },
+    context = vm.createContext({
+      MODES: { goal: 'goal help', plan: 'plan help', 'plan-into': 'plan into help' },
+      S: state,
+      PICKERS: pickers,
+      $: (selector) => (selector === '#compose-mode' ? { children: modes } : fields[selector] || null),
+      draft: () => ({}),
+      pickerOption: (value, label = value, hint = null) => ({ value, label, hint }),
+      setPickerValue: (id, value) => {
+        fields[`#${id}`].value = value;
+      },
+      refreshPicker() {},
+    });
+  vm.runInContext(
+    `${['selectSegment', 'sheetMode', 'sheetCard', 'shownSheetMode', 'refreshEfforts', 'effortRow', 'effortLevels', 'rowLabel', 'executorEffortDefault', 'setSheetMode'].map((name) => functionSource(name)).join('\n')}\nObject.assign(globalThis, { refreshEfforts, setSheetMode });`,
+    context,
+  );
+  pickers['compose-model'].data = catalog;
+  const values = (id) => pickers[id].options.map((option) => option.value);
+
+  // Goal runs the executor row. A blank sheet names it in every Default label.
+  context.setSheetMode('goal');
+  assert.deepEqual(values('compose-thinking'), ['low', 'high', 'max']);
+  assert.deepEqual(values('compose-executor-effort'), ['low', 'high', 'max']);
+  assert.equal(pickers['compose-model'].fallback, 'Execution (magpie)');
+  assert.equal(pickers['compose-thinking'].fallback, 'high');
+  assert.equal(pickers['compose-executor'].fallback, 'Execution (magpie)');
+  assert.equal(pickers['compose-executor-effort'].fallback, 'high');
+
+  // Plan into runs the planner row first.
+  context.setSheetMode('plan-into');
+  assert.deepEqual(values('compose-thinking'), ['low', 'medium', 'high', 'xhigh', 'max']);
+  assert.equal(pickers['compose-model'].fallback, 'Planner (magpie)');
+  assert.equal(pickers['compose-thinking'].fallback, 'xhigh');
+
+  // A chosen model keeps its own levels, and its effort default only where it lists high.
+  fields['#compose-model'].value = 'magpie-execution/group/hy4';
+  context.refreshEfforts('compose');
+  assert.deepEqual(values('compose-thinking'), ['high']);
+  assert.equal(pickers['compose-thinking'].fallback, 'dsh default', 'hy4 lists no xhigh');
+  fields['#compose-executor'].value = 'magpie-execution/group/kimi-k3.1';
+  context.refreshEfforts('compose');
+  assert.deepEqual(values('compose-executor-effort'), ['low', 'max']);
+  assert.equal(pickers['compose-executor-effort'].fallback, 'dsh default');
 });
