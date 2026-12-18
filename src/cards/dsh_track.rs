@@ -36,7 +36,7 @@ impl Phase {
 }
 
 /// The planner's default selector, `<provider>/<model id>`.
-pub const PLANNER_ROUTE: &str = "magpie-planner/group/planner";
+pub const PLANNER_ROUTE: &str = "magpie-planner/group/planner-ok";
 /// The executor's default selector. Its provider and model id are the two parts of the selector.
 pub const EXECUTION_ROUTE: &str = "magpie-execution/group/execution";
 /// The effort the planner runs at unless the launch names one.
@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn a_dsh_launch_defaults_each_phase_and_takes_each_override() {
         let rows = [
-            row("magpie-planner/group/planner", &["low", "xhigh", "max"]),
+            row("magpie-planner/group/planner-ok", &["low", "xhigh", "max"]),
             row("magpie-execution/group/execution", &["low", "high", "max"]),
             row("magpie-execution/group/hy4", &["high"]),
         ];
@@ -572,7 +572,7 @@ mod tests {
         let goal = choices(&rows, "goal", None, None, None, None).unwrap();
         assert!(goal.planner.is_none());
         assert_eq!(goal.executor.selector, EXECUTION_ROUTE);
-        let picked = choices(&rows, "plan-into", Some("magpie-planner/group/planner"), Some("max"), Some("magpie-execution/group/hy4"), None).unwrap();
+        let picked = choices(&rows, "plan-into", Some("magpie-planner/group/planner-ok"), Some("max"), Some("magpie-execution/group/hy4"), None).unwrap();
         assert_eq!(picked.planner.as_ref().unwrap().effort.as_deref(), Some("max"));
         assert_eq!(picked.executor.selector, "magpie-execution/group/hy4");
         assert_eq!(picked.executor.effort.as_deref(), Some("high"));
@@ -583,7 +583,7 @@ mod tests {
     #[test]
     fn a_dsh_launch_refuses_an_effort_the_row_lacks_and_an_unknown_model() {
         let rows = [
-            row("magpie-planner/group/planner", &["low", "xhigh"]),
+            row("magpie-planner/group/planner-ok", &["low", "xhigh"]),
             row("magpie-execution/group/execution", &["low", "high"]),
             row("magpie-execution/group/hy4", &["high"]),
         ];
@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn a_row_without_the_phase_default_effort_runs_at_dsh_default() {
-        let rows = [row("magpie-planner/group/planner", &["low", "max"]), row("magpie-execution/group/execution", &["low", "high"])];
+        let rows = [row("magpie-planner/group/planner-ok", &["low", "max"]), row("magpie-execution/group/execution", &["low", "high"])];
         let plan = choices(&rows, "plan-into", None, None, None, None).unwrap();
         assert_eq!(plan.planner.unwrap().effort, None);
     }
@@ -609,15 +609,27 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert!(catalog(&dir).unwrap_err().contains("models.patch.json"));
         let body = r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[
-            {"id":"group/planner","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh","off":"off"}},
+            {"id":"group/planner-ok","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh","off":"off"}},
             {"id":"group/no-reasoning","reasoningEfforts":false}]}}}}]"#;
         std::fs::write(dir.join(OVERLAY), body).unwrap();
         let rows = catalog(&dir).unwrap();
-        assert_eq!(rows[0].selector, "magpie-planner/group/planner");
+        assert_eq!(rows[0].selector, "magpie-planner/group/planner-ok");
         assert_eq!(rows[0].efforts, vec!["low", "xhigh"]);
         assert!(rows[1].efforts.is_empty());
-        std::fs::write(dir.join(OVERLAY), body.replace("group/no-reasoning", "group/planner")).unwrap();
+        std::fs::write(dir.join(OVERLAY), body.replace("group/no-reasoning", "group/planner-ok")).unwrap();
         assert!(catalog(&dir).unwrap_err().contains("listed twice"));
+    }
+
+    #[test]
+    fn shipped_overlay_lists_the_default_routes() {
+        let dir = std::env::temp_dir().join(format!("triage-dsh-shipped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(OVERLAY), include_str!("../../deploy/dsh-models.patch.json")).unwrap();
+        let selectors: Vec<String> = catalog(&dir).unwrap().into_iter().map(|row| row.selector).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(selectors.contains(&PLANNER_ROUTE.to_owned()), "{selectors:?}");
+        assert!(selectors.contains(&EXECUTION_ROUTE.to_owned()), "{selectors:?}");
     }
 
     #[test]
@@ -1186,14 +1198,14 @@ fn run_executor(
 fn overlays(dir: &std::path::Path) {
     std::fs::write(
         dir.join(OVERLAY),
-        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/claude-haiku-5-5","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","reasoningEfforts":{"high":"high"}},{"id":"group/deepseek-v4.1-flash","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner-ok","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/claude-haiku-5-5","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","reasoningEfforts":{"high":"high"}},{"id":"group/deepseek-v4.1-flash","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
     )
     .unwrap();
 }
 
 #[cfg(all(test, unix))]
 fn planner() -> PhaseChoice {
-    PhaseChoice { selector: PLANNER_ROUTE.to_owned(), provider: "magpie-planner".to_owned(), model: "group/planner".to_owned(), effort: Some(PLANNER_EFFORT.to_owned()) }
+    PhaseChoice { selector: PLANNER_ROUTE.to_owned(), provider: "magpie-planner".to_owned(), model: "group/planner-ok".to_owned(), effort: Some(PLANNER_EFFORT.to_owned()) }
 }
 
 #[cfg(all(test, unix))]
@@ -1254,7 +1266,7 @@ done"#,
                     {"value": "[\"magpie-execution\",\"group/execution\"]", "name": "Execution"},
                     {"value": "[\"magpie-execution\",\"group/hy4\"]", "name": "Hy4"}]},
                 {"group": "magpie-planner", "name": "magpie-planner", "options": [
-                    {"value": "[\"magpie-planner\",\"group/planner\"]", "name": "Planner"}]},
+                    {"value": "[\"magpie-planner\",\"group/planner-ok\"]", "name": "Planner"}]},
             ]},
             {"id": "reasoning_effort", "options": [{"value": "high"}, {"value": "xhigh"}]},
         ])
@@ -1270,7 +1282,7 @@ done"#,
         let dir = scratch("order");
         let bin = fake_child(&dir, "$val");
         let child = dsh::spawn(&bin, &dir, &[], &[]).unwrap();
-        let planner = choice("magpie-planner/group/planner", "magpie-planner", "group/planner", Some("xhigh"));
+        let planner = choice("magpie-planner/group/planner-ok", "magpie-planner", "group/planner-ok", Some("xhigh"));
         assert_eq!(configure(&child, "sid", &planner, &options()).unwrap().as_deref(), Some("xhigh"));
         let log = std::fs::read_to_string(dir.join("config.log")).unwrap();
         assert_eq!(log.lines().collect::<Vec<_>>(), vec!["model", "reasoning_effort"]);
@@ -1296,7 +1308,7 @@ done"#,
         let dir = scratch("mismatch");
         let bin = fake_child(&dir, "something-else");
         let child = dsh::spawn(&bin, &dir, &[], &[]).unwrap();
-        let planner = choice("magpie-planner/group/planner", "magpie-planner", "group/planner", None);
+        let planner = choice("magpie-planner/group/planner-ok", "magpie-planner", "group/planner-ok", None);
         let error = configure(&child, "sid", &planner, &options()).unwrap_err();
         assert!(error.contains("did not take model"), "{error}");
         child.shutdown();
@@ -1308,7 +1320,7 @@ done"#,
         let dir = scratch("no-effort");
         let bin = fake_child(&dir, "$val");
         let child = dsh::spawn(&bin, &dir, &[], &[]).unwrap();
-        let planner = choice("magpie-planner/group/planner", "magpie-planner", "group/planner", Some("max"));
+        let planner = choice("magpie-planner/group/planner-ok", "magpie-planner", "group/planner-ok", Some("max"));
         let error = configure(&child, "sid", &planner, &options()).unwrap_err();
         assert!(error.contains("offers no effort max"), "{error}");
         child.shutdown();
@@ -1322,9 +1334,9 @@ done"#,
         let dir = scratch("missing");
         let bin = fake_child(&dir, "$val");
         let child = dsh::spawn(&bin, &dir, &[], &[]).unwrap();
-        let planner = choice("magpie-planner/group/planner", "magpie-planner", "group/planner", None);
+        let planner = choice("magpie-planner/group/planner-ok", "magpie-planner", "group/planner-ok", None);
         let error = configure(&child, "sid", &planner, &json!([])).unwrap_err();
-        assert_eq!(error, "dsh offers no model magpie-planner/group/planner");
+        assert_eq!(error, "dsh offers no model magpie-planner/group/planner-ok");
         assert_eq!(std::fs::read_to_string(dir.join("config.log")).unwrap_or_default(), "");
         child.shutdown();
     }
@@ -1354,7 +1366,7 @@ case "$line" in
 *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
 *'"method":"session/new"'*)
   count=$(cat "$count_file" 2>/dev/null || echo 0); count=$((count + 1)); printf '%s' "$count" > "$count_file"
-  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-%s","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"[\\\"magpie-execution\\\",\\\"group/execution\\\"]","name":"Execution"}},{{"value":"[\\\"magpie-execution\\\",\\\"group/deepseek-v4.1-flash\\\"]","name":"DeepSeek"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"[\\\"magpie-planner\\\",\\\"group/planner\\\"]","name":"Planner"}},{{"value":"[\\\"magpie-planner\\\",\\\"group/claude-haiku-5-5\\\"]","name":"Haiku"}}]}}]}},{{"id":"reasoning_effort","options":[{{"value":"low"}},{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" "$count" ;;
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-%s","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"[\\\"magpie-execution\\\",\\\"group/execution\\\"]","name":"Execution"}},{{"value":"[\\\"magpie-execution\\\",\\\"group/deepseek-v4.1-flash\\\"]","name":"DeepSeek"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"[\\\"magpie-planner\\\",\\\"group/planner-ok\\\"]","name":"Planner"}},{{"value":"[\\\"magpie-planner\\\",\\\"group/claude-haiku-5-5\\\"]","name":"Haiku"}}]}}]}},{{"id":"reasoning_effort","options":[{{"value":"low"}},{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" "$count" ;;
 *'"method":"session/set_config_option"'*)
   cfg=$(printf '%s' "$line" | sed 's/.*"configId":"\([^"]*\)".*/\1/')
   val=$(printf '%s' "$line" | sed -E 's/.*"value":"((\\.|[^"\\])*)".*/\1/')
@@ -1480,7 +1492,7 @@ while read -r line; do
 id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$line" in
 *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
-*'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-p","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"[\\\"magpie-execution\\\",\\\"group/execution\\\"]","name":"Execution"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"[\\\"magpie-planner\\\",\\\"group/planner\\\"]","name":"Planner"}}]}}]}},{{"id":"reasoning_effort","options":[{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" ;;
+*'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-p","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"[\\\"magpie-execution\\\",\\\"group/execution\\\"]","name":"Execution"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"[\\\"magpie-planner\\\",\\\"group/planner-ok\\\"]","name":"Planner"}}]}}]}},{{"id":"reasoning_effort","options":[{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" ;;
 *'"method":"session/set_config_option"'*)
   cfg=$(printf '%s' "$line" | sed 's/.*"configId":"\([^"]*\)".*/\1/')
   val=$(printf '%s' "$line" | sed -E 's/.*"value":"((\\.|[^"\\])*)".*/\1/')
@@ -1549,7 +1561,7 @@ while read -r line; do
 id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$line" in
 *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
-*'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-fake","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"[\\\"magpie-execution\\\",\\\"group/execution\\\"]","name":"Execution"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"[\\\"magpie-planner\\\",\\\"group/planner\\\"]","name":"Planner"}}]}}]}},{{"id":"reasoning_effort","options":[{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" ;;
+*'"method":"session/new"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-fake","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"[\\\"magpie-execution\\\",\\\"group/execution\\\"]","name":"Execution"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"[\\\"magpie-planner\\\",\\\"group/planner-ok\\\"]","name":"Planner"}}]}}]}},{{"id":"reasoning_effort","options":[{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" ;;
 *'"method":"session/resume"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[]}}}}\n' "$id" ;;
 *'"method":"session/set_config_option"'*)
   cfg=$(printf '%s' "$line" | sed 's/.*"configId":"\([^"]*\)".*/\1/')
