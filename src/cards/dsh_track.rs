@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::{record_swipe, Task};
 use crate::db::Db;
 use crate::events::Card;
+use std::time::{Duration, Instant};
 
 /// The line a planner's finished plan ends with. Dsh maps an aborted turn to `end_turn`, and the
 /// marker is the only proof a plan finished.
@@ -224,6 +225,95 @@ impl ToolCalls {
                 .unwrap_or_default(),
         })
     }
+}
+
+/// How long one permission request waits for a human answer. No answer in that time is a
+/// refusal, the same as a skip.
+const PERMISSION_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Ask a person about one permission request and return the granted option. Only a fresh card
+/// answer that chooses the one-shot allow grants. A request Triage cannot describe, a card
+/// nobody answers, and a child that exits first all refuse.
+fn ask_permission(db: &Db, permission: &Permission, alive: impl Fn() -> bool) -> Option<String> {
+    if !permission.identifiable() {
+        return None;
+    }
+    let offered: Vec<&str> = permission
+        .options
+        .iter()
+        .map(String::as_str)
+        .filter(|kind| matches!(*kind, "allow_once" | "reject_once"))
+        .collect();
+    let created = crate::events::now_ms();
+    let card = super::Card {
+        id: format!("dsh-permission:{}:{created}", permission.sid),
+        kind: super::Kind::Info,
+        priority: 1,
+        created_ms: created,
+        source: crate::events::Source {
+            uri: Session::uri(&permission.sid),
+            label: "dsh".to_owned(),
+            ..crate::events::Source::default()
+        },
+        title: format!("dsh wants to run {}", permission.tool_name),
+        star: super::Star::default(),
+        options: offered
+            .iter()
+            .map(|kind| super::CardOption {
+                label: if *kind == "allow_once" { "Allow once" } else { "Reject" }.to_owned(),
+                description: Some(permission.scope.clone()),
+                direction: None,
+                needs: None,
+                draft: None,
+                recommended: *kind == "allow_once",
+            })
+            .collect(),
+        answerable: true,
+        allow_other: false,
+        questions: Vec::new(),
+        body: Some(permission.scope.clone()),
+        refs: Vec::new(),
+        level: Some("warning".to_owned()),
+        tool_call_id: None,
+        record_only: false,
+        report_due: false,
+        engine: None,
+        status: None,
+    };
+    if db.insert_card(&card).is_err() {
+        return None;
+    }
+    let deadline = Instant::now() + PERMISSION_TIMEOUT;
+    while Instant::now() < deadline && alive() {
+        match db.card(&card.id) {
+            Ok(Some((_, Some(swipe)))) => {
+                let fresh = swipe.at_ms >= created && swipe.action == "done";
+                let chosen = swipe.option.and_then(|index| offered.get(index).copied());
+                return (fresh && permission.grants(chosen)).then(|| "allow_once".to_owned());
+            }
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    None
+}
+
+/// Run one prompt turn, showing a card for each permission request. Tool call updates are
+/// correlated here, and a request that names no known tool is refused.
+fn prompt_with_permissions(
+    child: &crate::dsh::DshChild,
+    db: Option<&Db>,
+    sid: &str,
+    text: &str,
+) -> Result<crate::dsh::Turn, String> {
+    let mut calls = ToolCalls::default();
+    crate::dsh::prompt_deciding(child, sid, text, |event| {
+        calls.observe(event);
+        let permission = calls.permission(event)?;
+        let db = db?;
+        ask_permission(db, &permission, || child.alive())
+    })
 }
 
 /// Where an executor prompt stands in the durable record. The state is written before the prompt
@@ -635,7 +725,8 @@ pub fn launch_goal(
                 session.delivery = Some(Delivery::Sent);
             }
             store.save(db_path)?;
-            let turn = crate::dsh::prompt(&child, &sid, &text)?;
+            let db = crate::db::Db::open(db_path).ok();
+            let turn = prompt_with_permissions(&child, db.as_ref(), &sid, &text)?;
             if let Some(session) = store.sessions.iter_mut().find(|known| known.run == run) {
                 session.delivery = Some(Delivery::Ended);
                 session.stop_reason = Some(turn.stop_reason.clone());
@@ -669,8 +760,8 @@ fn continue_prompt(brief: &std::path::Path) -> String {
 }
 
 /// Send the user's text as the next prompt of an existing dsh session. The turn resumes the
-/// session in a fresh child. It runs in the same conversation. A permission request is
-/// refused, because no Ask card stands behind a next prompt.
+/// session in a fresh child. It runs in the same conversation. A tool the session asks to run
+/// needs a person's explicit one-shot allow, and anything else is refused.
 pub fn prompt(
     db: &Db,
     card: &Card,
@@ -690,7 +781,7 @@ pub fn prompt(
             return Err("dsh speaks another ACP version".to_owned());
         }
         crate::dsh::load_session(&child, sid, &cwd.display().to_string())?;
-        crate::dsh::prompt(&child, sid, text)?;
+        prompt_with_permissions(&child, Some(db), sid, text)?;
         Ok(())
     })();
     child.shutdown();
@@ -822,7 +913,8 @@ fn run_planner(
         session.turn = 1;
         session.delivery = Some(Delivery::Sent);
         store.save(db_path)?;
-        let turn = crate::dsh::prompt(&child, &sid, &text)?;
+        let db = crate::db::Db::open(db_path).ok();
+        let turn = prompt_with_permissions(&child, db.as_ref(), &sid, &text)?;
         if turn.stop_reason != "end_turn" {
             return Err(format!("planner stopped with {}", turn.stop_reason));
         }
@@ -883,7 +975,8 @@ fn run_executor(
         session.turn = session.turn.saturating_add(1);
         session.delivery = Some(Delivery::Sent);
         store.save(db_path)?;
-        let turn = crate::dsh::prompt(&child, &sid, &text)?;
+        let db = crate::db::Db::open(db_path).ok();
+        let turn = prompt_with_permissions(&child, db.as_ref(), &sid, &text)?;
         let session = store.entry(run);
         session.delivery = Some(Delivery::Ended);
         session.stop_reason = Some(turn.stop_reason.clone());
@@ -1289,5 +1382,123 @@ done
         assert!(logged.contains("Keep both lines."), "the exact text reaches the session");
         let reason = db.card(&card.id).unwrap().unwrap().1.and_then(|swipe| swipe.reason);
         assert_eq!(reason.as_deref(), Some("prompted dsh:sid-next"));
+    }
+    // A fake dsh that announces a write tool and then asks to run it. It logs the permission
+    // answer it receives. `announced` adds the tool call the request names.
+    fn fake_dsh_asking(dir: &std::path::Path, announced: bool) -> std::path::PathBuf {
+        let path = dir.join("fake-dsh");
+        let answers = dir.join("answers.log");
+        let tool_call = if announced {
+            r#"printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"write","rawInput":{"path":"sentinel.txt"}}}}\n'"#
+        } else {
+            ""
+        };
+        std::fs::write(
+            &path,
+            format!(
+                r#"#!/bin/sh
+while read -r line; do
+id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+case "$line" in
+*'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
+*'"method":"session/load"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[]}}}}\n' "$id" ;;
+*'"method":"session/prompt"'*)
+  {tool_call}
+  printf '{{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{{"sessionId":"sid-perm","toolCall":{{"toolCallId":"t1"}},"options":[{{"optionId":"allow-once","name":"Allow once","kind":"allow_once"}},{{"optionId":"reject-once","name":"Reject","kind":"reject_once"}}]}}}}\n'
+  read -r answer
+  printf '%s\n' "$answer" >> '{answers}'
+  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id" ;;
+esac
+done"#,
+                answers = answers.display(),
+                tool_call = tool_call,
+            ),
+        )
+        .unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        path
+    }
+
+    // Answer the permission card the way a client does, once it appears, and record `option`.
+    fn answer_when_shown(db_path: std::path::PathBuf, option: usize) {
+        std::thread::spawn(move || {
+            let db = Db::open(&db_path).unwrap();
+            for _ in 0..250 {
+                let shown = db.queue(crate::events::now_ms()).unwrap_or_default();
+                if let Some(card) = shown.iter().find(|card| card.id.starts_with("dsh-permission:")) {
+                    db.swipe(&crate::events::Swipe {
+                        card: card.id.clone(),
+                        action: "done".to_owned(),
+                        option: Some(option),
+                        text: None,
+                        note: None,
+                        draft: None,
+                        until_ms: None,
+                        reason: None,
+                        at_ms: crate::events::now_ms(),
+                    })
+                    .unwrap();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        });
+    }
+
+    fn permission_scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("triage-dsh-perm-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_permission_card_answer_grants_only_the_one_shot_allow() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = permission_scratch("grant");
+        let db_path = dir.join("triage.sqlite");
+        let db = Db::open(&db_path).unwrap();
+        let bin = fake_dsh_asking(&dir, true);
+        overlays(&dir);
+        let card = dsh_card(&dir, "sid-perm");
+        db.insert_card(&card).unwrap();
+        answer_when_shown(db_path.clone(), 0);
+        prompt(&db, &card, "sid-perm", &bin, &dir, &dir, "write it").unwrap();
+        let answer = std::fs::read_to_string(dir.join("answers.log")).unwrap();
+        assert!(answer.contains("allow-once"), "no grant was sent: {answer}");
+    }
+
+    #[test]
+    fn a_permission_card_answer_that_rejects_sends_a_rejection() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = permission_scratch("reject");
+        let db_path = dir.join("triage.sqlite");
+        let db = Db::open(&db_path).unwrap();
+        let bin = fake_dsh_asking(&dir, true);
+        overlays(&dir);
+        let card = dsh_card(&dir, "sid-perm");
+        db.insert_card(&card).unwrap();
+        answer_when_shown(db_path.clone(), 1);
+        prompt(&db, &card, "sid-perm", &bin, &dir, &dir, "write it").unwrap();
+        let answer = std::fs::read_to_string(dir.join("answers.log")).unwrap();
+        assert!(answer.contains("reject-once"), "no rejection was sent: {answer}");
+    }
+
+    #[test]
+    fn a_permission_for_an_unknown_tool_is_refused_without_a_card() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = permission_scratch("unknown");
+        let db_path = dir.join("triage.sqlite");
+        let db = Db::open(&db_path).unwrap();
+        let bin = fake_dsh_asking(&dir, false);
+        overlays(&dir);
+        let card = dsh_card(&dir, "sid-perm");
+        db.insert_card(&card).unwrap();
+        prompt(&db, &card, "sid-perm", &bin, &dir, &dir, "write it").unwrap();
+        let answer = std::fs::read_to_string(dir.join("answers.log")).unwrap();
+        assert!(answer.contains("reject-once"), "no rejection was sent: {answer}");
+        assert!(db.queue(crate::events::now_ms()).unwrap().is_empty(), "a card was shown for an unknown tool");
     }
 }

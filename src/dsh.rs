@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,6 +34,9 @@ pub struct DshChild {
     pending: Waiting,
     next: Mutex<u64>,
     events: mpsc::Receiver<Value>,
+    /// False once the reader saw EOF. A caller waiting on a permission request checks it, and a
+    /// dead child never leaves a wait running to its deadline.
+    alive: Arc<AtomicBool>,
 }
 
 /// The argv for one phase's dsh child. It runs the launcher, `--profile acp`, then each `--patch`
@@ -65,8 +69,10 @@ pub fn spawn(dsh_bin: &Path, cwd: &Path, patches: &[PathBuf], env: &[(String, St
     let stderr = child.stderr.take().ok_or_else(|| "dsh has no stderr".to_owned())?;
     let pending: Waiting = Arc::default();
     let (events_tx, events) = mpsc::channel();
+    let alive: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
     let reader_pending = Arc::clone(&pending);
-    thread::spawn(move || read_frames(BufReader::new(stdout), reader_pending, events_tx));
+    let reader_alive = Arc::clone(&alive);
+    thread::spawn(move || read_frames(BufReader::new(stdout), reader_pending, events_tx, reader_alive));
     // stderr is drained so the child never blocks on a full pipe. Its text is discarded because
     // it can carry prompt or path content.
     thread::spawn(move || {
@@ -82,12 +88,18 @@ pub fn spawn(dsh_bin: &Path, cwd: &Path, patches: &[PathBuf], env: &[(String, St
         pending,
         next: Mutex::new(1),
         events,
+        alive,
     })
 }
 
 /// Route every frame the child writes. A reply completes its caller, and anything else goes to
 /// the event queue. At EOF, every caller still waiting fails.
-fn read_frames(mut reader: BufReader<ChildStdout>, pending: Waiting, events: mpsc::Sender<Value>) {
+fn read_frames(
+    mut reader: BufReader<ChildStdout>,
+    pending: Waiting,
+    events: mpsc::Sender<Value>,
+    alive: Arc<AtomicBool>,
+) {
     let mut line = String::new();
     loop {
         line.clear();
@@ -121,6 +133,7 @@ fn read_frames(mut reader: BufReader<ChildStdout>, pending: Waiting, events: mps
     for (_, waiting) in pending.lock().unwrap_or_else(|poison| poison.into_inner()).drain() {
         let _ = waiting.send(Err("dsh connection closed".to_owned()));
     }
+    alive.store(false, Ordering::SeqCst);
 }
 
 impl DshChild {
@@ -206,6 +219,11 @@ impl DshChild {
         self.events.try_iter().collect()
     }
 
+    /// Whether the child may still answer. False once its output ended.
+    pub fn alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+
     /// Stop the child this transport started. Stdin closes first, and the child then gets five
     /// seconds to exit before it is killed.
     pub fn shutdown(mut self) {
@@ -261,8 +279,9 @@ pub fn load_session(child: &DshChild, session: &str, cwd: &str) -> Result<Value,
     Ok(reply["configOptions"].clone())
 }
 
-/// Run one prompt turn, answering permission requests through `decide`. `decide` returns the
-/// chosen option, and only `allow_once` grants. Anything else is answered as a refusal.
+/// Run one prompt turn, answering permission requests through `decide`. `decide` sees every
+/// event the child sends during the wait, and its answer applies only to a permission request.
+/// Only `allow_once` grants. Anything else is answered as a refusal.
 pub fn prompt_deciding(
     child: &DshChild,
     session: &str,
@@ -270,19 +289,21 @@ pub fn prompt_deciding(
     mut decide: impl FnMut(&Value) -> Option<String>,
 ) -> Result<Turn, String> {
     // Every event served during the wait is kept, because the turn is built from all of them
-    // afterward. Only the permission request is answered here.
+    // afterward. The decider sees each one, and only a permission request is answered here.
     let mut kept = Vec::new();
     let reply = child.call_serving(
         "session/prompt",
         json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
         TURN_TIMEOUT,
         |event| {
-            if event["method"] != "session/request_permission" {
-                kept.push(event);
-                return;
+            let permission = event["method"] == "session/request_permission";
+            if !permission {
+                kept.push(event.clone());
             }
             let chosen = decide(&event).filter(|chosen| chosen == "allow_once");
-            let _ = child.answer_permission(&event, chosen.as_deref());
+            if permission {
+                let _ = child.answer_permission(&event, chosen.as_deref());
+            }
         },
     )?;
     let mut turn = Turn {
