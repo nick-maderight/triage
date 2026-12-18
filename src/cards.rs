@@ -1451,27 +1451,6 @@ fn launch_brief(
         }
         return ompsdk_track::launch_brief(db, card, launch, brief, start, image);
     }
-    // Only a pane that finished its turn takes typed text. A plan review also reads as waiting,
-    // where a typed brief would run as overlay keys. An ask or a plan card opens a window for
-    // that reason. Plan into opens one as well, because only launch flags turn plan-yolo on.
-    let source = card.source.pane.as_deref().filter(|_| {
-        card.kind == Kind::Info
-            && !new_window
-            && !matches!(start, Start::PlanInto(..))
-    });
-    if let Some(pane) = source {
-        let waiting = tmux::list_panes()
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .any(|candidate| {
-                candidate.id == pane && omp::classify(&candidate.title) == PaneState::Waiting
-            });
-        if waiting {
-            mark_image_handoff(image, &mut image_may_be_handed_off);
-            type_brief(pane, brief, start, image)?;
-            return Ok(pane.to_owned());
-        }
-    }
     let command = omp_command(
         brief,
         launch.model.as_deref(),
@@ -1488,48 +1467,6 @@ fn launch_brief(
 fn open_window(launch: &Launch, cwd: &str, command: &str) -> Result<String, String> {
     let session = launch.session.as_deref().unwrap_or(DEFAULT_SESSION);
     tmux::new_window(session, cwd, command).map_err(|error| error.to_string())
-}
-
-/// Type a brief into a waiting omp pane, turning plan mode on first for a plan brief. The
-/// image rides the message as an `@` reference, which omp turns into a native attachment.
-fn type_brief(
-    pane: &str,
-    brief: &Path,
-    start: Start,
-    image: Option<&Upload>,
-) -> Result<(), String> {
-    if start == Start::Plan {
-        ensure_plan_mode(pane)?;
-    }
-    let mut text = dispatch_prompt(brief);
-    if let Some(image) = image {
-        text.push_str(&format!(
-            " The attached image: @{}.",
-            image.path.display()
-        ));
-    }
-    tmux::send_text(pane, &text).map_err(|error| error.to_string())
-}
-
-fn ensure_plan_mode(pane: &str) -> Result<(), String> {
-    let plan_mode_on = || {
-        tmux::screen(pane)
-            .map(|screen| omp::plan_mode_on(&screen))
-            .map_err(|error| format!("plan mode screen capture failed: {error}"))
-    };
-    if plan_mode_on()? {
-        return Ok(());
-    }
-    tmux::send_keys(pane, &["M-P"]).map_err(|error| format!("plan mode toggle failed: {error}"))?;
-    // omp draws the Plan row only after it resolves the plan file and the plan model, so a
-    // capture right after the toggle can miss it; poll for up to two seconds.
-    for _ in 0..20 {
-        if plan_mode_on()? {
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    Err("plan mode did not turn on".to_owned())
 }
 
 pub(crate) fn queued_for_answer(swipe: Option<&Swipe>) -> bool {

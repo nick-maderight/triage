@@ -284,7 +284,7 @@
     (let* ((card (car triage-queue-cards))
            (id (alist-get 'id card)))
       ;; omp fails at once on the tmux stub.  ompsdk would wait for its daemon.
-      (triage-queue-act card "dispatch"
+      (triage-queue-act card "dispatch-new"
                         '((mode . "goal") (task . "act") (note . :null) (new_window . :false)
                           (engine . "omp")))
       (triage-test--wait

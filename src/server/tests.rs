@@ -1944,7 +1944,7 @@ async fn dispatch_launches_a_record_only_finding_like_any_finding() {
     let served = http_request(
         address,
         "POST",
-        &format!("/v1/cards/{}/dispatch", card.id),
+        &format!("/v1/cards/{}/dispatch-new", card.id),
         r#"{"mode":"goal","task":"act"}"#,
     )
     .await;
@@ -2158,7 +2158,7 @@ async fn dispatch_rejects_unknown_mode_before_touching_the_card() {
     let id = card.id;
     let state = state(db, None);
     let (address, server) = start_http_server(state.clone()).await;
-    let path = format!("/v1/cards/{id}/dispatch");
+    let path = format!("/v1/cards/{id}/dispatch-new");
     let unknown = http_request(address, "POST", &path, r#"{"mode":"fix"}"#).await;
     assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
     assert_eq!(unknown.body["error"], "unknown mode");
@@ -2172,7 +2172,7 @@ async fn dispatch_rejects_unknown_mode_before_touching_the_card() {
     let missing = http_request(
         address,
         "POST",
-        "/v1/cards/missing/dispatch",
+        "/v1/cards/missing/dispatch-new",
         r#"{"mode":"goal","task":"act"}"#,
     )
     .await;
@@ -2199,7 +2199,7 @@ async fn read_endpoints_reject_hostile_host() {
 async fn optional_body_posts_require_valid_host_origin_and_json_content_type() {
     let (address, server) =
         start_http_server(state(Db::open(Path::new(":memory:")).unwrap(), None)).await;
-    let path = "/v1/cards/missing/dispatch";
+    let path = "/v1/cards/missing/dispatch-new";
     for (host, content_type, origin, expected) in [
         (
             "localhost",
@@ -2417,60 +2417,6 @@ async fn plan_cards_appear_in_queue_counts_and_history() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn plan_dispatch_reports_mode_toggle_failure_as_422() {
-    if run_with_fake_tmux_child("server::tests::plan_dispatch_reports_mode_toggle_failure_as_422") {
-        return;
-    }
-    use std::os::unix::fs::PermissionsExt;
-
-    let tmux = PathBuf::from(std::env::var_os("PATH").unwrap()).join("tmux");
-    std::fs::write(
-            &tmux,
-            r#"#!/bin/sh
-printf '%s\n' "$*" >> "$TRIAGE_BUGHUNT_1792294661_TMUX_LOG.args"
-case "$1" in
-list-panes) printf '%%42\tπ > session\tomp\t/dev/pts/42\tsession:1.0\t/tmp\tsession\t80\t24\t0\t\n' ;;
-capture-pane) printf 'Plan mode is off\n' ;;
-esac
-"#,
-        )
-        .unwrap();
-    let mut permissions = std::fs::metadata(&tmux).unwrap().permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&tmux, permissions).unwrap();
-
-    let db = Db::open(Path::new(":memory:")).unwrap();
-    // Only a report's waiting pane takes a typed brief.
-    let mut card = test_plan_card("%42");
-    card.kind = Kind::Info;
-    db.insert_card(&card).unwrap();
-    let id = card.id.clone();
-    let state = state(db, None);
-    let (address, server) = start_http_server(state.clone()).await;
-    let response = http_request(
-        address,
-        "POST",
-        &format!("/v1/cards/{id}/dispatch"),
-        r#"{"mode":"plan"}"#,
-    )
-    .await;
-    let mut args = std::env::var_os("TRIAGE_BUGHUNT_1792294661_TMUX_LOG").unwrap();
-    args.push(".args");
-    let log = std::fs::read_to_string(args).unwrap();
-    assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(
-        response.body["error"]
-            .as_str()
-            .unwrap()
-            .contains("plan mode")
-    );
-    assert!(log.lines().any(|line| line == "send-keys -t %42 M-P"));
-    assert!(state.db.card(&id).unwrap().unwrap().1.is_none());
-    server.abort();
-}
-
-#[cfg(unix)]
-#[tokio::test]
 async fn plan_into_dispatch_plans_with_the_requested_model() {
     if run_with_fake_tmux_child("server::tests::plan_into_dispatch_plans_with_the_requested_model")
     {
@@ -2515,7 +2461,7 @@ esac
     let response = http_request(
         address,
         "POST",
-        &format!("/v1/cards/{}/dispatch", card.id),
+        &format!("/v1/cards/{}/dispatch-new", card.id),
         r#"{"mode":"plan-into","task":"act","model":"provider/chosen","executor":"provider/executor","executor_thinking":"high"}"#,
     )
     .await;
@@ -2587,7 +2533,7 @@ esac
     let response = http_request(
         address,
         "POST",
-        &format!("/v1/cards/{}/dispatch", card.id),
+        &format!("/v1/cards/{}/dispatch-new", card.id),
         r#"{"mode":"goal","task":"act","new_window":true}"#,
     )
     .await;
@@ -2699,7 +2645,7 @@ async fn dispatch_defaults_to_the_selected_engines_mode() {
     let response = http_request(
         address,
         "POST",
-        &format!("/v1/cards/{id}/dispatch"),
+        &format!("/v1/cards/{id}/dispatch-new"),
         r#"{"executor":"x; rm -rf ~"}"#,
     )
     .await;
@@ -2722,7 +2668,7 @@ async fn dispatch_rejects_executor_outside_plan_into_and_bad_launch_choices() {
     let id = card.id;
     let state = state(db, None);
     let (address, server) = start_http_server(state.clone()).await;
-    let path = format!("/v1/cards/{id}/dispatch");
+    let path = format!("/v1/cards/{id}/dispatch-new");
     let outside = http_request(
         address,
         "POST",

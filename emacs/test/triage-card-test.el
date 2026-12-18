@@ -274,16 +274,16 @@
   (let ((finding '((id . "f") (kind . "finding") (title . "T")))
         (info '((id . "i") (kind . "info") (title . "T"))))
     (should (equal (triage-card-result-message
-                    finding "dispatch" '((mode . "goal") (task . "fix")))
+                    finding "dispatch-new" '((mode . "goal") (task . "fix")))
                    "Fixing · T"))
     (should (equal (triage-card-result-message
-                    finding "dispatch" '((mode . "goal") (task . "act")))
+                    finding "dispatch-new" '((mode . "goal") (task . "act")))
                    "Acting · T"))
     (should (equal (triage-card-result-message
-                    finding "dispatch" '((mode . "goal") (task . "investigate")))
+                    finding "dispatch-new" '((mode . "goal") (task . "investigate")))
                    "Investigating · T"))
     (should (equal (triage-card-result-message
-                    finding "dispatch" '((mode . "plan") (task . "act")))
+                    finding "dispatch-new" '((mode . "plan") (task . "act")))
                    "Planning · T"))
     (should (equal (triage-card-result-message finding "skip" nil) "Skipped · T"))
     (should (equal (triage-card-result-message finding "close" '((note . :null)))

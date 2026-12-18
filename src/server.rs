@@ -109,7 +109,7 @@ async fn validate_host_origin(
         }
 
         let optional_json = method == axum::http::Method::POST
-            && ["/dispatch", "/close", "/later"].iter().any(|suffix| {
+            && ["/dispatch-new", "/close", "/later"].iter().any(|suffix| {
                 let path = request.uri().path();
                 path.starts_with("/v1/cards/") && path.ends_with(suffix)
             });
@@ -182,7 +182,6 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/cards/{id}/answer", axum::routing::post(answer))
         .route("/v1/cards/{id}/skip", axum::routing::post(skip))
         .route("/v1/cards/{id}/later", axum::routing::post(later))
-        .route("/v1/cards/{id}/dispatch", axum::routing::post(dispatch))
         .route("/v1/cards/{id}/next-prompt", axum::routing::post(next_prompt))
         .route("/v1/cards/{id}/dispatch-new", axum::routing::post(dispatch_new))
         .route("/v1/cards/{id}/report", axum::routing::post(request_report))
@@ -696,15 +695,6 @@ struct DispatchRequest {
     /// Open an omp window for the brief instead of typing it into the card's waiting pane.
     #[serde(default)]
     new_window: bool,
-}
-
-async fn dispatch(
-    State(state): State<Arc<AppState>>,
-    axum::extract::Path(id): axum::extract::Path<String>,
-    request: Option<axum::Json<DispatchRequest>>,
-) -> axum::response::Response {
-    let request = request.map(|request| request.0).unwrap_or_default();
-    dispatch_with(state, id, request).await
 }
 
 /// Launch the card's brief from a parsed dispatch request.

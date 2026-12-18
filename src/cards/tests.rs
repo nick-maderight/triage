@@ -4734,45 +4734,6 @@ fn dispatch_launches_once_and_defers_asks_but_completes_info() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn dispatch_reuses_waiting_source_pane_instead_of_new_window() {
-    if let Some(root) = child_root("dispatch_reuses_waiting_source_pane_instead_of_new_window") {
-        fs::write(root.join("tmux-waiting"), "").unwrap();
-        let db = Db::open(&root.join("triage.db")).unwrap();
-        let info = info_card("done:%12:report", "%12");
-        db.insert_card(&info).unwrap();
-        let result = dispatch(
-            &db,
-            &info,
-            Start::Goal,
-            Task::Investigate,
-            None,
-            &in_session("session"),
-            None,
-            false,
-        );
-        let swipe = current_swipe(&db, &info.id);
-        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
-        assert!(
-            result.is_ok()
-                && swipe.reason.as_deref() == Some("launched %12")
-                && keys.contains("Read the brief at ")
-                && new_window_count(&root) == 0
-        );
-        return;
-    }
-
-    let scratch = Scratch::new();
-    let bin = fake_tmux(scratch.path());
-    run_child(
-        "dispatch_reuses_waiting_source_pane_instead_of_new_window",
-        scratch.path(),
-        Some(scratch.path()),
-        Some(&bin),
-    );
-}
-
 // The next-step buttons ask for a session of their own, so a finished session that still
 // waits is left alone instead of being flipped into plan mode.
 #[cfg(unix)]
@@ -5355,86 +5316,6 @@ fn plan_into_dispatch_opens_a_new_window_even_when_the_source_pane_waits() {
     let bin = fake_tmux(scratch.path());
     run_child(
         "plan_into_dispatch_opens_a_new_window_even_when_the_source_pane_waits",
-        scratch.path(),
-        Some(scratch.path()),
-        Some(&bin),
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn plan_dispatch_toggles_waiting_pane_only_when_needed_and_rejects_toggle_failure() {
-    if let Some(root) =
-        child_root("plan_dispatch_toggles_waiting_pane_only_when_needed_and_rejects_toggle_failure")
-    {
-        let db = Db::open(&root.join("triage.db")).unwrap();
-        fs::write(root.join("tmux-waiting"), b"").unwrap();
-        let off = info_card("done:%12:off", "%12");
-        db.insert_card(&off).unwrap();
-        let off_result = dispatch(
-            &db,
-            &off,
-            Start::Plan,
-            Task::Act,
-            None,
-            &in_session("session"),
-            None,
-            false,
-        );
-
-        let on = info_card("done:%12:on", "%12");
-        db.insert_card(&on).unwrap();
-        let on_result = dispatch(
-            &db,
-            &on,
-            Start::Plan,
-            Task::Act,
-            None,
-            &in_session("session"),
-            None,
-            false,
-        );
-        let toggles_after_on = fs::read_to_string(root.join("tmux-keys.log"))
-            .unwrap()
-            .lines()
-            .filter(|line| line.contains(" M-P"))
-            .count();
-
-        fs::remove_file(root.join("tmux-plan-mode")).unwrap();
-        fs::write(root.join("tmux-plan-toggle-fails"), b"").unwrap();
-        let failed = info_card("done:%12:failed", "%12");
-        db.insert_card(&failed).unwrap();
-        let failure = dispatch(
-            &db,
-            &failed,
-            Start::Plan,
-            Task::Act,
-            None,
-            &in_session("session"),
-            None,
-            false,
-        );
-        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap();
-        let toggle_count = keys.lines().filter(|line| line.contains(" M-P")).count();
-        let brief_count = keys.lines().filter(|line| line.contains("-l --")).count();
-
-        assert!(off_result.is_ok() && on_result.is_ok());
-        assert_eq!(toggles_after_on, 1);
-        assert_eq!(toggle_count, 2);
-        assert_eq!(brief_count, 2);
-        assert_eq!(
-            failure.as_ref().err().map(String::as_str),
-            Some("plan mode did not turn on")
-        );
-        assert!(db.card(&failed.id).unwrap().unwrap().1.is_none());
-        assert_eq!(new_window_count(&root), 0);
-        return;
-    }
-
-    let scratch = Scratch::new();
-    let bin = fake_tmux(scratch.path());
-    run_child(
-        "plan_dispatch_toggles_waiting_pane_only_when_needed_and_rejects_toggle_failure",
         scratch.path(),
         Some(scratch.path()),
         Some(&bin),
@@ -6568,50 +6449,6 @@ fn an_image_rides_the_omp_command() {
         "{no_image}"
     );
     fs::remove_dir_all(&directory).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn dispatch_with_an_image_types_it_into_a_waiting_pane() {
-    if let Some(root) = child_root("dispatch_with_an_image_types_it_into_a_waiting_pane") {
-        fs::write(root.join("tmux-waiting"), b"").unwrap();
-        let db = Db::open(&root.join("triage.db")).unwrap();
-        let card = info_card("done:%12:report", "%12");
-        db.insert_card(&card).unwrap();
-        let image_path = root.join("shot.png");
-        fs::write(&image_path, b"png").unwrap();
-        let image = crate::uploads::Upload {
-            path: fs::canonicalize(&image_path).unwrap(),
-            base64: "iVBORw0KGgo=".to_owned(),
-            media_type: "image/png".to_owned(),
-        };
-        dispatch(
-            &db,
-            &card,
-            Start::Goal,
-            Task::Act,
-            None,
-            &in_session("session"),
-            Some(&image),
-            false,
-        )
-        .unwrap();
-        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
-        assert!(
-            keys.contains(&format!("@{}", image.path.display())),
-            "the image reference reached the pane: {keys}"
-        );
-        return;
-    }
-
-    let scratch = Scratch::new();
-    let bin = fake_tmux(scratch.path());
-    run_child(
-        "dispatch_with_an_image_types_it_into_a_waiting_pane",
-        scratch.path(),
-        Some(scratch.path()),
-        Some(&bin),
-    );
 }
 
 /// omp writes the `--goal` objective as the session's first user message. An exited
