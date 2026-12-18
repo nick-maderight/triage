@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 pub(crate) mod draft;
 mod jcode_track;
 mod ompsdk_track;
+mod dsh_track;
+pub use dsh_track::{recover as dsh_recover, EXECUTION_EFFORT, EXECUTION_ROUTE, PLANNER_EFFORT, PLANNER_ROUTE};
 pub(crate) use ompsdk_track::run_audit;
 
 pub use jcode_track::Memo as JcodeMemo;
@@ -755,12 +757,16 @@ fn pane_lock(db: &Db, pane: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
     db.answer_lock(&format!("pane:{pane}"))
 }
 
-/// The lock a card action takes first, keyed by the card's ompsdk session or else its pane.
+/// The lock a card action takes first. A session card locks by its engine's session id, and a
+/// card with no session locks its pane.
 fn target_lock(db: &Db, card: &Card) -> Option<std::sync::Arc<std::sync::Mutex<()>>> {
-    match ompsdk::session_id(card) {
-        Some(sid) => Some(db.answer_lock(&format!("ompsdk:{sid}"))),
-        None => card.source.pane.as_deref().map(|pane| pane_lock(db, pane)),
+    if let Some(sid) = ompsdk::session_id(card) {
+        return Some(db.answer_lock(&format!("ompsdk:{sid}")));
     }
+    if let Some(sid) = jcode::session_id(card) {
+        return Some(db.answer_lock(&format!("jcode:{sid}")));
+    }
+    card.source.pane.as_deref().map(|pane| pane_lock(db, pane))
 }
 
 /// Execute an answer for a queued card without exposing image-handoff state.
@@ -868,14 +874,18 @@ impl<'a> Start<'a> {
         if launch.engine == Engine::Jcode && matches!(mode, "plan" | "plan-into") {
             return Err(format!("jcode has no {mode} start"));
         }
+        // dsh runs goal and plan-into. A standalone plan has no dsh form, because the planner
+        // phase exists only inside plan-into.
+        if launch.engine == Engine::Dsh && mode == "plan" {
+            return Err("dsh has no plan start, use plan-into".to_owned());
+        }
         let start = match mode {
             "goal" => Self::Goal,
             "plan" => Self::Plan,
             "plan-into" => {
-                return Ok(Self::PlanInto(
-                    executor.or(launch.executor.as_deref()),
-                    executor_thinking,
-                ));
+                // dsh pins its own routes. An omp launch's executor never fills in for it.
+                let fallback = (launch.engine != Engine::Dsh).then_some(launch.executor.as_deref()).flatten();
+                return Ok(Self::PlanInto(executor.or(fallback), executor_thinking));
             }
             _ => return Err("unknown mode".to_owned()),
         };
@@ -1037,6 +1047,60 @@ pub fn dispatch(
         )
     };
     if recorded {
+        Ok(())
+    } else {
+        Err("could not record swipe".to_owned())
+    }
+}
+
+/// Send `text` to the card's own session as its next prompt. The text goes out unchanged. Triage
+/// adds no brief file and no report format. An omp pane that is waiting takes it, and so do jcode,
+/// ompsdk and dsh sessions.
+pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Err("prompt is empty".to_owned());
+    }
+    if blocked_command_prefix(text) {
+        return Err("text starts with a blocked command prefix".to_owned());
+    }
+    let target_mutex = target_lock(db, card);
+    let _target_guard = target_mutex.as_ref().map(|mutex| mutex.lock().unwrap());
+    let answer_lock = db.answer_lock(&card.id);
+    let _answer_guard = answer_lock.lock().unwrap();
+    let swipe = db.card(&card.id).map_err(|error| error.to_string())?.and_then(|(_, swipe)| swipe);
+    if !queued_for_answer(swipe.as_ref()) {
+        return Err("card is not queued".to_owned());
+    }
+    if let Some(sid) = jcode::session_id(card) {
+        return jcode_track::prompt(db, card, sid, launch, text);
+    }
+    if let Some(sid) = ompsdk::session_id(card) {
+        return ompsdk_track::prompt(db, card, sid, launch, text);
+    }
+    if let Some(sid) = card.source.uri.strip_prefix("dsh://session/") {
+        let dsh_bin = launch.dsh_bin.clone().unwrap_or_else(|| PathBuf::from("dsh"));
+        let route_dir = launch
+            .dsh_route_dir
+            .clone()
+            .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
+        let cwd = PathBuf::from(workdir(&card.source.cwd)?);
+        // A dsh turn lasts as long as its tools. The card resolves now, and the turn runs on a
+        // thread of its own, which posts the reply or the error that stopped it as a new card.
+        if !record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(format!("prompted dsh:{sid}"))) {
+            return Err("could not record swipe".to_owned());
+        }
+        let (db_path, card, sid, text) = (db.path().to_owned(), card.clone(), sid.to_owned(), text.to_owned());
+        std::thread::spawn(move || match Db::open(&db_path) {
+            Ok(db) => {
+                let _ = dsh_track::prompt(&db, &card, &sid, &dsh_bin, &route_dir, &cwd, &text);
+            }
+            Err(error) => eprintln!("triage: dsh: next prompt for {sid}: {error}"),
+        });
+        return Ok(());
+    }
+    let pane = card.source.pane.as_deref().ok_or_else(|| "card has no pane".to_owned())?;
+    send(pane, text)?;
+    if record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(format!("prompted {pane}"))) {
         Ok(())
     } else {
         Err("could not record swipe".to_owned())
@@ -1306,6 +1370,10 @@ fn launch_text(
         let title = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
         return jcode_track::launch_new(db, launch, cwd, &path, start, image, title, false);
     }
+    // dsh runs a goal child on the execution group, or a read-only planner and then an executor.
+    if launch.engine == Engine::Dsh {
+        return launch_dsh(db, launch, cwd, start, image, false, || write_brief(db, brief()));
+    }
     // Validate before writing the brief so a bad choice leaves nothing behind.
     launch_flags(launch.model.as_deref(), launch.thinking.as_deref())?;
     if let Start::PlanInto(executor, effort) = start {
@@ -1360,6 +1428,41 @@ fn mark_image_handoff(image: Option<&Upload>, handoff: &mut Option<&mut bool>) {
     }
 }
 
+/// Start a dsh run and return the key its launch is recorded under, which the run's cards read
+/// their trail back from. Every refusal comes before `brief` is written or a child starts. The
+/// run lasts as long as its turns and gets a thread of its own. It posts a card when it ends.
+fn launch_dsh(
+    db: &Db,
+    launch: &Launch,
+    cwd: &str,
+    start: Start,
+    image: Option<&Upload>,
+    read_only: bool,
+    brief: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<String, String> {
+    // Every dsh phase runs a text-only model.
+    if image.is_some() {
+        return Err("dsh sessions take no attachment".to_owned());
+    }
+    let dsh_bin = launch.dsh_bin.clone().unwrap_or_else(|| PathBuf::from("dsh"));
+    // A child without its route overlay runs on dsh's stock route.
+    let route_dir = launch
+        .dsh_route_dir
+        .clone()
+        .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
+    // A standalone plan has no dsh form.
+    let plan_into = match start {
+        Start::Goal => false,
+        Start::PlanInto(..) => true,
+        Start::Plan => return Err("dsh has no plan start, use plan-into".to_owned()),
+    };
+    let brief = brief()?;
+    let run = format!("dsh:{}", brief.file_stem().unwrap_or_default().to_string_lossy());
+    let (db_path, cwd, key) = (db.path().to_owned(), PathBuf::from(cwd), run.clone());
+    std::thread::spawn(move || dsh_track::launch(&db_path, &dsh_bin, &route_dir, &cwd, &brief, &key, plan_into, read_only));
+    Ok(run)
+}
+
 /// For omp, type into the source pane only when it waits for input. Otherwise open a new omp window in
 /// the daemon's launch session and never take a window another launch left behind. A new
 /// window starts in omp goal mode with an objective that names the brief, except a plan
@@ -1380,34 +1483,24 @@ fn launch_brief(
     mut image_may_be_handed_off: Option<&mut bool>,
     read_only: bool,
 ) -> Result<String, String> {
+    // A brief always starts a dsh session of its own, because no dsh child outlives its run.
+    if launch.engine == Engine::Dsh {
+        return launch_dsh(db, launch, &workdir(&card.source.cwd)?, start, image, read_only, || Ok(brief.to_owned()));
+    }
+    // `new_window` opens a session of its own. A card's own ompsdk or jcode session is never resumed.
     if launch.engine == Engine::Jcode {
         mark_image_handoff(image, &mut image_may_be_handed_off);
+        if new_window {
+            return jcode_track::launch_new(db, launch, &workdir(&card.source.cwd)?, brief, start, image, &card.title, read_only);
+        }
         return jcode_track::launch_brief(db, card, launch, brief, start, image, read_only);
     }
     if launch.engine == Engine::Ompsdk {
         mark_image_handoff(image, &mut image_may_be_handed_off);
-        return ompsdk_track::launch_brief(db, card, launch, brief, start, image);
-    }
-    // Only a pane that finished its turn takes typed text. A plan review also reads as waiting,
-    // where a typed brief would run as overlay keys. An ask or a plan card opens a window for
-    // that reason. Plan into opens one as well, because only launch flags turn plan-yolo on.
-    let source = card.source.pane.as_deref().filter(|_| {
-        card.kind == Kind::Info
-            && !new_window
-            && !matches!(start, Start::PlanInto(..))
-    });
-    if let Some(pane) = source {
-        let waiting = tmux::list_panes()
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .any(|candidate| {
-                candidate.id == pane && omp::classify(&candidate.title) == PaneState::Waiting
-            });
-        if waiting {
-            mark_image_handoff(image, &mut image_may_be_handed_off);
-            type_brief(pane, brief, start, image)?;
-            return Ok(pane.to_owned());
+        if new_window {
+            return ompsdk_track::launch_new(db, launch, &workdir(&card.source.cwd)?, brief, start, image, &card.title);
         }
+        return ompsdk_track::launch_brief(db, card, launch, brief, start, image);
     }
     let command = omp_command(
         brief,
@@ -1425,48 +1518,6 @@ fn launch_brief(
 fn open_window(launch: &Launch, cwd: &str, command: &str) -> Result<String, String> {
     let session = launch.session.as_deref().unwrap_or(DEFAULT_SESSION);
     tmux::new_window(session, cwd, command).map_err(|error| error.to_string())
-}
-
-/// Type a brief into a waiting omp pane, turning plan mode on first for a plan brief. The
-/// image rides the message as an `@` reference, which omp turns into a native attachment.
-fn type_brief(
-    pane: &str,
-    brief: &Path,
-    start: Start,
-    image: Option<&Upload>,
-) -> Result<(), String> {
-    if start == Start::Plan {
-        ensure_plan_mode(pane)?;
-    }
-    let mut text = dispatch_prompt(brief);
-    if let Some(image) = image {
-        text.push_str(&format!(
-            " The attached image: @{}.",
-            image.path.display()
-        ));
-    }
-    tmux::send_text(pane, &text).map_err(|error| error.to_string())
-}
-
-fn ensure_plan_mode(pane: &str) -> Result<(), String> {
-    let plan_mode_on = || {
-        tmux::screen(pane)
-            .map(|screen| omp::plan_mode_on(&screen))
-            .map_err(|error| format!("plan mode screen capture failed: {error}"))
-    };
-    if plan_mode_on()? {
-        return Ok(());
-    }
-    tmux::send_keys(pane, &["M-P"]).map_err(|error| format!("plan mode toggle failed: {error}"))?;
-    // omp draws the Plan row only after it resolves the plan file and the plan model, so a
-    // capture right after the toggle can miss it; poll for up to two seconds.
-    for _ in 0..20 {
-        if plan_mode_on()? {
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    Err("plan mode did not turn on".to_owned())
 }
 
 pub(crate) fn queued_for_answer(swipe: Option<&Swipe>) -> bool {
@@ -4206,6 +4257,8 @@ pub enum Engine {
     Ompsdk,
     /// A jcode session the jcode daemon runs, driven over its harness API.
     Jcode,
+    /// A dsh session, one `dsh --profile acp` child per phase, driven over stdio ACP.
+    Dsh,
 }
 
 /// Model choices jcode's daemon exposes for the launch's socket, as selector and display name
@@ -4223,6 +4276,7 @@ impl Engine {
             "omp" => Some(Self::Omp),
             "ompsdk" => Some(Self::Ompsdk),
             "jcode" => Some(Self::Jcode),
+            "dsh" => Some(Self::Dsh),
             _ => None,
         }
     }
@@ -4232,12 +4286,20 @@ impl Engine {
             Self::Omp => "omp",
             Self::Ompsdk => "ompsdk",
             Self::Jcode => "jcode",
+            Self::Dsh => "dsh",
         }
     }
     /// True when two engines use the same model selector space. omp and ompsdk share
-    /// selectors. jcode uses its own routes and efforts.
+    /// selectors. jcode and dsh each name their own routes and efforts.
     pub fn shares_selectors(self, other: Self) -> bool {
-        (self == Self::Jcode) == (other == Self::Jcode)
+        fn space(engine: Engine) -> u8 {
+            match engine {
+                Engine::Omp | Engine::Ompsdk => 0,
+                Engine::Jcode => 1,
+                Engine::Dsh => 2,
+            }
+        }
+        space(self) == space(other)
     }
     /// The default start mode for this engine.
     pub fn default_mode(self) -> &'static str {
@@ -4263,6 +4325,11 @@ pub struct Launch {
     pub ompsdk_socket: Option<PathBuf>,
     /// The jcode bridge's socket, which the jcode engine's sessions run through.
     pub jcode_socket: Option<PathBuf>,
+    /// The dsh launcher the dsh engine runs for each phase.
+    pub dsh_bin: Option<PathBuf>,
+    /// Directory holding `planner.patch.yml` and `execution.patch.yml`, the route overlays each
+    /// dsh phase starts with. Set by `--dsh-route-dir`.
+    pub dsh_route_dir: Option<PathBuf>,
 }
 
 /// Trim an omp model selector and refuse shell characters. A blank selector means unset.
@@ -4345,6 +4412,18 @@ pub(crate) fn plan_into_choices(
 ) -> Result<(), String> {
     model_selector(executor)?;
     executor_effort(effort).map(|_| ())
+}
+
+/// Check a dsh launch's selectors. dsh pins a route and effort per phase. A client or a daemon
+/// flag may name only the ones the chosen mode runs. Exposed for `triage serve`.
+pub fn dsh_launch_choices(
+    mode: &str,
+    model: Option<&str>,
+    thinking: Option<&str>,
+    executor: Option<&str>,
+    executor_thinking: Option<&str>,
+) -> Result<(), String> {
+    dsh_track::validate(mode, model, thinking, executor, executor_thinking)
 }
 
 /// The thinking level an execution model runs at when the launch names no effort. A selector

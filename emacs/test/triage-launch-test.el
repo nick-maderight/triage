@@ -173,7 +173,7 @@
                 ((symbol-function 'read-multiple-choice)
                  (lambda (_prompt choices)
                    (setq used-multiple-choice t)
-                  (should (equal (mapcar #'car choices) '(?d ?o ?O ?j)))
+                  (should (equal (mapcar #'car choices) '(?d ?o ?O ?j ?D)))
                    (nth 1 choices)))
                 ((symbol-function 'completing-read)
                  (lambda (&rest _args) "omp")))

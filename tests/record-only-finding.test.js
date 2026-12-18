@@ -214,9 +214,9 @@ const keyEvent = (key) => ({ key, target: { closest: () => null }, metaKey: fals
 test('a record-only finding offers the launch actions like any finding', () => {
   const { context } = harness({ pending: null, remoteSwapUntil: 0, drafts: new Map() });
   loadActions(context);
-  for (const [key, id] of [['d', 'dispatch'], ['f', 'fix'], ['A', 'act'], ['p', 'plan'], ['P', 'planInto']])
+  for (const [key, id] of [['d', 'dispatchNew'], ['f', 'fix'], ['A', 'act'], ['p', 'plan'], ['P', 'planInto']])
     assert.equal(context.actionOf(recordCard, key), id, `${key} opens ${id} on a record-only card`);
-  assert.equal(context.labelOf(recordCard, 'dispatch'), 'Dispatch', 'the Dispatch button shows');
+  assert.equal(context.labelOf(recordCard, 'dispatchNew'), 'Dispatch new session', 'the dispatch button shows');
 });
 
 test('while an answered line shows, keys do not act on the card it hides', () => {

@@ -4760,45 +4760,6 @@ fn dispatch_launches_once_and_defers_asks_but_completes_info() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn dispatch_reuses_waiting_source_pane_instead_of_new_window() {
-    if let Some(root) = child_root("dispatch_reuses_waiting_source_pane_instead_of_new_window") {
-        fs::write(root.join("tmux-waiting"), "").unwrap();
-        let db = Db::open(&root.join("triage.db")).unwrap();
-        let info = info_card("done:%12:report", "%12");
-        db.insert_card(&info).unwrap();
-        let result = dispatch(
-            &db,
-            &info,
-            Start::Goal,
-            Task::Investigate,
-            None,
-            &in_session("session"),
-            None,
-            false,
-        );
-        let swipe = current_swipe(&db, &info.id);
-        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
-        assert!(
-            result.is_ok()
-                && swipe.reason.as_deref() == Some("launched %12")
-                && keys.contains("Read the brief at ")
-                && new_window_count(&root) == 0
-        );
-        return;
-    }
-
-    let scratch = Scratch::new();
-    let bin = fake_tmux(scratch.path());
-    run_child(
-        "dispatch_reuses_waiting_source_pane_instead_of_new_window",
-        scratch.path(),
-        Some(scratch.path()),
-        Some(&bin),
-    );
-}
-
 // The next-step buttons ask for a session of their own, so a finished session that still
 // waits is left alone instead of being flipped into plan mode.
 #[cfg(unix)]
@@ -4837,6 +4798,66 @@ fn new_window_dispatch_opens_a_window_instead_of_the_waiting_pane() {
     let bin = fake_tmux(scratch.path());
     run_child(
         "new_window_dispatch_opens_a_window_instead_of_the_waiting_pane",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+// The next prompt reaches the card's own waiting pane as the submitted text alone. No brief file
+// is named, and a blank or command-prefixed text never reaches the pane.
+#[cfg(unix)]
+#[test]
+fn next_prompt_sends_only_the_submitted_text_to_the_waiting_pane() {
+    if let Some(root) = child_root("next_prompt_sends_only_the_submitted_text_to_the_waiting_pane") {
+        fs::write(root.join("tmux-waiting"), "").unwrap();
+        fs::write(root.join("tmux-idle-screen"), "").unwrap();
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let info = info_card("done:%12:report", "%12");
+        db.insert_card(&info).unwrap();
+        let text = "line one\n  indented: café 名前\tend";
+        let result = next_prompt(&db, &info, &in_session("session"), text);
+        let swipe = current_swipe(&db, &info.id);
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
+        assert!(
+            result.is_ok()
+                && swipe.reason.as_deref() == Some("prompted %12")
+                && keys.contains("café 名前")
+                && !keys.contains("Read the brief at ")
+                && new_window_count(&root) == 0
+        );
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "next_prompt_sends_only_the_submitted_text_to_the_waiting_pane",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn next_prompt_refuses_blank_and_command_text_without_touching_the_pane() {
+    if let Some(root) = child_root("next_prompt_refuses_blank_and_command_text_without_touching_the_pane") {
+        fs::write(root.join("tmux-waiting"), "").unwrap();
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let info = info_card("done:%12:report", "%12");
+        db.insert_card(&info).unwrap();
+        let blank = next_prompt(&db, &info, &in_session("session"), "   \n ");
+        let command = next_prompt(&db, &info, &in_session("session"), "/quit");
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
+        assert!(blank.is_err() && command.is_err() && keys.is_empty());
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "next_prompt_refuses_blank_and_command_text_without_touching_the_pane",
         scratch.path(),
         Some(scratch.path()),
         Some(&bin),
@@ -5321,86 +5342,6 @@ fn plan_into_dispatch_opens_a_new_window_even_when_the_source_pane_waits() {
     let bin = fake_tmux(scratch.path());
     run_child(
         "plan_into_dispatch_opens_a_new_window_even_when_the_source_pane_waits",
-        scratch.path(),
-        Some(scratch.path()),
-        Some(&bin),
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn plan_dispatch_toggles_waiting_pane_only_when_needed_and_rejects_toggle_failure() {
-    if let Some(root) =
-        child_root("plan_dispatch_toggles_waiting_pane_only_when_needed_and_rejects_toggle_failure")
-    {
-        let db = Db::open(&root.join("triage.db")).unwrap();
-        fs::write(root.join("tmux-waiting"), b"").unwrap();
-        let off = info_card("done:%12:off", "%12");
-        db.insert_card(&off).unwrap();
-        let off_result = dispatch(
-            &db,
-            &off,
-            Start::Plan,
-            Task::Act,
-            None,
-            &in_session("session"),
-            None,
-            false,
-        );
-
-        let on = info_card("done:%12:on", "%12");
-        db.insert_card(&on).unwrap();
-        let on_result = dispatch(
-            &db,
-            &on,
-            Start::Plan,
-            Task::Act,
-            None,
-            &in_session("session"),
-            None,
-            false,
-        );
-        let toggles_after_on = fs::read_to_string(root.join("tmux-keys.log"))
-            .unwrap()
-            .lines()
-            .filter(|line| line.contains(" M-P"))
-            .count();
-
-        fs::remove_file(root.join("tmux-plan-mode")).unwrap();
-        fs::write(root.join("tmux-plan-toggle-fails"), b"").unwrap();
-        let failed = info_card("done:%12:failed", "%12");
-        db.insert_card(&failed).unwrap();
-        let failure = dispatch(
-            &db,
-            &failed,
-            Start::Plan,
-            Task::Act,
-            None,
-            &in_session("session"),
-            None,
-            false,
-        );
-        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap();
-        let toggle_count = keys.lines().filter(|line| line.contains(" M-P")).count();
-        let brief_count = keys.lines().filter(|line| line.contains("-l --")).count();
-
-        assert!(off_result.is_ok() && on_result.is_ok());
-        assert_eq!(toggles_after_on, 1);
-        assert_eq!(toggle_count, 2);
-        assert_eq!(brief_count, 2);
-        assert_eq!(
-            failure.as_ref().err().map(String::as_str),
-            Some("plan mode did not turn on")
-        );
-        assert!(db.card(&failed.id).unwrap().unwrap().1.is_none());
-        assert_eq!(new_window_count(&root), 0);
-        return;
-    }
-
-    let scratch = Scratch::new();
-    let bin = fake_tmux(scratch.path());
-    run_child(
-        "plan_dispatch_toggles_waiting_pane_only_when_needed_and_rejects_toggle_failure",
         scratch.path(),
         Some(scratch.path()),
         Some(&bin),
@@ -6429,6 +6370,49 @@ fn a_launch_without_a_mode_plans_into_the_daemon_executor() {
 }
 
 #[test]
+fn dsh_start_runs_goal_and_plan_into_but_refuses_a_standalone_plan() {
+    let dsh = Launch {
+        engine: Engine::Dsh,
+        ..Launch::default()
+    };
+    assert_eq!(Start::parse(Some("goal"), &dsh, None, None), Ok(Start::Goal));
+    assert_eq!(
+        Start::parse(Some("plan-into"), &dsh, Some("@smol"), None),
+        Ok(Start::PlanInto(Some("@smol"), None))
+    );
+    // An omp executor on the launch never stands in for dsh's pinned one.
+    let with_executor = Launch { executor: Some("@big".to_owned()), ..dsh.clone() };
+    assert_eq!(
+        Start::parse(Some("plan-into"), &with_executor, None, None),
+        Ok(Start::PlanInto(None, None))
+    );
+    assert_eq!(
+        Start::parse(Some("plan"), &dsh, None, None),
+        Err("dsh has no plan start, use plan-into".to_owned())
+    );
+}
+
+#[test]
+fn dsh_launch_refuses_an_attachment_before_any_child_starts() {
+    let directory = std::env::temp_dir().join(format!("triage-dsh-image-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&directory).unwrap();
+    let db = Db::open(&directory.join("triage.db")).unwrap();
+    let launch = Launch {
+        engine: Engine::Dsh,
+        dsh_route_dir: Some(directory.clone()),
+        ..Launch::default()
+    };
+    let image = Upload {
+        path: directory.join("shot.png"),
+        base64: "AAAA".to_owned(),
+        media_type: "image/png".to_owned(),
+    };
+    let result = launch_text(&db, "Do it", "/work", &launch, Start::Goal, Some(&image), String::new);
+    assert_eq!(result, Err("dsh sessions take no attachment".to_owned()));
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
 fn goal_command_names_the_brief_in_its_objective() {
     let directory =
         std::env::temp_dir().join(format!("triage-goal-command-{}", uuid::Uuid::new_v4()));
@@ -6511,50 +6495,6 @@ fn an_image_rides_the_omp_command() {
         "{no_image}"
     );
     fs::remove_dir_all(&directory).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn dispatch_with_an_image_types_it_into_a_waiting_pane() {
-    if let Some(root) = child_root("dispatch_with_an_image_types_it_into_a_waiting_pane") {
-        fs::write(root.join("tmux-waiting"), b"").unwrap();
-        let db = Db::open(&root.join("triage.db")).unwrap();
-        let card = info_card("done:%12:report", "%12");
-        db.insert_card(&card).unwrap();
-        let image_path = root.join("shot.png");
-        fs::write(&image_path, b"png").unwrap();
-        let image = crate::uploads::Upload {
-            path: fs::canonicalize(&image_path).unwrap(),
-            base64: "iVBORw0KGgo=".to_owned(),
-            media_type: "image/png".to_owned(),
-        };
-        dispatch(
-            &db,
-            &card,
-            Start::Goal,
-            Task::Act,
-            None,
-            &in_session("session"),
-            Some(&image),
-            false,
-        )
-        .unwrap();
-        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
-        assert!(
-            keys.contains(&format!("@{}", image.path.display())),
-            "the image reference reached the pane: {keys}"
-        );
-        return;
-    }
-
-    let scratch = Scratch::new();
-    let bin = fake_tmux(scratch.path());
-    run_child(
-        "dispatch_with_an_image_types_it_into_a_waiting_pane",
-        scratch.path(),
-        Some(scratch.path()),
-        Some(&bin),
-    );
 }
 
 /// omp writes the `--goal` objective as the session's first user message. An exited
@@ -11205,4 +11145,18 @@ fn plan_briefs_say_the_session_carries_out_its_own_plan() {
         into.contains("The session then carries out the work"),
         "{into}"
     );
+}
+
+#[test]
+fn ompsdk_next_prompt_sends_the_text_once_as_a_prompt() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = ompsdk_launch(&fake);
+    let card = ompsdk_card(&db, "done:ompsdk:sid-1:next", Kind::Info);
+    let text = "line one\n  keep: café 名前\tend";
+    next_prompt(&db, &card, &launch, text).unwrap();
+    assert_eq!(ompsdk_prompts(&fake, text), [text], "the exact text is sent once as a prompt");
+    assert_eq!(current_swipe(&db, &card.id).reason.as_deref(), Some("prompted ompsdk:sid-1"));
 }

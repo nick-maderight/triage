@@ -841,7 +841,7 @@ fn shortcut_dictionary(dictionary: &serde_json::Value) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn models_refuse_the_retired_dsh_engine() {
+async fn models_offer_dsh_its_two_phases_and_no_omp_selectors() {
     let directory = TestDir::new("triage-models-dsh");
     let daemon_state = state(Db::open(&directory.0.join("triage.sqlite")).unwrap(), None);
     let response = super::models(
@@ -849,7 +849,14 @@ async fn models_refuse_the_retired_dsh_engine() {
         axum::extract::Query(super::ModelsQuery { engine: Some("dsh".to_owned()) }),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["engine"], "dsh");
+    assert_eq!(json["models"][0]["selector"], "magpie-planner");
+    assert_eq!(json["execution_models"][0]["selector"], "magpie-execution");
+    assert_eq!(json["default_mode"], "plan-into");
+    assert_eq!(json["default"], "magpie-planner");
 }
 
 #[tokio::test]
@@ -1937,7 +1944,7 @@ async fn dispatch_launches_a_record_only_finding_like_any_finding() {
     let served = http_request(
         address,
         "POST",
-        &format!("/v1/cards/{}/dispatch", card.id),
+        &format!("/v1/cards/{}/dispatch-new", card.id),
         r#"{"mode":"goal","task":"act"}"#,
     )
     .await;
@@ -2151,7 +2158,7 @@ async fn dispatch_rejects_unknown_mode_before_touching_the_card() {
     let id = card.id;
     let state = state(db, None);
     let (address, server) = start_http_server(state.clone()).await;
-    let path = format!("/v1/cards/{id}/dispatch");
+    let path = format!("/v1/cards/{id}/dispatch-new");
     let unknown = http_request(address, "POST", &path, r#"{"mode":"fix"}"#).await;
     assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
     assert_eq!(unknown.body["error"], "unknown mode");
@@ -2165,7 +2172,7 @@ async fn dispatch_rejects_unknown_mode_before_touching_the_card() {
     let missing = http_request(
         address,
         "POST",
-        "/v1/cards/missing/dispatch",
+        "/v1/cards/missing/dispatch-new",
         r#"{"mode":"goal","task":"act"}"#,
     )
     .await;
@@ -2192,7 +2199,7 @@ async fn read_endpoints_reject_hostile_host() {
 async fn optional_body_posts_require_valid_host_origin_and_json_content_type() {
     let (address, server) =
         start_http_server(state(Db::open(Path::new(":memory:")).unwrap(), None)).await;
-    let path = "/v1/cards/missing/dispatch";
+    let path = "/v1/cards/missing/dispatch-new";
     for (host, content_type, origin, expected) in [
         (
             "localhost",
@@ -2410,60 +2417,6 @@ async fn plan_cards_appear_in_queue_counts_and_history() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn plan_dispatch_reports_mode_toggle_failure_as_422() {
-    if run_with_fake_tmux_child("server::tests::plan_dispatch_reports_mode_toggle_failure_as_422") {
-        return;
-    }
-    use std::os::unix::fs::PermissionsExt;
-
-    let tmux = PathBuf::from(std::env::var_os("PATH").unwrap()).join("tmux");
-    std::fs::write(
-            &tmux,
-            r#"#!/bin/sh
-printf '%s\n' "$*" >> "$TRIAGE_BUGHUNT_1792294661_TMUX_LOG.args"
-case "$1" in
-list-panes) printf '%%42\tπ > session\tomp\t/dev/pts/42\tsession:1.0\t/tmp\tsession\t80\t24\t0\t\n' ;;
-capture-pane) printf 'Plan mode is off\n' ;;
-esac
-"#,
-        )
-        .unwrap();
-    let mut permissions = std::fs::metadata(&tmux).unwrap().permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&tmux, permissions).unwrap();
-
-    let db = Db::open(Path::new(":memory:")).unwrap();
-    // Only a report's waiting pane takes a typed brief.
-    let mut card = test_plan_card("%42");
-    card.kind = Kind::Info;
-    db.insert_card(&card).unwrap();
-    let id = card.id.clone();
-    let state = state(db, None);
-    let (address, server) = start_http_server(state.clone()).await;
-    let response = http_request(
-        address,
-        "POST",
-        &format!("/v1/cards/{id}/dispatch"),
-        r#"{"mode":"plan"}"#,
-    )
-    .await;
-    let mut args = std::env::var_os("TRIAGE_BUGHUNT_1792294661_TMUX_LOG").unwrap();
-    args.push(".args");
-    let log = std::fs::read_to_string(args).unwrap();
-    assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(
-        response.body["error"]
-            .as_str()
-            .unwrap()
-            .contains("plan mode")
-    );
-    assert!(log.lines().any(|line| line == "send-keys -t %42 M-P"));
-    assert!(state.db.card(&id).unwrap().unwrap().1.is_none());
-    server.abort();
-}
-
-#[cfg(unix)]
-#[tokio::test]
 async fn plan_into_dispatch_plans_with_the_requested_model() {
     if run_with_fake_tmux_child("server::tests::plan_into_dispatch_plans_with_the_requested_model")
     {
@@ -2508,7 +2461,7 @@ esac
     let response = http_request(
         address,
         "POST",
-        &format!("/v1/cards/{}/dispatch", card.id),
+        &format!("/v1/cards/{}/dispatch-new", card.id),
         r#"{"mode":"plan-into","task":"act","model":"provider/chosen","executor":"provider/executor","executor_thinking":"high"}"#,
     )
     .await;
@@ -2580,7 +2533,7 @@ esac
     let response = http_request(
         address,
         "POST",
-        &format!("/v1/cards/{}/dispatch", card.id),
+        &format!("/v1/cards/{}/dispatch-new", card.id),
         r#"{"mode":"goal","task":"act","new_window":true}"#,
     )
     .await;
@@ -2600,6 +2553,72 @@ esac
         response.body.is_null() || response.body.get("error").is_none(),
         "{:?}",
         response.body
+    );
+    server.abort();
+}
+
+// `dispatch-new` opens a session of its own even when the request leaves `new_window` unset.
+// A waiting source pane never receives the brief.
+#[cfg(unix)]
+#[tokio::test]
+async fn dispatch_new_route_opens_a_window_even_without_new_window() {
+    if run_with_fake_tmux_child(
+        "server::tests::dispatch_new_route_opens_a_window_even_without_new_window",
+    ) {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmux = PathBuf::from(std::env::var_os("PATH").unwrap()).join("tmux");
+    std::fs::write(
+        &tmux,
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$TRIAGE_BUGHUNT_1792294661_TMUX_LOG.args"
+case "$1" in
+list-panes) printf '%%12\tπ > session\tomp\t/dev/pts/12\tsession:1.0\t/tmp\tsession\t80\t24\t0\t\n' ;;
+new-window) printf '%%42\n' ;;
+capture-pane) printf '────────────────\n' ;;
+esac
+"#,
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&tmux).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&tmux, permissions).unwrap();
+
+    let directory = TestDir::new("triage-dispatch-new-route");
+    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+    let mut card = test_plan_card("%12");
+    card.id = "info-dispatch-new".to_owned();
+    card.kind = Kind::Info;
+    card.star = crate::events::Star {
+        action: "Add both as read collaborators.".to_owned(),
+        ..crate::events::Star::default()
+    };
+    card.options = vec![crate::events::CardOption {
+        label: "Acknowledge".to_owned(),
+        ..crate::events::CardOption::default()
+    }];
+    db.insert_card(&card).unwrap();
+    let (address, server) = start_http_server(state(db, None)).await;
+    let response = http_request(
+        address,
+        "POST",
+        &format!("/v1/cards/{}/dispatch-new", card.id),
+        r#"{"mode":"goal","task":"act"}"#,
+    )
+    .await;
+    let mut args = std::env::var_os("TRIAGE_BUGHUNT_1792294661_TMUX_LOG").unwrap();
+    args.push(".args");
+    let log = std::fs::read_to_string(args).unwrap();
+    assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
+    assert!(
+        log.lines().any(|line| line.starts_with("new-window ")),
+        "dispatch-new opened no window: {log}"
+    );
+    assert!(
+        !log.lines().any(|line| line.starts_with("send-keys ")),
+        "dispatch-new typed the brief into the waiting pane: {log}"
     );
     server.abort();
 }
@@ -2626,7 +2645,7 @@ async fn dispatch_defaults_to_the_selected_engines_mode() {
     let response = http_request(
         address,
         "POST",
-        &format!("/v1/cards/{id}/dispatch"),
+        &format!("/v1/cards/{id}/dispatch-new"),
         r#"{"executor":"x; rm -rf ~"}"#,
     )
     .await;
@@ -2649,7 +2668,7 @@ async fn dispatch_rejects_executor_outside_plan_into_and_bad_launch_choices() {
     let id = card.id;
     let state = state(db, None);
     let (address, server) = start_http_server(state.clone()).await;
-    let path = format!("/v1/cards/{id}/dispatch");
+    let path = format!("/v1/cards/{id}/dispatch-new");
     let outside = http_request(
         address,
         "POST",
@@ -3217,6 +3236,40 @@ async fn poll_broadcasts_when_deferred_card_becomes_due() {
             .iter()
             .any(|card| card.id == id)
     );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn poll_broadcasts_a_card_written_outside_a_request() {
+    if run_with_fake_tmux_child("server::tests::poll_broadcasts_a_card_written_outside_a_request") {
+        return;
+    }
+    let (bus, mut updates) = tokio::sync::broadcast::channel(16);
+    let state = Arc::new(AppState {
+        db: Db::open(Path::new(":memory:")).unwrap(),
+        bus,
+        tracker: Mutex::new(crate::cards::Tracker::default()),
+        ompsdk: Mutex::default(),
+        jcode: Mutex::default(),
+        launch: crate::cards::Launch::default(),
+        allowed_hosts: Vec::new(),
+    });
+    let server = tokio::spawn(super::serve(state.clone(), "127.0.0.1:0".parse().unwrap()));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1_500), updates.recv()).await.is_err(),
+        "an idle queue sends no update",
+    );
+    // A dsh run posts its card from its own thread. No request handler broadcasts it.
+    let card = card_from_event(&event(
+        crate::events::T_INFO,
+        "urn:test:background-card",
+        serde_json::json!({"title": "Posted by a run"}),
+    ))
+    .unwrap();
+    state.db.insert_card(&card).unwrap();
+    let update = tokio::time::timeout(Duration::from_secs(5), updates.recv()).await;
+    server.abort();
+    assert!(matches!(update, Ok(Ok(_))));
 }
 
 #[tokio::test]

@@ -722,12 +722,22 @@ A blank buffer clears the edit, and the option sends its own draft again."
   "Open the plan sheet, with the Act task, for the shown card."
   (interactive)
   (let ((card (triage-inbox--card 'plan)))
-    (triage-launch-dispatch card "plan" "act" :new-window (triage-card-has-step-p card))))
+    (triage-launch-dispatch card "plan" "act")))
 
-(defun triage-inbox-dispatch ()
-  "Open the Dispatch sheet with Investigate on the engine's default mode."
+(defun triage-inbox-dispatch-new ()
+  "Open the Dispatch sheet with Investigate on the engine's default mode.
+The sheet starts a fresh session for the card."
   (interactive)
-  (triage-launch-dispatch (triage-inbox--card 'dispatch) nil "investigate"))
+  (triage-launch-dispatch (triage-inbox--card 'dispatch-new) nil "investigate"))
+
+(defun triage-inbox-next-prompt ()
+  "Send one more turn to the shown card's own session."
+  (interactive)
+  (let* ((card (triage-inbox--card 'next-prompt))
+         (text (read-string "Next prompt: ")))
+    (when (string-blank-p text)
+      (user-error "Type what the session should do next"))
+    (triage-inbox--act card "next-prompt" `((text . ,text)))))
 
 (defun triage-inbox-fix ()
   "Open the Dispatch sheet with Fix on the engine's default mode."
@@ -745,10 +755,9 @@ A blank buffer clears the edit, and the option sends its own draft again."
   (triage-launch-dispatch (triage-inbox--card 'plan-into) "plan-into" "act"))
 
 (defun triage-inbox-do-next ()
-  "Open the Goal sheet with Act to carry out the next step.
-The session opens in its own window."
+  "Open the Goal sheet with Act to carry out the next step."
   (interactive)
-  (triage-launch-dispatch (triage-inbox--card 'do-next) "goal" "act" :new-window t))
+  (triage-launch-dispatch (triage-inbox--card 'do-next) "goal" "act"))
 
 (defun triage-inbox-close ()
   "Acknowledge the shown card and close its pane session."
@@ -890,8 +899,10 @@ The choices come from the engine's catalog."
     ("e" "Execution model" triage-inbox-executor
      :inapt-if-not (lambda () (triage-inbox--offers-p 'executor)))]
    ["Launch"
-    ("d" "Dispatch" triage-inbox-dispatch
-     :inapt-if-not (lambda () (triage-inbox--offers-p 'dispatch)))
+    ("d" "Dispatch new session" triage-inbox-dispatch-new
+     :inapt-if-not (lambda () (triage-inbox--offers-p 'dispatch-new)))
+    ("m" "Send next prompt" triage-inbox-next-prompt
+     :inapt-if-not (lambda () (triage-inbox--offers-p 'next-prompt)))
     ("f" "Fix" triage-inbox-fix
      :inapt-if-not (lambda () (triage-inbox--offers-p 'fix)))
     ("A" "Act" triage-inbox-act

@@ -220,8 +220,7 @@ test('a acknowledges the shown card even when a button holds focus', () => {
       enc: encodeURIComponent,
       noteValue: () => null,
       act: (current, _verb, _body, control) => actions.push([control, current.id]),
-      openSheet: (current, mode, task, { newWindow = false } = {}) =>
-        actions.push(['dispatch', current.id, mode, task, newWindow]),
+      openSheet: (current, mode, task) => actions.push(['dispatch', current.id, mode, task]),
     });
   vm.runInContext(`${tableSources}\n${keydownSource}`, context);
 
@@ -259,14 +258,14 @@ test('a acknowledges the shown card even when a button holds focus', () => {
   card = { id: 'ask-card', kind: 'ask', title: 'Pick one', options: [{ label: 'Red' }] };
   press('a', false);
   assert.deepEqual(actions.at(-1), ['ack', 'info-card'], 'a does nothing on an ask card');
-  // The same `p` plans a report's open step in its own session and opens the sheet with Plan on
-  // any other card.
+  // The same `p` plans a report's open step and opens the sheet with Plan on any other card.
+  // Every sheet dispatch starts a fresh session and passes no window flag.
   card = { id: 'report-card', kind: 'info', star: { action: 'Fix it' } };
   press('p');
-  assert.deepEqual(actions.at(-1), ['dispatch', 'report-card', 'plan', 'act', true]);
+  assert.deepEqual(actions.at(-1), ['dispatch', 'report-card', 'plan', 'act']);
   card = { id: 'plan-card', kind: 'plan', title: 'Plan' };
   press('p');
-  assert.deepEqual(actions.at(-1), ['dispatch', 'plan-card', 'plan', 'act', false]);
+  assert.deepEqual(actions.at(-1), ['dispatch', 'plan-card', 'plan', 'act']);
 });
 
 test('the session sheet posts model and thinking for every card mode', async () => {
@@ -321,7 +320,7 @@ test('the session sheet posts model and thinking for every card mode', async () 
 
   await context.submitSheet({ preventDefault() {} });
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, '/v1/cards/launch-card/dispatch');
+  assert.equal(requests[0].url, '/v1/cards/launch-card/dispatch-new');
   assert.deepEqual(JSON.parse(JSON.stringify(requests[0].body)), {
     mode: 'plan',
     task: 'act',
@@ -329,7 +328,6 @@ test('the session sheet posts model and thinking for every card mode', async () 
     engine: 'ompsdk',
     model: 'provider/planner',
     thinking: 'high',
-    new_window: false,
   });
 
   requests.length = 0;
@@ -346,7 +344,6 @@ test('the session sheet posts model and thinking for every card mode', async () 
     thinking: 'high',
     executor: null,
     executor_thinking: 'max',
-    new_window: false,
   });
 });
 
@@ -423,6 +420,7 @@ test('finding options open the session sheet and answer with its choices', async
       titleOf: (current) => current.title,
       sourceName: () => 'unknown',
       ompsdkOf: () => null,
+      dshOf: () => null,
       jcodeOf: () => null,
       setPickerValue() {},
       clearModels() {},
@@ -439,8 +437,9 @@ test('finding options open the session sheet and answer with its choices', async
         return true;
       },
     });
+  const dshRoutes = app.slice(app.indexOf('  const DSH_MODES'), app.indexOf('  // What a session is asked'));
   vm.runInContext(
-    `${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
+    `${dshRoutes}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
     context,
   );
   context.pick(card, 0);

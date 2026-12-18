@@ -97,9 +97,6 @@
 (defvar-local triage-launch--answers nil
   "Answers to a finding's questions that a Dispatch sheet sends, or nil.")
 
-(defvar-local triage-launch--new-window nil
-  "Non-nil when a Dispatch sheet asks for a tmux window of its own.")
-
 (defvar-local triage-launch--body-start nil
   "Marker at the start of the editable body, after the preamble.")
 
@@ -181,10 +178,14 @@ Point on the option rows stays there."
 
 (defun triage-launch--offered-modes ()
   "Return the mode rows available for the sheet's engine.
-jcode speaks one mode, goal, so its sheets list that row only."
-  (if (equal (triage-launch--effective-engine) "jcode")
-      (list (assoc "goal" triage-card-modes))
-    triage-card-modes))
+jcode speaks one mode, goal, and dsh runs Goal or Plan into."
+  (let ((engine (triage-launch--effective-engine)))
+    (cond ((equal engine "jcode")
+           (list (assoc "goal" triage-card-modes)))
+          ((equal engine "dsh")
+           (seq-filter (lambda (row) (member (car row) '("goal" "plan-into")))
+                       triage-card-modes))
+          (t triage-card-modes))))
 
 (defun triage-launch--effective-mode ()
   "Return the mode shown by the sheet.
@@ -383,8 +384,10 @@ The Advanced keys name an option only while Advanced is shown."
        (pcase key
          ((or "x" "X") (equal (triage-launch--effective-mode) "plan-into"))
          ("d" (memq triage-launch--kind '(compose context)))
-        ("s" (and (memq triage-launch--kind '(compose context))
-                  (not (member (triage-launch--effective-engine) '("ompsdk" "jcode")))))
+         ((or "M" "t" "x" "X") (not (equal (triage-launch--effective-engine) "dsh")))
+         ("s" (and (memq triage-launch--kind '(compose context))
+                   (not (member (triage-launch--effective-engine)
+                                '("ompsdk" "jcode" "dsh")))))
          (_ t))))
 
 (defun triage-launch--require (key)
@@ -617,9 +620,8 @@ Return nil when DEFAULT is chosen."
                  (append `((option . ,option) (text . :null)) launch)))
                (t
                 (triage-queue-act
-                 card "dispatch"
-                 (append launch
-                         `((new_window . ,(if triage-launch--new-window t :false)))))))))
+                 card "dispatch-new"
+                 launch)))))
         (when done
           (kill-buffer (current-buffer)))))))
 
@@ -747,11 +749,11 @@ keep their text in their buffers for the next time they open."
     (setq triage-launch--body-offset (- (point) triage-launch--body-start)))
   (goto-char (point-min)))
 
-(cl-defun triage-launch-dispatch (card mode task &key new-window option answers)
+(cl-defun triage-launch-dispatch (card mode task &key option answers)
   "Open the Dispatch sheet for CARD in MODE and TASK and show it.
-NEW-WINDOW asks for a tmux window of its own.  OPTION is the index of the
-option that the card's answer picks.  ANSWERS is the vector of answers to a
-finding's questions.  Point starts on the option rows.  Port of
+OPTION is the index of the option that the card's answer picks.  ANSWERS is
+the vector of answers to a finding's questions.  Point starts on the option
+rows.  Port of
 openDispatch in ui/app.js."
   (let ((buffer (get-buffer-create triage-launch--dispatch-buffer)))
     (with-current-buffer buffer
@@ -770,7 +772,6 @@ openDispatch in ui/app.js."
               triage-launch--engine engine
               triage-launch--option option
               triage-launch--answers answers
-              triage-launch--new-window new-window
               triage-launch--executor (triage-launch--nonempty (triage-draft-executor draft))
               triage-launch--executor-thinking
               (triage-launch--nonempty (triage-draft-executor-thinking draft))
@@ -918,7 +919,7 @@ A sheet with answers cannot investigate, because each question decides that."
   (let ((engine (triage-launch--read-fixed
                  "Engine"
                  '(("Default" nil) ("omp" "omp") ("ompsdk" "ompsdk")
-                   ("jcode" "jcode")))))
+                   ("jcode" "jcode") ("dsh" "dsh")))))
     (setq triage-launch--engine engine
           triage-launch--model nil
           triage-launch--thinking nil
