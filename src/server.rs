@@ -772,7 +772,8 @@ async fn next_prompt(
     axum::extract::Path(id): axum::extract::Path<String>,
     axum::Json(request): axum::Json<NextPromptRequest>,
 ) -> axum::response::Response {
-    card_action(state, id, move |db, card| crate::cards::next_prompt(db, &card, &request.text)).await
+    let launch = state.launch.clone();
+    card_action(state, id, move |db, card| crate::cards::next_prompt(db, &card, &launch, &request.text)).await
 }
 
 /// Start a fresh session for the card. It never resumes the card's own session.

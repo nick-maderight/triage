@@ -4790,7 +4790,7 @@ fn next_prompt_sends_only_the_submitted_text_to_the_waiting_pane() {
         let info = info_card("done:%12:report", "%12");
         db.insert_card(&info).unwrap();
         let text = "line one\n  indented: café 名前\tend";
-        let result = next_prompt(&db, &info, text);
+        let result = next_prompt(&db, &info, &in_session("session"), text);
         let swipe = current_swipe(&db, &info.id);
         let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
         assert!(
@@ -4821,8 +4821,8 @@ fn next_prompt_refuses_blank_and_command_text_without_touching_the_pane() {
         let db = Db::open(&root.join("triage.db")).unwrap();
         let info = info_card("done:%12:report", "%12");
         db.insert_card(&info).unwrap();
-        let blank = next_prompt(&db, &info, "   \n ");
-        let command = next_prompt(&db, &info, "/quit");
+        let blank = next_prompt(&db, &info, &in_session("session"), "   \n ");
+        let command = next_prompt(&db, &info, &in_session("session"), "/quit");
         let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
         assert!(blank.is_err() && command.is_err() && keys.is_empty());
         return;
@@ -11040,4 +11040,18 @@ fn plan_briefs_say_the_session_carries_out_its_own_plan() {
         into.contains("The session then carries out the work"),
         "{into}"
     );
+}
+
+#[test]
+fn ompsdk_next_prompt_sends_the_text_once_as_a_prompt() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = ompsdk_launch(&fake);
+    let card = ompsdk_card(&db, "done:ompsdk:sid-1:next", Kind::Info);
+    let text = "line one\n  keep: café 名前\tend";
+    next_prompt(&db, &card, &launch, text).unwrap();
+    assert_eq!(ompsdk_prompts(&fake, text), [text], "the exact text is sent once as a prompt");
+    assert_eq!(current_swipe(&db, &card.id).reason.as_deref(), Some("prompted ompsdk:sid-1"));
 }

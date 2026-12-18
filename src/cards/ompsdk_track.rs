@@ -1712,6 +1712,41 @@ pub(super) fn request_report(db: &Db, card: &Card, sid: &str, launch: &Launch) -
     }
 }
 
+/// Send the user's text as the next prompt of an ompsdk session the card names. A running turn
+/// with no open question takes it by steering. An idle session takes it as a new prompt. An open
+/// question refuses it, and a send is never retried, because its outcome is unknown.
+pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, text: &str) -> Result<(), String> {
+    let entry = adopt(db, card, sid)?;
+    let (client, running) = retrying(|| {
+        let client = ompsdk::client(socket(launch)?)?;
+        let running = bind(db, &client, &entry)?;
+        Ok((client, running))
+    })?;
+    if !client.elicitations(sid).is_empty() {
+        return Err("session is busy".to_owned());
+    }
+    if running {
+        if client.steer(sid, text)? != "injected" {
+            return Err("the running turn did not take the text".to_owned());
+        }
+    } else {
+        let lost = reopened(&client, &entry)?;
+        client.prompt(sid, prompt_blocks(&format!("{lost}{text}"), None))?;
+    }
+    update(db, sid, |entry| {
+        entry.loaded = true;
+        entry.cut = false;
+        entry.parked = false;
+        entry.closing = false;
+    })?;
+    let reason = format!("prompted ompsdk:{sid}");
+    if record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(reason)) {
+        Ok(())
+    } else {
+        Err("could not record swipe".to_owned())
+    }
+}
+
 /// Hand an ompsdk session to a tmux window that runs `omp --resume` on its transcript. A turn
 /// that was still running, or that a restart cut, resumes with the cut prompt. The work then
 /// goes on where it stopped.

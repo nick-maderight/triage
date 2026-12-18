@@ -595,6 +595,34 @@ fn release(socket: &Path, sid: &str) {
     let _ = client.detach(sid);
 }
 
+/// Send the user's text as the next prompt of a jcode session the card names. The entry is saved
+/// as running before the send. That keeps `send_again` from repeating an uncertain send. History
+/// decides its outcome instead.
+pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, text: &str) -> Result<(), String> {
+    let entry = adopt(db, card, sid)?;
+    let socket = socket(launch)?;
+    let client = connection(&socket, sid)?;
+    if client.busy() {
+        return Err("session is busy".to_owned());
+    }
+    update(db, sid, |entry| {
+        entry.turn += 1;
+        entry.phase = Phase::Running;
+        entry.prompt = text.to_owned();
+        entry.has_images = false;
+        entry.revived_ms = 0;
+    })?;
+    configure(&client, sid, entry.model.as_deref(), entry.effort.as_deref())?;
+    client.expect_turn();
+    client.send(sid, text, &[], false)?;
+    let reason = format!("prompted jcode:{sid}");
+    if record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(reason)) {
+        Ok(())
+    } else {
+        Err("could not record swipe".to_owned())
+    }
+}
+
 /// Ask an idle session for its final report.
 pub(super) fn request_report(db: &Db, card: &Card, sid: &str, launch: &Launch) -> Result<(), String> {
     let entry = adopt(db, card, sid)?;
@@ -786,4 +814,128 @@ mod tests {
         ];
         assert_eq!(selectors(&routes).len(), 1);
     }
+
+    // A fake bridge answers the protocol the client reads. It sends the hello and attach replies,
+    // and a `message_accepted` event for each `send_message`. It records each accepted prompt.
+    fn fake_bridge(socket: &Path, status: &'static str) -> Arc<Mutex<Vec<String>>> {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+        let _ = std::fs::remove_file(socket);
+        let listener = UnixListener::bind(socket).unwrap();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&sent);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { break };
+                let mut writer = stream.try_clone().unwrap();
+                let log = Arc::clone(&log);
+                std::thread::spawn(move || {
+                    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                        let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+                        let id = request["id"].as_u64().unwrap_or_default();
+                        let reply = match request["req"].as_str().unwrap_or_default() {
+                            "attach_session" | "create_session" => serde_json::json!({
+                                "reply_to": id,
+                                "ev": "done",
+                                "session": {"session_id": request["session_id"], "status": status}
+                            }),
+                            "send_message" => {
+                                log.lock().unwrap().push(request["content"].as_str().unwrap_or_default().to_owned());
+                                serde_json::json!({"reply_to": id, "ev": "done"})
+                            }
+                            _ => serde_json::json!({"reply_to": id, "ev": "done"}),
+                        };
+                        let mut out = reply.to_string();
+                        out.push('\n');
+                        let _ = writer.write_all(out.as_bytes());
+                        if request["req"] == "send_message" {
+                            let accepted = serde_json::json!({
+                                "ev": "message_accepted",
+                                "session_id": request["session_id"],
+                                "reply_to": id
+                            });
+                            let mut out = accepted.to_string();
+                            out.push('\n');
+                            let _ = writer.write_all(out.as_bytes());
+                        }
+                    }
+                });
+            }
+        });
+        sent
+    }
+
+    fn jcode_card(root: &Path, sid: &str) -> Card {
+        Card {
+            id: format!("done:{sid}:prompt"),
+            kind: crate::events::Kind::Info,
+            priority: 1,
+            created_ms: events::now_ms(),
+            source: Source {
+                uri: format!("{}{sid}", jcode::SESSION_URI_PREFIX),
+                label: sid.to_owned(),
+                cwd: root.display().to_string(),
+                ..Source::default()
+            },
+            title: "Jcode prompt".to_owned(),
+            star: crate::events::Star::default(),
+            options: Vec::new(),
+            answerable: true,
+            allow_other: false,
+            questions: Vec::new(),
+            body: Some("Earlier report".to_owned()),
+            refs: Vec::new(),
+            level: Some("info".to_owned()),
+            tool_call_id: None,
+            record_only: false,
+            report_due: false,
+            engine: None,
+            status: None,
+        }
+    }
+
+    // The next prompt sends the submitted text once and persists the turn as running. A poll
+    // then has no reason to resend it.
+    #[test]
+    fn a_next_prompt_sends_the_text_once_and_never_replays_it() {
+        let root = std::env::temp_dir().join(format!("triage-jcode-prompt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let socket = root.join("jcode.sock");
+        let sent = fake_bridge(&socket, "idle");
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let card = jcode_card(&root, "sid-prompt");
+        db.insert_card(&card).unwrap();
+        let launch = crate::cards::Launch {
+            jcode_socket: Some(socket.clone()),
+            ..Default::default()
+        };
+        prompt(&db, &card, "sid-prompt", &launch, "Keep the two lines.").unwrap();
+        assert_eq!(sent.lock().unwrap().as_slice(), ["Keep the two lines."], "the text is sent once");
+        let entry = lookup(&db, "sid-prompt").expect("the session is persisted");
+        assert_eq!(entry.phase, Phase::Running, "the turn is persisted running, so a poll does not resend it");
+        assert_eq!(entry.prompt, "Keep the two lines.");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_busy_session_refuses_a_next_prompt_without_sending() {
+        let root = std::env::temp_dir().join(format!("triage-jcode-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let socket = root.join("jcode.sock");
+        let sent = fake_bridge(&socket, "running");
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let card = jcode_card(&root, "sid-busy");
+        db.insert_card(&card).unwrap();
+        let launch = crate::cards::Launch {
+            jcode_socket: Some(socket.clone()),
+            ..Default::default()
+        };
+        let error = prompt(&db, &card, "sid-busy", &launch, "Hold on.").unwrap_err();
+        assert_eq!(error, "session is busy");
+        assert!(sent.lock().unwrap().is_empty(), "a busy session takes no prompt");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
+

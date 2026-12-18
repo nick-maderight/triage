@@ -1053,9 +1053,9 @@ pub fn dispatch(
 }
 
 /// Send `text` to the card's own session as its next prompt. The text goes out unchanged. Triage
-/// adds no brief file and no report format. Only an omp pane that is waiting takes it here.
-/// Other engines refuse until their delivery is verified.
-pub fn next_prompt(db: &Db, card: &Card, text: &str) -> Result<(), String> {
+/// adds no brief file and no report format. An omp pane that is waiting takes it, and so does a
+/// jcode session. ompsdk and dsh refuse until their delivery is verified.
+pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str) -> Result<(), String> {
     if text.trim().is_empty() {
         return Err("prompt is empty".to_owned());
     }
@@ -1070,8 +1070,14 @@ pub fn next_prompt(db: &Db, card: &Card, text: &str) -> Result<(), String> {
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
     }
-    if ompsdk::session_id(card).is_some() || jcode::session_id(card).is_some() {
-        return Err("next prompt to this engine is not yet supported".to_owned());
+    if let Some(sid) = jcode::session_id(card) {
+        return jcode_track::prompt(db, card, sid, launch, text);
+    }
+    if let Some(sid) = ompsdk::session_id(card) {
+        return ompsdk_track::prompt(db, card, sid, launch, text);
+    }
+    if card.source.uri.starts_with("dsh://session/") {
+        return Err("next prompt to dsh is not yet supported".to_owned());
     }
     let pane = card.source.pane.as_deref().ok_or_else(|| "card has no pane".to_owned())?;
     send(pane, text)?;
