@@ -68,7 +68,7 @@ fn protected(db: &Db, entry: &Entry, root: &Path) -> Result<bool, String> {
     }
     let uri = card_source(entry).uri;
     if db.unresolved_cards().map_err(|e| e.to_string())?.iter().any(|c| c.source.uri == uri) { return Ok(true); }
-    lease_held(&entry.sid)
+    lease_held(&entry.sid)?.ok_or_else(|| "lease inventory incomplete".to_owned())
 }
 
 pub(super) fn sweep(db: &Db, sockets: &[PathBuf], dry_run: bool) -> Result<(), String> {

@@ -10274,10 +10274,11 @@ fn ompsdk_reloaded_dispatch_child() {
 #[test]
 fn lease_report_holds_only_the_session_it_names() {
     let sid = "01a20a9f-4921-77b7-aa76-719bc592d7a5";
-    assert!(!ompsdk_track::held_by(&json!({"held": [], "unknown": []}), sid).unwrap());
-    assert!(!ompsdk_track::held_by(&json!({"held": ["other"], "unknown": []}), sid).unwrap());
-    assert!(ompsdk_track::held_by(&json!({"held": [sid], "unknown": []}), sid).unwrap());
-    for bad in [json!({}), json!({"held": []}), json!({"held": [], "unknown": [sid]}), json!({"held": [0], "unknown": []})] {
+    assert_eq!(ompsdk_track::held_by(&json!({"held": [], "unknown": []}), sid), Ok(Some(false)));
+    assert_eq!(ompsdk_track::held_by(&json!({"held": ["other"], "unknown": []}), sid), Ok(Some(false)));
+    assert_eq!(ompsdk_track::held_by(&json!({"held": [sid], "unknown": []}), sid), Ok(Some(true)));
+    assert_eq!(ompsdk_track::held_by(&json!({"held": [], "unknown": [sid]}), sid), Ok(None));
+    for bad in [json!({}), json!({"held": []}), json!({"held": [0], "unknown": []})] {
         assert!(ompsdk_track::held_by(&bad, sid).is_err());
     }
 }
