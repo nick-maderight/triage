@@ -121,7 +121,7 @@ A dispatch goes to the engine the sheet names. With Engine `ompsdk` an ompsdk ca
 
 After publishing a report card, triage sets `closing` and sends `session/close` on the next poll unless an ompsdk dispatch reuses the session first. That dispatch clears `closing`, while a later ompsdk dispatch resumes the session from disk if the poll closed it first. An Engine `omp` dispatch opens a separate window and leaves the ompsdk session unused.
 
-Open in CLI (`O`) closes the daemon session and opens `omp --resume=<transcript>` in a tmux window. Triage refuses when another omp holds a lease. If a turn was running, or a restart had cut it, the new window adds "Continue where you stopped." Close (`C`) closes the session. Request final report (`r`) works only while it is idle. Peek and Jump are not offered. Triage rebuilds forgotten session entries from their cards after a reload or dispatch. It blocks resume while another omp holds the lease.
+Open in CLI (`O`) closes the daemon session and opens `omp --resume=<transcript>` in a tmux window. Triage refuses when another omp holds a lease. If a turn was running, or a restart had cut it, the new window adds "Continue where you stopped." Close (`C`) closes the session. Request final report (`r`) works only while it is idle. Peek and Jump are not offered. Triage rebuilds forgotten session entries from their cards after a reload or dispatch. It blocks resume while another omp holds the lease. A lease that omp cannot probe does not stop Open in CLI or a dispatch, because omp takes the lease itself when it resumes the session.
 
 #### Sessions after a restart
 
@@ -244,6 +244,8 @@ systemctl --user enable --now triage.service triage-jcode-api.socket
 ```
 
 Then open <http://127.0.0.1:7340/>. The unit runs `triage serve` with the defaults under Configuration. Edit its `ExecStart`, then run `systemctl --user restart triage.service`, to change them.
+
+Install a build of `master`, or of a branch that contains `origin/master`. `git merge-base --is-ancestor origin/master HEAD` exits 0 on such a branch. A build of an older branch drops every change merged since it forked, such as a subcommand that a scheduled job calls.
 
 Install the separate draft pool to run `triage draft` on ompsdk. This keeps inbox sessions on their existing daemon. The draft pool can write its plan and request approval. It cannot run shell commands or edit project files.
 

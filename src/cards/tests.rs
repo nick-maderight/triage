@@ -9916,7 +9916,8 @@ fn ompsdk_card(db: &Db, id: &str, kind: Kind) -> Card {
     card
 }
 
-/// A bin directory with fake tmux and omp, which can report a lease for sid-1.
+/// A bin directory with fake tmux and omp. The fake omp reports the lease of sid-1 as free, as
+/// held, or as one it could not probe.
 #[cfg(unix)]
 fn ompsdk_cli_bin(root: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -9925,7 +9926,7 @@ fn ompsdk_cli_bin(root: &Path) -> PathBuf {
     let omp = bin.join("omp");
     fs::write(
         &omp,
-        "#!/bin/sh\nif [ -f \"$HOME/lease-held\" ]; then echo '{\"held\":[\"sid-1\"],\"unknown\":[]}'; else echo '{\"held\":[],\"unknown\":[]}'; fi\n",
+        "#!/bin/sh\nif [ -f \"$HOME/lease-unknown\" ]; then echo '{\"held\":[],\"unknown\":[\"sid-1\"]}'; elif [ -f \"$HOME/lease-held\" ]; then echo '{\"held\":[\"sid-1\"],\"unknown\":[]}'; else echo '{\"held\":[],\"unknown\":[]}'; fi\n",
     )
     .unwrap();
     fs::set_permissions(&omp, fs::Permissions::from_mode(0o700)).unwrap();
@@ -10209,6 +10210,66 @@ fn ompsdk_reloaded_dispatch_child() {
     assert_eq!(ompsdk_track::launch_brief(&db, &copy, &launch, &next, Start::Goal, None).unwrap(), "ompsdk:sid-1");
     let mut memo = ompsdk_track::Memo::default();
     ompsdk_poll_until(&mut memo, &db, &launch, |db| db.card("done:ompsdk:sid-1:e2").unwrap().is_some());
+}
+
+/// A reloaded copy of the card of a finished ompsdk session that triage closed and forgot.
+#[cfg(unix)]
+fn ompsdk_forgotten_session(root: &Path) -> (Db, FakeOmpsdk, Launch, Card) {
+    write_ompsdk_transcript(&root.join("home"), &[ompsdk_entry("e1", "ENVOY_STATUS: complete\n\nDone.")]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(root, "brief.md", "SCENARIO plain");
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, Start::Goal, None, "Reload it").unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| db.card("done:ompsdk:sid-1:e1").unwrap().is_some());
+    let (card, _) = db.card("done:ompsdk:sid-1:e1").unwrap().unwrap();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        let state: Value = serde_json::from_str(&fs::read_to_string(root.join("ompsdk-sessions.json")).unwrap()).unwrap();
+        state["sessions"][0]["loaded"] == false && state["sessions"][0]["closing"] == false
+    });
+    super::close(&db, &card, &Launch::default(), None).unwrap();
+    let copy = reload_ompsdk_card(&db, &card);
+    (db, fake, launch, copy)
+}
+
+// omp lists a session under `unknown` when it cannot probe the lease. A person's own action on
+// a card still goes ahead.
+
+#[test]
+fn ompsdk_open_cli_opens_a_session_whose_lease_omp_cannot_probe() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("ompsdk_unprobed_cli_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn ompsdk_unprobed_cli_child() {
+    let Some(root) = child_root("ompsdk_unprobed_cli_child") else { return };
+    let (db, _fake, launch, copy) = ompsdk_forgotten_session(&root);
+    fs::write(root.join("home/lease-unknown"), "").unwrap();
+    ompsdk_track::open_cli(&db, &copy, "sid-1", &launch).unwrap();
+    let log = fs::read_to_string(root.join("home/tmux.log")).unwrap();
+    assert!(log.contains("omp --resume='"), "{log}");
+}
+
+#[test]
+fn ompsdk_reloaded_card_dispatch_retracks_a_session_whose_lease_omp_cannot_probe() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("ompsdk_unprobed_dispatch_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn ompsdk_unprobed_dispatch_child() {
+    let Some(root) = child_root("ompsdk_unprobed_dispatch_child") else { return };
+    let (db, _fake, launch, copy) = ompsdk_forgotten_session(&root);
+    let next = ompsdk_brief(&root, "next.md", "SCENARIO plain");
+    fs::write(root.join("home/lease-unknown"), "").unwrap();
+    assert_eq!(ompsdk_track::launch_brief(&db, &copy, &launch, &next, Start::Goal, None).unwrap(), "ompsdk:sid-1");
+    assert!(ompsdk_track::tracked(&db, "sid-1"));
 }
 
 #[test]
