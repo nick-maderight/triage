@@ -97,9 +97,7 @@ A status without a tone is stored as (LABEL), so its tone is nil.")
 (defconst triage-card-tasks
   '(("investigate" "Investigate" "Read-only. The session checks the facts and reports back." "Investigating")
     ("fix" "Fix" "Finds the root cause, fixes it for good, and checks nothing else broke." "Fixing")
-    ("act" "Act" "Carries out the work with the smallest change that fully solves it." "Acting")
-    ("verify" "Verify" "Checks the work is done and right, runs the full test gate, and fixes any gap." "Verifying")
-    ("simplify" "Simplify" "Makes it smaller and plainer without changing what it does." "Simplifying"))
+    ("act" "Act" "Carries out the work with the smallest change that fully solves it." "Acting"))
   "This constant lists launch tasks.  Each row contains all launch text.
 The row stores the wire value, label, help, and verb, while the daemon
 applies its direction text.")

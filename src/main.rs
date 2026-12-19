@@ -65,8 +65,8 @@ enum Commands {
         /// The dsh launcher the dsh engine runs for each phase. It defaults to dsh on PATH.
         #[arg(long, default_value = "dsh")]
         dsh_bin: PathBuf,
-        /// Directory with `planner.patch.yml` and `execution.patch.yml`, the Magpie route
-        /// overlays each dsh phase starts with. A dsh launch is refused without it.
+        /// Directory holding `models.patch.json`, the Magpie route overlay each dsh phase
+        /// starts with. A dsh launch is refused without it.
         #[arg(long)]
         dsh_route_dir: Option<PathBuf>,
     },

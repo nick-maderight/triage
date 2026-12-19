@@ -604,9 +604,9 @@ Return the VALUE of the row the picked key names."
 
 (defun triage-launch--read-quick-model (default catalog)
   "Read a model for the Model row, one key for the top models in CATALOG.
-DEFAULT is the label of the Default row.  The quick picks are CATALOG's
+DEFAULT is the label of the daemon default.  The quick picks are CATALOG's
 top selectors that it lists, then Search, which asks over every model.
-Return nil for Default, else the picked selector."
+Return nil for the daemon default, else the picked selector."
   (let ((top (seq-filter (lambda (selector)
                            (triage-launch--find-model catalog selector))
                          (append (alist-get 'top catalog) nil))))
@@ -615,7 +615,6 @@ Return nil for Default, else the picked selector."
       (let ((pick (triage-launch--read-fixed
                    "Model"
                    (append
-                    (list (list default nil))
                     (mapcar
                      (lambda (selector)
                        (list selector selector
@@ -623,9 +622,9 @@ Return nil for Default, else the picked selector."
                                         (triage-launch--find-model catalog selector))))
                      top)
                     (list (list "Search" 'search))))))
-        (if (eq pick 'search)
-            (triage-launch--read-model "Model: " default catalog)
-          pick)))))
+        (cond ((eq pick 'search) (triage-launch--read-model "Model: " default catalog))
+              ((equal pick (alist-get 'default catalog)) nil)
+              (t pick))))))
 
 (defun triage-launch--read-level (prompt default levels)
   "Read a thinking level for PROMPT from DEFAULT and LEVELS.

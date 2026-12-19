@@ -63,11 +63,11 @@ test('a blank Engine checks the daemon engine and a picked engine checks its own
   assert.deepEqual(checked(), ['dsh']);
 });
 
-test('Model draws Default and the most used models, each under its shorter name', () => {
+test('Model draws the most used models, each under its shorter name', () => {
   const ui = quick({
     'compose-model': {
       fallback: 'plan role',
-      data: { top: ['@opus', 'route/planner-long', 'magpie/group/planner-top'] },
+      data: { default: 'route/planner-long', top: ['@opus', 'route/planner-long', 'magpie/group/planner-top'] },
       options: [
         { value: '@opus', label: 'opus role (provider/opus)' },
         { value: 'route/planner-long', label: 'Planner' },
@@ -75,17 +75,32 @@ test('Model draws Default and the most used models, each under its shorter name'
       ],
     },
   });
-  ui.context.showQuick('compose-model', '@opus', ui.field);
+  ui.context.showQuick('compose-model', '', ui.field);
   assert.deepEqual(
     ui.model.children.map((b) => b.text),
-    ['Default', '@opus', 'Planner', 'Planner top'],
+    ['@opus', 'Planner', 'Planner top'],
     'a name drops its provider, which the tooltip keeps',
   );
-  assert.equal(ui.model.children[3].attrs.title, 'Planner top (magpie)');
-  assert.deepEqual(ui.model.children.map((b) => b.attrs['aria-checked']), ['false', 'true', 'false', 'false']);
-  assert.equal(ui.model.children[0].attrs.title, 'plan role', 'Default names the model it stands for');
+  assert.equal(ui.model.children[2].attrs.title, 'Planner top (magpie)');
+  assert.deepEqual(
+    ui.model.children.map((b) => b.attrs['aria-checked']),
+    ['false', 'true', 'false'],
+    'a blank value checks the daemon default',
+  );
   assert.equal(ui.field.shown, 'Search', 'a model on a button leaves the field to the search');
   assert.equal(ui.field.attrs['data-quick'], true);
+});
+
+test('a picked model checks its own button', () => {
+  const ui = quick({
+    'compose-model': {
+      fallback: 'plan role',
+      data: { default: 'route/a', top: ['@opus', 'route/a'] },
+      options: [],
+    },
+  });
+  ui.context.showQuick('compose-model', '@opus', ui.field);
+  assert.deepEqual(ui.model.children.map((b) => b.attrs['aria-checked']), ['true', 'false']);
 });
 
 test('a searched model that has no button stays in the field', () => {
@@ -97,11 +112,39 @@ test('a searched model that has no button stays in the field', () => {
   assert.equal(ui.field.attrs['data-quick'], false);
 });
 
-test('a catalog that names no most used models draws Default alone', () => {
-  const ui = quick({ 'compose-model': { fallback: 'plan role', data: null, options: [] } });
+test('a blank value names Default in the field when the daemon default has no button', () => {
+  const ui = quick({
+    'compose-model': { fallback: 'plan role', data: { default: 'route/a', top: ['@opus'] }, options: [] },
+  });
+  ui.field.shown = 'Default (plan role)';
   ui.context.showQuick('compose-model', '', ui.field);
-  assert.deepEqual(ui.model.children.map((b) => b.text), ['Default']);
-  assert.equal(ui.model.children[0].attrs['aria-checked'], 'true');
+  assert.ok(ui.model.children.every((b) => b.attrs['aria-checked'] === 'false'));
+  assert.equal(ui.field.shown, 'Default (plan role)');
+});
+
+test('a catalog that names no most used models draws no button and keeps the field', () => {
+  const ui = quick({ 'compose-model': { fallback: 'plan role', data: null, options: [] } });
+  ui.field.shown = 'Default (plan role)';
+  ui.context.showQuick('compose-model', '', ui.field);
+  assert.deepEqual(ui.model.children, []);
+  assert.equal(ui.field.shown, 'Default (plan role)');
+  assert.equal(ui.field.attrs['data-quick'], false);
+});
+
+test("the daemon default's button leaves the field blank", () => {
+  const picked = [],
+    pickers = { 'compose-model': { data: { default: 'route/a' } } },
+    context = vm.createContext({ PICKERS: pickers, pickValue: (id, value) => picked.push([id, value]) });
+  vm.runInContext(
+    `${functionSource('pickModelQuick')}\nglobalThis.pickModelQuick = pickModelQuick;`,
+    context,
+  );
+  context.pickModelQuick('route/a');
+  context.pickModelQuick('@opus');
+  assert.deepEqual(picked, [
+    ['compose-model', ''],
+    ['compose-model', '@opus'],
+  ]);
 });
 
 test('the plan card Default names the daemon executor, else the omp smol role', () => {

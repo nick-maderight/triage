@@ -906,8 +906,6 @@ pub enum Task {
     Investigate,
     Fix,
     Act,
-    Verify,
-    Simplify,
 }
 
 impl Task {
@@ -916,8 +914,6 @@ impl Task {
             "investigate" => Some(Self::Investigate),
             "fix" => Some(Self::Fix),
             "act" => Some(Self::Act),
-            "verify" => Some(Self::Verify),
-            "simplify" => Some(Self::Simplify),
             _ => None,
         }
     }
@@ -928,8 +924,6 @@ impl Task {
             Self::Investigate => "Investigate",
             Self::Fix => "Fix",
             Self::Act => "Act",
-            Self::Verify => "Verify",
-            Self::Simplify => "Simplify",
         }
     }
 
@@ -938,8 +932,6 @@ impl Task {
             Self::Investigate => INVESTIGATE_DIRECTION,
             Self::Fix => FIX_DIRECTION,
             Self::Act => ACT_DIRECTION,
-            Self::Verify => VERIFY_DIRECTION,
-            Self::Simplify => SIMPLIFY_DIRECTION,
         }
     }
 }
@@ -1411,7 +1403,7 @@ fn brief_opening(brief: &Path) -> Result<String, String> {
         .min();
     text.truncate(end.unwrap_or(text.len()));
     // Fix goes first because its direction starts with Act's.
-    for task in [Task::Fix, Task::Investigate, Task::Act, Task::Verify, Task::Simplify] {
+    for task in [Task::Fix, Task::Investigate, Task::Act] {
         text = text.replace(task.direction(), "");
     }
     Ok(format!(
@@ -4036,8 +4028,6 @@ const INVESTIGATE_DIRECTION: &str = "Investigate and answer. This run is an inve
 const ACT_DIRECTION: &str = "Do everything reasonably and think hard. Think ponytail: the smallest change that fully solves the task, with smart, efficient, effective and clean decisions.";
 /// The Fix task: the Act direction, then Nick's root-cause rule.
 const FIX_DIRECTION: &str = "Do everything reasonably and think hard. Think ponytail: the smallest change that fully solves the task, with smart, efficient, effective and clean decisions.\n\nInvestigate and fix the root cause permanently and generically, not just this one problem. Make sure you don't break anything and that this type of problem does not occur again.";
-const VERIFY_DIRECTION: &str = "Verify that the work this describes is done and right. Confirm each claim against the live systems, files, commits and logs it names, run the project's full test gate on the final tree, and fix every gap or failure you find at its root cause. Report what held, what you fixed and the evidence for both.";
-const SIMPLIFY_DIRECTION: &str = "Think ponytail: make what this describes smaller and plainer without changing what it does. Delete dead code, merge duplicates and drop abstraction nobody needs. Then prove the behavior held with the project's full test gate.";
 const GOAL_INSTRUCTION: &str = "Take the whole action this brief calls for, end to end in this run. Complete every part and every environment the request covers. Do not stop at the first working slice. Investigate first when the right change is not obvious, then carry it out in the live systems, files and logs it names: make the fix, run the checks, and ship it through the project's normal pipeline. When an in-scope edit may need harness approval, make the normal call and let the harness answer. Do not predict a denial. The direction above narrows or overrides this. Report what you changed and the evidence it works.";
 
 /// The direction a brief carries: the task's text, then the user's note when there is one.
@@ -4333,8 +4323,8 @@ pub struct Launch {
     pub jcode_socket: Option<PathBuf>,
     /// The dsh launcher the dsh engine runs for each phase.
     pub dsh_bin: Option<PathBuf>,
-    /// Directory holding `planner.patch.yml` and `execution.patch.yml`, the route overlays each
-    /// dsh phase starts with. Set by `--dsh-route-dir`.
+    /// Directory holding `models.patch.json`, the route overlay each dsh phase starts with.
+    /// Set by `--dsh-route-dir`.
     pub dsh_route_dir: Option<PathBuf>,
 }
 
