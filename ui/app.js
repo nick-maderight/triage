@@ -1165,10 +1165,14 @@ const S = {
   // Roles loaded for another harness's plan card are dropped until loadModels refills the list.
   function planExecutorLabels(engine) {
     const cfg = PICKERS['plan-executor'];
-    if (cfg.engine !== engine) cfg.options = [];
+    if (cfg.engine !== engine) {
+      cfg.options = [];
+      cfg.data = null;
+    }
     cfg.engine = engine;
     cfg.placeholder = 'Search roles';
-    cfg.fallback = 'omp smol role';
+    // Approve runs on the daemon's executor, and on omp's smol role when the daemon names none.
+    cfg.fallback = rowLabel(cfg.data, cfg.data?.default_executor) || 'omp smol role';
   }
 
   function otherAllowed(c) {
@@ -2520,6 +2524,37 @@ const S = {
     field.value = value;
     field.toggleAttribute('data-default', !value);
     field.replaceChildren(el('span', 'picker-value', pickerContent(row)));
+    showQuick(id, value, field);
+  }
+  // Engine and Model keep their usual choices on buttons. Engine lists every engine. A blank
+  // field checks the daemon's engine. Model lists Default and the models launches named most.
+  // Its field then only opens the search, unless it holds a model that has no button.
+  function showQuick(id, value, field) {
+    const group = $(`#${id}-quick`),
+      cfg = PICKERS[id];
+    if (!group) return;
+    if (id === 'compose-engine') return selectSegment(group, value || cfg.fallback);
+    const top = cfg.data?.top || [],
+      rest = !value || top.includes(value);
+    group.replaceChildren(
+      ...['', ...top].map((selector) => {
+        const name = cfg.options.find((option) => option.value === selector)?.label;
+        return h(
+          'button',
+          {
+            type: 'button',
+            role: 'radio',
+            class: 'seg',
+            'data-value': selector,
+            'aria-checked': String(selector === value),
+            title: selector ? name || selector : cfg.fallback,
+          },
+          selector ? (name && name.length < selector.length ? name : selector) : 'Default',
+        );
+      }),
+    );
+    field.toggleAttribute('data-quick', rest);
+    if (rest) field.replaceChildren(el('span', 'picker-value', el('span', 'opt-label', 'Search')));
   }
   function refreshPicker(id) {
     const field = $(`#${id}`);
@@ -2615,34 +2650,37 @@ const S = {
   function choosePickerRow(i) {
     const p = S.picker,
       row = p?.rows[i];
-    if (!row) return;
-    const changed = p.id.endsWith('-engine') && $(`#${p.id}`).value !== row.value;
-    setPickerValue(p.id, row.value);
-    if (p.id === 'compose-engine') {
-      S.sheetEngine = row.value;
+    if (row) pickValue(p.id, row.value);
+  }
+  // A value picked from the list or from a button beside the field.
+  function pickValue(id, value) {
+    const changed = id.endsWith('-engine') && $(`#${id}`).value !== value;
+    setPickerValue(id, value);
+    if (id === 'compose-engine') {
+      S.sheetEngine = value;
       const c = sheetCard();
-      showSheetTarget(c, row.value || PICKERS['compose-engine'].fallback);
+      showSheetTarget(c, value || PICKERS['compose-engine'].fallback);
       setSheetMode(c ? draft(c).dispatchMode : S.composeMode, c);
     }
-    if (p.id === 'plan-executor' && current()?.kind === 'plan') draft(current()).executor = row.value;
-    if (p.id === 'plan-executor-effort' && current()?.kind === 'plan') draft(current()).executorThinking = row.value;
-    $('#picker').close();
-    if (changed) clearModels(p.id.replace(/-engine$/, ''));
-    else if (/-model$|-executor$/.test(p.id)) refreshEfforts(sheetOf(p.id));
+    if (id === 'plan-executor' && current()?.kind === 'plan') draft(current()).executor = value;
+    if (id === 'plan-executor-effort' && current()?.kind === 'plan') draft(current()).executorThinking = value;
+    if ($('#picker').open) $('#picker').close();
+    if (changed) clearModels(id.replace(/-engine$/, ''));
+    else if (/-model$|-executor$/.test(id)) refreshEfforts(sheetOf(id));
   }
   // Model selectors belong to one engine. A new engine clears its sheet's model and executor,
   // and the catalog that stood behind them, so the next picker never offers another engine's
   // models while the new catalog is still being read.
   function clearModels(sheet) {
+    // The old engine's most used models go with its catalog.
+    PICKERS[`${sheet}-model`].data = null;
     setPickerValue(`${sheet}-model`, '');
     setPickerValue(`${sheet}-executor`, '');
     setPickerValue(`${sheet}-executor-effort`, '');
-    const model = PICKERS[`${sheet}-model`];
     for (const id of ['model', 'executor', 'executor-effort']) {
       PICKERS[`${sheet}-${id}`].options = [];
       refreshPicker(`${sheet}-${id}`);
     }
-    model.data = null;
     void loadModels();
   }
   // Phones fill the visual viewport, so the on-screen keyboard never hides rows. Wider screens
@@ -2730,6 +2768,7 @@ const S = {
       const planModels = await load(planEngine);
       if (run !== modelLoad) return;
       PICKERS['plan-executor'].data = planModels;
+      planExecutorLabels(planEngine);
       PICKERS['plan-executor'].options = options(planModels.execution_models);
       refreshEfforts('plan');
       refreshPicker('plan-executor');
@@ -3683,11 +3722,13 @@ const S = {
     if (S.shownId === c.id && $('#note')) $('#note').value = oneLine(d.note);
   });
   wireSheetImage();
-  // Mode and Task are radio groups. A click, an arrow key or the key each button shows picks it. A
+  // Mode, Task and Engine are radio groups. A click, an arrow key or the key each button shows picks it. A
   // picked key hands focus back to the sheet's options, the way an Emacs choice prompt does.
   for (const [group, pick] of [
     [$('#compose-mode'), (value) => setSheetMode(value)],
     [$('#compose-task'), (value) => setSheetTask(value)],
+    // The daemon's own engine stays the blank Default and follows the daemon.
+    [$('#compose-engine-quick'), (value) => pickValue('compose-engine', value === PICKERS['compose-engine'].fallback ? '' : value)],
   ]) {
     group.addEventListener('click', (e) => {
       const b = e.target.closest('[data-value]');
@@ -3712,6 +3753,13 @@ const S = {
       next.focus();
     });
   }
+  // A click redraws the Model buttons. The options take the focus, and the sheet keys still act.
+  $('#compose-model-quick').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-value]');
+    if (!b) return;
+    pickValue('compose-model', b.dataset.value);
+    $('#compose-form').focus({ preventScroll: true });
+  });
   // Outside a text field the sheet takes the option keys of the Emacs launch sheet. m and T move
   // into Mode and Task, the picker keys open their picker, a attaches an image and D drops it.
   // A shows or hides Advanced, whose keys act only while it shows. q closes the sheet and Tab
@@ -3722,7 +3770,7 @@ const S = {
     T: 'compose-task',
     d: 'compose-cwd',
     s: 'compose-session',
-    e: 'compose-engine',
+    e: 'compose-engine-quick',
     M: 'compose-model',
     t: 'compose-thinking',
     x: 'compose-executor',
@@ -3752,7 +3800,8 @@ const S = {
     } else if (field && !field.closest('[hidden]') && !field.disabled) {
       e.preventDefault();
       if (PICKERS[id]) keyPicker(id, form);
-      else if (field.matches('[role="radiogroup"]')) field.querySelector('[aria-checked="true"]').focus();
+      else if (field.matches('[role="radiogroup"]'))
+        (field.querySelector('[aria-checked="true"]') || field.firstElementChild).focus();
       else field.click();
     }
   });

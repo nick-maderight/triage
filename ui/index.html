@@ -124,18 +124,27 @@ try {
 <div class="compose-grid" id="compose-primary" data-od-id="compose-primary">
 <div class="pair" id="compose-session-pair"><label id="compose-session-label" for="compose-session">tmux session <kbd class="hint" aria-hidden="true">s</kbd></label>
 <button type="button" class="field picker-field" id="compose-session" value="" aria-keyshortcuts="s" aria-labelledby="compose-session-label compose-session" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-session"></button></div>
-<div class="pair"><label id="compose-engine-label" for="compose-engine">Engine <kbd class="hint" aria-hidden="true">e</kbd></label>
-<button type="button" class="field picker-field" id="compose-engine" value="" aria-keyshortcuts="e" aria-labelledby="compose-engine-label compose-engine" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-engine"></button></div>
-<div class="pair"><label id="compose-model-label" for="compose-model">Model <kbd class="hint" aria-hidden="true">M</kbd></label>
-<button type="button" class="field picker-field" id="compose-model" value="" aria-keyshortcuts="M" aria-labelledby="compose-model-label compose-model" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-model"></button></div>
-<div class="pair" id="compose-executor-pair" hidden><label id="compose-executor-label" for="compose-executor">Execution model <kbd class="hint" aria-hidden="true">x</kbd></label>
-<button type="button" class="field picker-field" id="compose-executor" value="" aria-keyshortcuts="x" aria-labelledby="compose-executor-label compose-executor" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-executor"></button></div>
+<div class="pair quick-pair"><span id="compose-engine-label" data-od-id="compose-engine-label">Engine <kbd class="hint" aria-hidden="true">e</kbd></span>
+<div class="segmented" id="compose-engine-quick" role="radiogroup" aria-keyshortcuts="e" aria-labelledby="compose-engine-label" data-od-id="compose-engine-quick">
+<button type="button" role="radio" class="seg" data-value="omp" aria-checked="false" tabindex="-1" data-od-id="compose-engine-omp">omp<kbd class="hint" aria-hidden="true">o</kbd></button>
+<button type="button" role="radio" class="seg" data-value="ompsdk" aria-checked="false" tabindex="-1" data-od-id="compose-engine-ompsdk">ompsdk<kbd class="hint" aria-hidden="true">O</kbd></button>
+<button type="button" role="radio" class="seg" data-value="jcode" aria-checked="false" tabindex="-1" data-od-id="compose-engine-jcode">jcode<kbd class="hint" aria-hidden="true">j</kbd></button>
+<button type="button" role="radio" class="seg" data-value="dsh" aria-checked="false" tabindex="-1" data-od-id="compose-engine-dsh">dsh<kbd class="hint" aria-hidden="true">d</kbd></button>
+</div>
+<button type="button" id="compose-engine" value="" hidden data-od-id="compose-engine"></button></div>
+<div class="pair quick-pair"><label id="compose-model-label" for="compose-model">Model <kbd class="hint" aria-hidden="true">M</kbd></label>
+<div class="quick-row" data-od-id="compose-model-row">
+<div class="segmented" id="compose-model-quick" role="radiogroup" aria-labelledby="compose-model-label" data-od-id="compose-model-quick"></div>
+<button type="button" class="field picker-field" id="compose-model" value="" aria-keyshortcuts="M" aria-labelledby="compose-model-label compose-model" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-model"></button>
+</div></div>
 </div>
 <div class="compose-grid" id="compose-advanced" hidden data-od-id="compose-advanced">
 <div class="pair" id="compose-cwd-pair"><label id="compose-cwd-label" for="compose-cwd">Working directory <kbd class="hint" aria-hidden="true">d</kbd></label>
 <button type="button" class="field picker-field" id="compose-cwd" value="" aria-keyshortcuts="d" aria-labelledby="compose-cwd-label compose-cwd" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-cwd"></button></div>
 <div class="pair"><label id="compose-thinking-label" for="compose-thinking">Thinking <kbd class="hint" aria-hidden="true">t</kbd></label>
 <button type="button" class="field picker-field" id="compose-thinking" value="" aria-keyshortcuts="t" aria-labelledby="compose-thinking-label compose-thinking" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-thinking"></button></div>
+<div class="pair" id="compose-executor-pair" hidden><label id="compose-executor-label" for="compose-executor">Execution model <kbd class="hint" aria-hidden="true">x</kbd></label>
+<button type="button" class="field picker-field" id="compose-executor" value="" aria-keyshortcuts="x" aria-labelledby="compose-executor-label compose-executor" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-executor"></button></div>
 <div class="pair" id="compose-executor-effort-pair" hidden><label id="compose-executor-effort-label" for="compose-executor-effort">Execution effort <kbd class="hint" aria-hidden="true">X</kbd></label>
 <button type="button" class="field picker-field" id="compose-executor-effort" value="" aria-keyshortcuts="X" aria-labelledby="compose-executor-effort-label compose-executor-effort" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-executor-effort"></button></div>
 </div>

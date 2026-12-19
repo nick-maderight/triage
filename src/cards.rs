@@ -3329,8 +3329,14 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
         Some(_) => return Err("unknown plan option".to_owned()),
     };
     if let Some(sid) = ompsdk::session_id(card) {
-        // Approve runs the plan on omp's smol role unless the answer names a model.
-        let executor = executor.or_else(|| (option == Some(0) && ompsdk::has_role("smol")).then_some("@smol"));
+        // Approve runs the plan on the daemon's executor unless the answer names a model, and
+        // on omp's smol role when the daemon names none.
+        let executor = executor.or_else(|| {
+            if option != Some(0) {
+                return None;
+            }
+            launch.omp_executor().or_else(|| ompsdk::has_role("smol").then_some("@smol"))
+        });
         // An approval that names no effort runs the execution model at its own default level.
         let default_effort = executor.and_then(|executor| default_executor_effort(Some(executor)));
         return ompsdk_track::answer_plan(
@@ -3358,11 +3364,14 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
     }
 
     let recorded = if option == Some(0) {
-        // Approve moves the slider to the smol role when the review offers it and the answer names no role.
+        // An answer that names no role moves the slider to the daemon's executor when the
+        // review offers that role, and to the smol role when it offers that one.
         let executor = executor.or_else(|| {
-            omp::plan_execution_models(&screen)
-                .filter(|(roles, _)| roles.iter().any(|role| role == "smol"))
-                .map(|_| "@smol")
+            let (roles, _) = omp::plan_execution_models(&screen)?;
+            let offered = |selector: &&str| {
+                selector.strip_prefix('@').is_some_and(|role| roles.iter().any(|candidate| candidate == role))
+            };
+            launch.omp_executor().filter(offered).or_else(|| Some("@smol").filter(offered))
         });
         let role = if let Some(executor) = executor {
             let role = executor
@@ -4284,17 +4293,18 @@ impl Engine {
             Self::Dsh => "dsh",
         }
     }
-    /// True when two engines use the same model selector space. omp and ompsdk share
-    /// selectors. jcode and dsh each name their own routes and efforts.
-    pub fn shares_selectors(self, other: Self) -> bool {
-        fn space(engine: Engine) -> u8 {
-            match engine {
-                Engine::Omp | Engine::Ompsdk => 0,
-                Engine::Jcode => 1,
-                Engine::Dsh => 2,
-            }
+    /// The selector space an engine's models belong to. omp and ompsdk share one. jcode and
+    /// dsh each name their own routes and efforts.
+    pub fn selector_space(self) -> &'static str {
+        match self {
+            Self::Omp | Self::Ompsdk => "omp",
+            Self::Jcode => "jcode",
+            Self::Dsh => "dsh",
         }
-        space(self) == space(other)
+    }
+    /// True when two engines use the same model selector space.
+    pub fn shares_selectors(self, other: Self) -> bool {
+        self.selector_space() == other.selector_space()
     }
     /// The default start mode for this engine.
     pub fn default_mode(self) -> &'static str {
@@ -4313,10 +4323,11 @@ impl Engine {
 pub struct Launch {
     pub session: Option<String>,
     pub model: Option<String>,
+    pub engine: Engine,
     pub thinking: Option<String>,
     /// Execution model a plan-into start hands its approved plan to when the launch names none.
+    /// An approved plan card runs on it too when its answer names none.
     pub executor: Option<String>,
-    pub engine: Engine,
     pub ompsdk_socket: Option<PathBuf>,
     /// The jcode bridge's socket, which the jcode engine's sessions run through.
     pub jcode_socket: Option<PathBuf>,
@@ -4325,6 +4336,14 @@ pub struct Launch {
     /// Directory holding `planner.patch.yml` and `execution.patch.yml`, the route overlays each
     /// dsh phase starts with. Set by `--dsh-route-dir`.
     pub dsh_route_dir: Option<PathBuf>,
+}
+
+impl Launch {
+    /// The daemon's `--executor` as an omp selector. A jcode or dsh daemon names its own
+    /// routes there, which an omp session cannot run.
+    pub(crate) fn omp_executor(&self) -> Option<&str> {
+        self.executor.as_deref().filter(|_| self.engine.shares_selectors(Engine::Omp))
+    }
 }
 
 /// Trim an omp model selector and refuse shell characters. A blank selector means unset.

@@ -449,5 +449,32 @@ A click leaves the pinned window selected, and so does marked text."
       (should (> (window-start window) (point-min)))
       (should (= (window-start pin) tail)))))
 
+(ert-deftest triage-inbox-test-executor-default-names-the-daemon-executor ()
+  "The execution model Default names the daemon's executor, else omp's smol role."
+  (with-temp-buffer
+    (triage-inbox-mode)
+    (let* ((card '((id . "p1") (kind . "plan") (answerable . t)))
+           (triage-queue--drafts (make-hash-table :test #'equal))
+           (catalog '((engine . "omp")
+                      (default_executor . "provider/exec")
+                      (models . (((selector . "provider/exec") (name . "Exec model"))))))
+           offered)
+      (setq triage-inbox--shown-card card
+            triage-inbox--shown-id "p1")
+      (cl-letf (((symbol-function 'triage-launch--with-catalog)
+                 (lambda (_engine fn) (funcall fn catalog)))
+                ((symbol-function 'triage-inbox--render) #'ignore)
+                ((symbol-function 'completing-read)
+                 (lambda (_prompt collection &rest _)
+                   (setq offered (car collection))
+                   offered)))
+        (triage-inbox-executor)
+        (should (equal offered "Default (Exec model)"))
+        (setq catalog
+              '((engine . "omp")
+                (models . (((selector . "provider/exec") (name . "Exec model"))))))
+        (triage-inbox-executor)
+        (should (equal offered "Default (omp smol role)"))))))
+
 (provide 'triage-inbox-test)
 ;;; triage-inbox-test.el ends here

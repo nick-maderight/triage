@@ -978,7 +978,12 @@ The choices come from the engine's catalog."
      (lambda (catalog)
        (when (equal id (alist-get 'id triage-inbox--shown-card))
          (let* ((models (alist-get 'execution_models catalog))
-                (default "Default (omp smol role)")
+                (executor (alist-get 'default_executor catalog))
+                (model (triage-launch--find-model catalog executor))
+                (default (triage-launch--default-label
+                          (cond (model (alist-get 'name model))
+                                (executor executor)
+                                (t "omp smol role"))))
                 (names (mapcar (lambda (model)
                                  (cons (alist-get 'selector model) (alist-get 'name model)))
                                models))

@@ -487,7 +487,7 @@ DRAFT supplies the chosen model and ACTIONS-FN supplies the actions."
      (format "Execution model: %s"
              (if (triage-render--present-p executor)
                  executor
-               "Default (omp smol role)"))
+               "Default"))
      "e" nil (funcall actions-fn 'executor))
     (insert "\n")
     (triage-render--gap)))

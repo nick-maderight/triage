@@ -324,13 +324,13 @@ It names the daemon's execution model, or omp's smol role when it has none."
   "Return the value shown in the Exec model row."
   (or triage-launch--executor (triage-launch--executor-default)))
 
-(defconst triage-launch--advanced-keys '("d" "t" "X")
+(defconst triage-launch--advanced-keys '("d" "t" "x" "X")
   "Keys of the option rows that show only while Advanced is shown.")
 
 (defvar triage-launch--advanced nil
   "Non-nil while launch sheets show their Advanced rows.
-The Directory, Thinking and Exec effort rows show, and their keys act,
-only then.  It stays as it was from one sheet to the next.")
+The Directory, Thinking, Exec model and Exec effort rows show, and their
+keys act, only then.  It stays as it was from one sheet to the next.")
 
 (defun triage-launch-toggle-advanced ()
   "Show or hide the Advanced rows of launch sheets."
@@ -459,7 +459,6 @@ own start.  Return nil when the sheet does not offer the option."
              (triage-launch--row "s" "tmux session" (triage-launch--session-text))
              (triage-launch--row "e" "Engine" (triage-launch--engine-text))
              (triage-launch--row "M" "Model" (triage-launch--model-text))
-             (triage-launch--row "x" "Exec model" (triage-launch--executor-text))
              (triage-launch--row "a" "Image"
                                  (concat (triage-launch--image-text) "   "
                                          (triage-launch--keys '(("y" . "paste")
@@ -468,6 +467,7 @@ own start.  Return nil when the sheet does not offer the option."
                                  (if triage-launch--advanced "shown" "hidden"))
              (triage-launch--row "d" "Directory" (triage-launch--directory-text))
              (triage-launch--row "t" "Thinking" (triage-launch--thinking-text))
+             (triage-launch--row "x" "Exec model" (triage-launch--executor-text))
              (triage-launch--row "X" "Exec effort" (triage-launch--executor-effort-text))
              (concat (propertize "In the text  " 'face 'triage-muted)
                      (triage-launch--keys '(("C-c C-c" . "launch") ("C-c C-k" . "cancel") ("S-TAB" . "back"))))
@@ -601,6 +601,31 @@ Return the VALUE of the row the picked key names."
                                  (list key (car row))))
                              keys rows))))
     (nth 1 (nth (cl-position (car picked) keys) rows))))
+
+(defun triage-launch--read-quick-model (default catalog)
+  "Read a model for the Model row, one key for the top models in CATALOG.
+DEFAULT is the label of the Default row.  The quick picks are CATALOG's
+top selectors that it lists, then Search, which asks over every model.
+Return nil for Default, else the picked selector."
+  (let ((top (seq-filter (lambda (selector)
+                           (triage-launch--find-model catalog selector))
+                         (append (alist-get 'top catalog) nil))))
+    (if (null top)
+        (triage-launch--read-model "Model: " default catalog)
+      (let ((pick (triage-launch--read-fixed
+                   "Model"
+                   (append
+                    (list (list default nil))
+                    (mapcar
+                     (lambda (selector)
+                       (list selector selector
+                             (alist-get 'name
+                                        (triage-launch--find-model catalog selector))))
+                     top)
+                    (list (list "Search" 'search))))))
+        (if (eq pick 'search)
+            (triage-launch--read-model "Model: " default catalog)
+          pick)))))
 
 (defun triage-launch--read-level (prompt default levels)
   "Read a thinking level for PROMPT from DEFAULT and LEVELS.
@@ -969,8 +994,8 @@ A sheet with answers cannot investigate, because each question decides that."
      engine
      (lambda (catalog)
        (when (equal engine triage-launch--engine)
-         (let* ((model (triage-launch--read-model
-                        "Model: " (triage-launch--model-default) catalog))
+         (let* ((model (triage-launch--read-quick-model
+                        (triage-launch--model-default) catalog))
                 (selector (or model (car (triage-launch--default-pick catalog)))))
            (setq triage-launch--model model)
            (unless (member triage-launch--thinking

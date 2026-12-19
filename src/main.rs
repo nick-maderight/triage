@@ -44,8 +44,8 @@ enum Commands {
         /// thinking level for launched sessions [default: the harness's own]
         #[arg(long)]
         thinking: Option<String>,
-        /// execution model a Plan into launch hands its plan to, an omp selector
-        /// [default: omp's smol role]
+        /// execution model a Plan into launch hands its plan to and an approved plan card
+        /// runs on, an omp selector [default: omp's smol role]
         #[arg(long)]
         executor: Option<String>,
         /// Host name the inbox accepts besides loopback, such as a tailnet name; repeatable

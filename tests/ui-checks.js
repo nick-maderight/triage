@@ -6,6 +6,8 @@
       if (!condition) fail(message);
     },
     text = (selector, root = document) => root.querySelector(selector)?.textContent.trim() || '',
+    // The model the Model row's Default button stands for.
+    modelDefault = () => document.querySelector('#compose-model-quick .seg')?.title || '',
     visible = (element) =>
       Boolean(
         element &&
@@ -94,7 +96,7 @@
         () => !document.querySelector('#picker').open && f.getAttribute('aria-expanded') === 'false',
         message,
       ),
-    // Advanced holds the Working directory, Thinking and Execution effort. It starts collapsed.
+    // Advanced holds the Working directory, Thinking, Execution model and Execution effort. It starts collapsed.
     showAdvanced = (open = true) => {
       const toggle = document.querySelector('#compose-advanced-toggle');
       if ((toggle.getAttribute('aria-expanded') === 'true') !== open) toggle.click();
@@ -496,6 +498,7 @@
                 })),
               ],
               default: 'fixture/alpha-1',
+              top: ['fixture/filler-3'],
               thinking: ['low', 'high', 'max'],
               default_thinking: 'max',
             });
@@ -515,7 +518,7 @@
         window.fetch = fixtureFetch;
         document.querySelector('#btn-compose').click();
         await waitFor(
-          () => dialog.open && text('#compose-model').includes('Alpha One'),
+          () => dialog.open && modelDefault().includes('Alpha One'),
           'compose open with models loaded',
         );
         await Promise.allSettled(dialog.getAnimations({ subtree: true }).map((a) => a.finished));
@@ -604,6 +607,11 @@
         assert(posted.thinking === null && posted.session === null, 'blank fields post null');
         document.querySelector('#btn-compose').click();
         await waitFor(() => dialog.open, 'compose reopens');
+        const used = document.querySelector('#compose-model-quick [data-value="fixture/filler-3"]');
+        assert(used && used.textContent === 'Filler 3', 'the most used model has a button');
+        used.click();
+        assert(model.value === 'fixture/filler-3', 'the button picks its model');
+        assert(text('#compose-model') === 'Search', 'a model on a button leaves the field to the search');
         model.click();
         await waitFor(() => picker.open, 'model picker reopens');
         rows()[0].click();
@@ -615,7 +623,10 @@
         rows()[0].click();
         await closed(cwd, 'cwd reset close');
         assert(model.value === '' && cwd.value === '', 'Default leaves both fields blank');
-        assert(text('#compose-model').startsWith('Default'), 'model field shows Default');
+        assert(
+          document.querySelector('#compose-model-quick .seg').getAttribute('aria-checked') === 'true',
+          'the Default button is checked',
+        );
         return { scenario: 'picker', passed: true };
       } finally {
         window.fetch = nativeFetch;
@@ -688,12 +699,9 @@
           fail(message);
         },
         chooseEngine = async (value) => {
-          engine.click();
-          await waitFor(() => picker.open, `engine picker open for ${value}`);
-          const row = [...rows()].find((option) => option.textContent.trim() === value);
-          assert(row, `engine row ${value} is offered`);
-          row.click();
-          await waitFor(() => !picker.open && engine.value === value, `engine picker closed on ${value}`);
+          document.querySelector(`#compose-engine-quick [data-value="${value}"]`).click();
+          // The fixture daemon runs omp, whose button stores the blank Default.
+          await waitFor(() => (engine.value || 'omp') === value, `engine ${value} picked`);
         },
         listed = async () => {
           model.click();
@@ -704,14 +712,14 @@
         window.fetch = fixtureFetch;
         document.querySelector('#btn-compose').click();
         await waitFor(
-          () => dialog.open && text('#compose-model').includes('OMP Alpha'),
+          () => dialog.open && modelDefault().includes('OMP Alpha'),
           'compose open with the omp catalog',
         );
         await chooseEngine('ompsdk');
         await until(() => held.requested, 'the ompsdk catalog read starts');
         await chooseEngine('omp');
         await waitFor(
-          () => text('#compose-model').includes('OMP Alpha'),
+          () => modelDefault().includes('OMP Alpha'),
           'the omp catalog lands while the ompsdk read is still held',
         );
         // The ompsdk read answers now, long after the engine went back to omp.
@@ -729,11 +737,11 @@
         );
         keydown(document.querySelector('#picker-search'), 'Escape');
         await closePicker();
-        assert(text('#compose-model').includes('OMP Alpha'), 'the omp field names the omp default');
+        assert(modelDefault().includes('OMP Alpha'), 'the omp field names the omp default');
         // The same held read must land when ompsdk is the engine the field names.
         held.release = true;
         await chooseEngine('ompsdk');
-        await waitFor(() => text('#compose-model').includes('OMPSDK Only'), 'the ompsdk catalog fills the ompsdk field');
+        await waitFor(() => modelDefault().includes('OMPSDK Only'), 'the ompsdk catalog fills the ompsdk field');
         const ompsdkRows = await listed();
         assert(
           ompsdkRows.some((row) => row.includes('OMPSDK Only')),
@@ -845,7 +853,7 @@
         document.querySelector('#compose-mode-goal').click();
         document.querySelector('#btn-compose').click();
         await waitFor(
-          () => compose.open && text('#compose-model').includes('Alpha One'),
+          () => compose.open && modelDefault().includes('Alpha One'),
           'compose open with models loaded',
         );
         assert(compose.querySelector('#compose-executor-effort-pair').hidden, 'Goal hides the execution effort field');
@@ -894,7 +902,7 @@
         rows()[0].click();
         await closed(executor, 'execution reset close');
         assert(executor.value === '', 'Default resets the executor');
-        await waitFor(() => text('#compose-model').includes('Alpha One'), 'omp models reload');
+        await waitFor(() => modelDefault().includes('Alpha One'), 'omp models reload');
         assert(text('#compose-executor-effort').includes('high'), 'an unset execution effort names high');
         document.querySelector('#compose-mode-goal').click();
         assert(compose.querySelector('#compose-executor-effort-pair').hidden, 'Goal hides the execution effort again');
@@ -914,7 +922,7 @@
         assert(visible(document.querySelector('#compose-executor-effort')), 'Plan into shows the execution effort field on omp');
         assert(segmentRow(compose.querySelector('#compose-mode')), 'the three mode segments share one row');
         assert(segmentRow(compose.querySelector('#compose-task')), 'the five task segments share one row');
-        assert(text('#compose-model').includes('Alpha One'), 'the Model Default names the daemon model');
+        assert(modelDefault().includes('Alpha One'), 'the Model Default names the daemon model');
         assert(text('#compose-thinking').includes('max'), 'the Thinking Default names the daemon level');
         // The sheet reads the new engine's models when it opens, so the executor default settles
         // a moment later.
@@ -931,7 +939,7 @@
         );
         document.querySelector('#compose-mode-goal').click();
         assert(compose.querySelector('#compose-executor-effort-pair').hidden, 'Goal hides the execution effort field');
-        assert(text('#compose-model').includes('Alpha One'), 'Goal keeps the Model field visible');
+        assert(modelDefault().includes('Alpha One'), 'Goal keeps the Model field visible');
         assert(text('#compose-thinking').includes('max'), 'Goal keeps the Thinking field visible');
         return { scenario: 'plan-into', passed: true };
       } finally {
@@ -1391,21 +1399,24 @@
         document.querySelector('#compose-advanced').hidden,
         'Advanced starts collapsed',
       );
-      assert(shows('engine') && shows('model'), 'the closed sheet shows Engine and Model');
-      assert(!shows('cwd') && !shows('thinking'), 'Working directory and Thinking wait in Advanced');
+      assert(shows('engine-quick') && shows('model'), 'the closed sheet shows Engine and Model');
+      assert(
+        !shows('cwd') && !shows('thinking') && !shows('executor'),
+        'Working directory, Thinking and Execution model wait in Advanced',
+      );
       const mode = [...document.querySelectorAll('#compose-mode .seg')].find(
         (b) => b.getAttribute('aria-checked') === 'true',
       );
       document.querySelector('#compose-mode-plan-into').click();
       await measure('plan into');
       assert(
-        shows('executor') && !shows('executor-effort'),
-        'Plan into shows the Execution model and keeps Execution effort in Advanced',
+        !shows('executor') && !shows('executor-effort'),
+        'Plan into keeps the Execution model and Execution effort in Advanced',
       );
       showAdvanced();
       assert(
-        shows('cwd') && shows('thinking') && shows('executor-effort'),
-        'Advanced shows Working directory, Thinking and Execution effort',
+        shows('cwd') && shows('thinking') && shows('executor') && shows('executor-effort'),
+        'Advanced shows Working directory, Thinking, Execution model and Execution effort',
       );
       await measure('plan into, advanced', { scrolls: true });
       showAdvanced(false);

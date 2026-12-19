@@ -195,6 +195,9 @@ impl From<rusqlite::Error> for InsertEventError {
 // ponytail: era guard; widen to 7d if a same-era card ever goes missing
 pub const PANE_WINDOW_MS: i64 = 48 * 60 * 60 * 1000;
 
+/// How far back `top_models` counts a launch's model.
+const MODEL_USE_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
 /// One card of a context thread with every swipe it collected, oldest first.
 pub struct ThreadItem {
     pub card: Card,
@@ -257,6 +260,11 @@ impl Db {
             CREATE TABLE IF NOT EXISTS dictation (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 dictionary TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS model_use (
+                ts_ms INTEGER NOT NULL,
+                space TEXT NOT NULL,
+                selector TEXT NOT NULL
             );
             DROP TABLE IF EXISTS push_subscriptions;
             DROP TABLE IF EXISTS push_vapid;",
@@ -843,6 +851,30 @@ impl Db {
             params![dictionary],
         )?;
         Ok(())
+    }
+
+    /// Log that a launch named `selector`, a model of the engines that share `space`. Rows
+    /// older than the window go, because `top_models` never reads them.
+    pub fn record_model_use(&self, space: &str, selector: &str, now_ms: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM model_use WHERE ts_ms < ?1", params![now_ms - MODEL_USE_WINDOW_MS])?;
+        conn.execute(
+            "INSERT INTO model_use (ts_ms, space, selector) VALUES (?1, ?2, ?3)",
+            params![now_ms, space, selector],
+        )?;
+        Ok(())
+    }
+
+    /// The selectors launches in `space` named inside the window, most used first and the
+    /// latest first among equals.
+    pub fn top_models(&self, space: &str, now_ms: i64) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut statement = conn.prepare(
+            "SELECT selector FROM model_use WHERE space = ?1 AND ts_ms >= ?2
+             GROUP BY selector ORDER BY COUNT(*) DESC, MAX(ts_ms) DESC",
+        )?;
+        let rows = statement.query_map(params![space, now_ms - MODEL_USE_WINDOW_MS], |row| row.get(0))?;
+        rows.collect()
     }
 }
 

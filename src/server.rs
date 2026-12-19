@@ -718,12 +718,14 @@ async fn dispatch_with(
     let new_window = request.new_window;
     let mode = request.mode;
     let executor = request.executor;
+    let model = request.model;
     let executor_thinking = request.executor_thinking;
     let image = match store_image(state.db.path(), request.image).await {
         Ok(image) => image,
         Err(response) => return *response,
     };
     card_action(state, id, move |db, card| {
+        note_model_use(db, &launch, model.as_deref());
         // `Start` borrows its fields, so the closure parses the owned values again.
         let start = crate::cards::Start::parse(
             mode.as_deref(),
@@ -1159,6 +1161,25 @@ fn load_models() -> (Vec<Model>, bool) {
     (roles.into_iter().chain(catalog).collect(), true)
 }
 
+/// How many of the most used models the sheets put on buttons.
+const TOP_MODELS: usize = 3;
+
+/// The models launches named most, for the buttons beside a sheet's model search. A model the
+/// catalog no longer lists gets no button. The default has its own.
+fn top_models(used: Vec<String>, default: Option<&str>, listed: impl Fn(&str) -> bool) -> Vec<String> {
+    used.into_iter()
+        .filter(|selector| Some(selector.as_str()) != default && listed(selector))
+        .take(TOP_MODELS)
+        .collect()
+}
+
+/// Count the model a launch request names toward those buttons. A failed write loses one count.
+fn note_model_use(db: &Db, launch: &crate::cards::Launch, model: Option<&str>) {
+    if let Ok(Some(model)) = crate::cards::model_selector(model) {
+        let _ = db.record_model_use(launch.engine.selector_space(), model, crate::events::now_ms());
+    }
+}
+
 async fn models(
     State(state): State<Arc<AppState>>,
     axum::extract::Query(query): axum::extract::Query<ModelsQuery>,
@@ -1178,6 +1199,15 @@ async fn models(
         (state.launch.model.as_deref(), state.launch.thinking.as_deref())
     } else {
         (None, None)
+    };
+    let used = {
+        let state = Arc::clone(&state);
+        let space = engine.selector_space();
+        tokio::task::spawn_blocking(move || state.db.top_models(space, crate::events::now_ms()))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
     };
     if engine == crate::cards::Engine::Dsh {
         let rows = match state.launch.dsh_route_dir.as_deref() {
@@ -1221,6 +1251,7 @@ async fn models(
             "goal_default_thinking": level_of(&executor, flag, crate::cards::EXECUTION_EFFORT),
             "default_executor": executor,
             "default_executor_thinking": level_of(&executor, flag, crate::cards::EXECUTION_EFFORT),
+            "top": top_models(used, Some(planner.as_str()), |selector| rows.iter().any(|row| row.selector == selector)),
         });
         return axum::Json(body).into_response();
     }
@@ -1242,6 +1273,7 @@ async fn models(
             "default": default,
             "default_thinking": default_thinking,
             "default_executor": null,
+            "top": top_models(used, default, |selector| models.iter().any(|model| model.selector == selector)),
         })
     } else {
         let catalog = MODELS.try_read().map(|slot| slot.clone()).unwrap_or_default();
@@ -1253,7 +1285,8 @@ async fn models(
             "default_mode": engine.default_mode(),
             "default": default,
             "default_thinking": default_thinking,
-            "default_executor": state.launch.executor,
+            "default_executor": state.launch.omp_executor(),
+            "top": top_models(used, default, |selector| catalog.models.iter().any(|model| model.selector == selector)),
         })
     };
     axum::Json(body).into_response()
@@ -1339,6 +1372,7 @@ async fn start_session(
     let action_state = Arc::clone(&state);
     let prompt = request.prompt.clone();
     tokio::task::spawn_blocking(move || {
+        note_model_use(&action_state.db, &launch, request.model.as_deref());
         let outcome = (|| {
             let start = crate::cards::Start::parse(
                 request.mode.as_deref(),

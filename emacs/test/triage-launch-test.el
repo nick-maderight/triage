@@ -117,31 +117,44 @@
       (should (triage-launch--offers-p "s")))))
 
 (ert-deftest triage-launch-test-advanced-rows-show-only-when-expanded ()
-  "Directory, Thinking and Exec effort wait for A, which shows or hides them."
+  "Directory, Thinking, Exec model and Exec effort wait for A."
   (with-temp-buffer
     (let ((triage-launch--daemon-engine "omp")
           (triage-launch--engine nil)
           (triage-launch--advanced nil))
       (triage-launch-test--sheet 'compose "plan-into" "fix")
       (dolist (row '("^m  Mode" "^T  Task" "^s  tmux session" "^e  Engine"
-                     "^M  Model" "^x  Exec model" "^A  Advanced"))
+                     "^M  Model" "^A  Advanced"))
         (should (string-match-p row (buffer-string))))
-      (dolist (row '("^d  Directory" "^t  Thinking" "^X  Exec effort"))
+      (dolist (row '("^x  Exec model" "^d  Directory" "^t  Thinking" "^X  Exec effort"))
         (should-not (string-match-p row (buffer-string))))
       (should (string-match-p "^A  Advanced *hidden" (buffer-string)))
       (goto-char (point-min))
       (should (eq (key-binding "A") #'triage-launch-toggle-advanced))
-      (dolist (key '("d" "t" "X"))
+      (dolist (key '("d" "t" "x" "X"))
         (should-not (triage-launch--offers-p key)))
       (should-error (triage-launch-set-directory) :type 'user-error)
       (should-error (triage-launch-set-thinking) :type 'user-error)
       (should-error (triage-launch-set-executor-effort) :type 'user-error)
+      (should-error (triage-launch-set-executor) :type 'user-error)
       (triage-launch-toggle-advanced)
       (should (string-match-p "^A  Advanced *shown" (buffer-string)))
-      (dolist (row '("^d  Directory" "^t  Thinking" "^X  Exec effort"))
+      (dolist (row '("^x  Exec model" "^d  Directory" "^t  Thinking" "^X  Exec effort"))
         (should (string-match-p row (buffer-string))))
       (triage-launch-toggle-advanced)
       (should-not (string-match-p "^t  Thinking" (buffer-string))))))
+(ert-deftest triage-launch-test-exec-model-waits-for-advanced ()
+  "Exec model hides with the Advanced rows, and its key waits for them."
+  (with-temp-buffer
+    (let ((triage-launch--daemon-engine "omp")
+          (triage-launch--engine nil)
+          (triage-launch--advanced nil))
+      (triage-launch-test--sheet 'compose "plan-into" "fix")
+      (should-not (string-match-p "^x  Exec model" (buffer-string)))
+      (should-not (triage-launch--offers-p "x"))
+      (should-error (triage-launch-set-executor) :type 'user-error)
+      (triage-launch-toggle-advanced)
+      (should (string-match-p "^x  Exec model" (buffer-string))))))
 
 (ert-deftest triage-launch-test-dsh-sheet-offers-its-model-and-effort-rows ()
   "A dsh sheet offers Model and Thinking in both modes.
@@ -280,6 +293,84 @@ Defaults name the execution row and high."
                                (name . "Default model"))))))
         (should prompt-called)))))
 
+(ert-deftest triage-launch-test-model-offers-a-key-for-the-top-models ()
+  "The Model row offers the catalog's top models by one key."
+  (with-temp-buffer
+    (triage-launch-mode)
+    (setq triage-launch--kind 'compose
+          triage-launch--engine "omp"
+          triage-launch--catalogs
+          '(("omp" (engine . "omp")
+                   (default . "provider/default")
+                   (top . ("@opus" "provider/fast" "gone/model"))
+                   (models . (((selector . "provider/default") (name . "Default model"))
+                              ((selector . "@opus") (name . "Opus"))
+                              ((selector . "provider/fast") (name . "Fast")))))))
+    (let (labels)
+      (cl-letf (((symbol-function 'triage-launch--draw) #'ignore)
+                ((symbol-function 'read-multiple-choice)
+                 (lambda (_prompt choices)
+                   (setq labels (mapcar (lambda (choice) (nth 1 choice)) choices))
+                   (nth 2 choices)))
+                ((symbol-function 'completing-read)
+                 (lambda (&rest _) (error "Search asked before it was picked"))))
+        (triage-launch-set-model))
+      (should (equal labels
+                     '("Default (Default model)" "@opus" "provider/fast" "Search")))
+      (should (equal triage-launch--model "provider/fast")))))
+
+(ert-deftest triage-launch-test-model-search-asks-over-every-model ()
+  "Search in the Model quick picks asks over every model."
+  (with-temp-buffer
+    (triage-launch-mode)
+    (setq triage-launch--kind 'compose
+          triage-launch--engine "omp"
+          triage-launch--catalogs
+          '(("omp" (engine . "omp")
+                   (default . "provider/default")
+                   (top . ("@opus" "provider/fast" "gone/model"))
+                   (models . (((selector . "provider/default") (name . "Default model"))
+                              ((selector . "@opus") (name . "Opus"))
+                              ((selector . "provider/fast") (name . "Fast")))))))
+    (let (searched)
+      (cl-letf (((symbol-function 'triage-launch--draw) #'ignore)
+                ((symbol-function 'read-multiple-choice)
+                 (lambda (_prompt choices)
+                   (car (last choices))))
+                ((symbol-function 'completing-read)
+                 (lambda (&rest _) (setq searched t) "@opus")))
+        (triage-launch-set-model))
+      (should searched)
+      (should (equal triage-launch--model "@opus")))))
+
+(ert-deftest triage-launch-test-model-without-quick-picks-asks-over-every-model ()
+  "A catalog with no top models goes straight to the completion."
+  (dolist (catalog
+           (list
+            '((engine . "omp")
+              (default . "provider/default")
+              (models . (((selector . "provider/default") (name . "Default model"))
+                         ((selector . "@opus") (name . "Opus")))))
+            '((engine . "omp")
+              (default . "provider/default")
+              (top . ())
+              (models . (((selector . "provider/default") (name . "Default model"))
+                         ((selector . "@opus") (name . "Opus")))))))
+    (with-temp-buffer
+      (triage-launch-mode)
+      (setq triage-launch--kind 'compose
+            triage-launch--engine "omp"
+            triage-launch--catalogs (list (cons "omp" catalog)))
+      (let (quick searched)
+        (cl-letf (((symbol-function 'triage-launch--draw) #'ignore)
+                  ((symbol-function 'read-multiple-choice)
+                   (lambda (&rest _) (setq quick t)))
+                  ((symbol-function 'completing-read)
+                   (lambda (&rest _) (setq searched t) "@opus")))
+          (triage-launch-set-model))
+        (should-not quick)
+        (should searched)
+        (should (equal triage-launch--model "@opus"))))))
 (ert-deftest triage-launch-test-context-opens-a-dispatch-sheet ()
   "A context launch opens a Dispatch sheet on Plan into and Fix."
   (let ((buffer (get-buffer-create triage-launch--context-buffer))
