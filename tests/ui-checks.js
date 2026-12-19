@@ -1404,6 +1404,13 @@
         !shows('cwd') && !shows('thinking') && !shows('executor'),
         'Working directory, Thinking and Execution model wait in Advanced',
       );
+      const quick = [...document.querySelectorAll('#compose-model-quick .seg')],
+        narrow = quick.find((b) => b.getBoundingClientRect().width < 84 || b.scrollWidth > b.clientWidth);
+      assert(!narrow, `every Model button shows its whole name (${narrow?.textContent})`);
+      assert(
+        new Set(quick.map((b) => Math.round(b.getBoundingClientRect().width))).size === 1,
+        'the Model buttons are equally wide, Default included',
+      );
       const mode = [...document.querySelectorAll('#compose-mode .seg')].find(
         (b) => b.getAttribute('aria-checked') === 'true',
       );

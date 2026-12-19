@@ -67,16 +67,22 @@ test('Model draws Default and the most used models, each under its shorter name'
   const ui = quick({
     'compose-model': {
       fallback: 'plan role',
-      data: { top: ['@opus', 'route/planner-long'] },
+      data: { top: ['@opus', 'route/planner-long', 'magpie/group/planner-top'] },
       options: [
         { value: '@opus', label: 'opus role (provider/opus)' },
         { value: 'route/planner-long', label: 'Planner' },
+        { value: 'magpie/group/planner-top', label: 'Planner top (magpie)' },
       ],
     },
   });
   ui.context.showQuick('compose-model', '@opus', ui.field);
-  assert.deepEqual(ui.model.children.map((b) => b.text), ['Default', '@opus', 'Planner']);
-  assert.deepEqual(ui.model.children.map((b) => b.attrs['aria-checked']), ['false', 'true', 'false']);
+  assert.deepEqual(
+    ui.model.children.map((b) => b.text),
+    ['Default', '@opus', 'Planner', 'Planner top'],
+    'a name drops its provider, which the tooltip keeps',
+  );
+  assert.equal(ui.model.children[3].attrs.title, 'Planner top (magpie)');
+  assert.deepEqual(ui.model.children.map((b) => b.attrs['aria-checked']), ['false', 'true', 'false', 'false']);
   assert.equal(ui.model.children[0].attrs.title, 'plan role', 'Default names the model it stands for');
   assert.equal(ui.field.shown, 'Search', 'a model on a button leaves the field to the search');
   assert.equal(ui.field.attrs['data-quick'], true);

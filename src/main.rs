@@ -51,6 +51,10 @@ enum Commands {
         /// Host name the inbox accepts besides loopback, such as a tailnet name; repeatable
         #[arg(long = "allow-host", value_name = "HOST")]
         allow_hosts: Vec<String>,
+        /// Model the launch sheets show first on their model buttons; repeatable, in order.
+        /// A sheet shows only the ones its engine's catalog lists.
+        #[arg(long = "top-model", value_name = "SELECTOR")]
+        top_models: Vec<String>,
         /// ompsdk socket the ompsdk engine's sessions run through [default: $XDG_RUNTIME_DIR/ompsdk/sock]
         #[arg(long)]
         ompsdk_socket: Option<PathBuf>,
@@ -115,7 +119,7 @@ fn main() {
 async fn run() -> Result<(), String> {
     match Cli::parse().command {
         Commands::Draft(args) => cards::draft::run(args),
-        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, ompsdk_socket, jcode_socket, dsh_bin, dsh_route_dir } => {
+        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, top_models, ompsdk_socket, jcode_socket, dsh_bin, dsh_route_dir } => {
             // Validate before opening the DB so a bad flag exits 1 before anything is created.
             // omp's flags and thinking levels do not apply to jcode, which discovers its own.
             // dsh's selectors are checked against its catalog, the same way a launch checks them.
@@ -161,6 +165,7 @@ async fn run() -> Result<(), String> {
                     dsh_route_dir,
                 },
                 allowed_hosts: allow_hosts,
+                pinned_models: top_models,
             });
             server::serve(state, listen)
                 .await

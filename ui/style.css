@@ -1482,27 +1482,28 @@ dialog.modal[open]:has(.compose) {
 }
 .quick-row {
   display: flex;
+  align-items: flex-start;
   gap: 6px;
 }
+/* The Model buttons share the row evenly, Default included, and wrap to a second line before a name gets cut. */
 .quick-row .segmented {
-  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
 }
-/* A long model name gives way before the row does. Default keeps its width. */
 .quick-row .seg {
-  flex: 0 1 auto;
-  max-width: 10em;
-  padding-inline: 4px;
+  padding-inline: 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.quick-row .seg:first-child {
-  flex-shrink: 0;
-}
+/* The search lines up with the first line of buttons, inside the group's 3px padding. */
 .quick-row .picker-field {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   width: auto;
   max-width: 45%;
+  margin-top: 3px;
 }
 dialog.picker {
   inset: auto;

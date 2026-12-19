@@ -2527,8 +2527,8 @@ const S = {
     showQuick(id, value, field);
   }
   // Engine and Model keep their usual choices on buttons. Engine lists every engine. A blank
-  // field checks the daemon's engine. Model lists Default and the models launches named most.
-  // Its field then only opens the search, unless it holds a model that has no button.
+  // field checks the daemon's engine. Model lists Default and the daemon's top models, pinned
+  // ones first. Its field then only opens the search, unless it holds a model that has no button.
   function showQuick(id, value, field) {
     const group = $(`#${id}-quick`),
       cfg = PICKERS[id];
@@ -2538,7 +2538,9 @@ const S = {
       rest = !value || top.includes(value);
     group.replaceChildren(
       ...['', ...top].map((selector) => {
-        const name = cfg.options.find((option) => option.value === selector)?.label;
+        // A catalog name ends with its provider in parentheses, which every button would repeat.
+        const name = cfg.options.find((option) => option.value === selector)?.label,
+          short = name?.replace(/\s*\([^)]*\)$/, '');
         return h(
           'button',
           {
@@ -2549,7 +2551,7 @@ const S = {
             'aria-checked': String(selector === value),
             title: selector ? name || selector : cfg.fallback,
           },
-          selector ? (name && name.length < selector.length ? name : selector) : 'Default',
+          selector ? (short && short.length < selector.length ? short : selector) : 'Default',
         );
       }),
     );
