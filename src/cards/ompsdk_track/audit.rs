@@ -134,7 +134,8 @@ fn sockets(launch: &Launch) -> Result<Vec<PathBuf>, String> {
 pub(crate) fn run_audit(db: &Db, launch: &Launch, dry: bool) -> Result<usize,String> {
     let result = sockets(launch).and_then(|paths| scan_sockets(db,&paths,dry));
     if !dry && result.is_err() { bookkeeping::reset(db); }
-    result
+    let cut = result?;
+    Ok(cut + stalled::stalled_sessions(db, events::now_ms(), dry)?)
 }
 
 fn scan_sockets(db: &Db, sockets: &[PathBuf], dry: bool) -> Result<usize,String> {
@@ -182,3 +183,5 @@ fn scan_sockets(db: &Db, sockets: &[PathBuf], dry: bool) -> Result<usize,String>
 
 #[cfg(test)]
 mod tests;
+
+mod stalled;
