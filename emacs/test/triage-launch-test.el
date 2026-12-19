@@ -311,13 +311,33 @@ Defaults name the execution row and high."
                 ((symbol-function 'read-multiple-choice)
                  (lambda (_prompt choices)
                    (setq labels (mapcar (lambda (choice) (nth 1 choice)) choices))
-                   (nth 2 choices)))
+                   (cl-find "provider/fast" choices :key (lambda (c) (nth 1 c)) :test #'equal)))
                 ((symbol-function 'completing-read)
                  (lambda (&rest _) (error "Search asked before it was picked"))))
         (triage-launch-set-model))
       (should (equal labels
-                     '("Default (Default model)" "@opus" "provider/fast" "Search")))
+                     '("@opus" "provider/fast" "Search")))
       (should (equal triage-launch--model "provider/fast")))))
+
+(ert-deftest triage-launch-test-quick-model-default-key-keeps-the-daemon-default ()
+  "Picking the daemon default's own key leaves the model unset."
+  (with-temp-buffer
+    (triage-launch-mode)
+    (setq triage-launch--kind 'compose
+          triage-launch--engine "omp"
+          triage-launch--model "@opus"
+          triage-launch--catalogs
+          '(("omp" (engine . "omp")
+                   (default . "provider/default")
+                   (top . ("provider/default" "@opus"))
+                   (models . (((selector . "provider/default") (name . "Default model"))
+                              ((selector . "@opus") (name . "Opus")))))))
+    (cl-letf (((symbol-function 'triage-launch--draw) #'ignore)
+              ((symbol-function 'read-multiple-choice)
+               (lambda (_prompt choices)
+                 (cl-find "provider/default" choices :key (lambda (c) (nth 1 c)) :test #'equal))))
+      (triage-launch-set-model))
+    (should-not triage-launch--model)))
 
 (ert-deftest triage-launch-test-model-search-asks-over-every-model ()
   "Search in the Model quick picks asks over every model."

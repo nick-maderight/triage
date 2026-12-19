@@ -265,7 +265,6 @@ test('an action announces the same result on every kind of card', () => {
     assert.equal(said('dispatch', { mode: 'goal', task: 'investigate' }), 'Investigating · Title', kind);
     assert.equal(said('dispatch', { mode: 'goal', task: 'fix' }), 'Fixing · Title', kind);
     assert.equal(said('dispatch', { mode: 'goal', task: 'act' }), 'Acting · Title', kind);
-    assert.equal(said('dispatch', { mode: 'goal', task: 'verify' }), 'Verifying · Title', kind);
     assert.equal(said('dispatch', { mode: 'plan-into', task: 'act' }), 'Planning · Title', kind);
     assert.equal(said('dispatch', { mode: 'plan', task: 'act' }), 'Planning · Title', kind);
   }

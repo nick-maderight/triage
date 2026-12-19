@@ -190,8 +190,6 @@ const S = {
     investigate: { help: 'Read-only. The session checks the facts and reports back.', doing: 'Investigating' },
     fix: { help: 'Finds the root cause, fixes it for good, and checks nothing else broke.', doing: 'Fixing' },
     act: { help: 'Carries out the work with the smallest change that fully solves it.', doing: 'Acting' },
-    verify: { help: 'Checks the work is done and right, runs the full test gate, and fixes any gap.', doing: 'Verifying' },
-    simplify: { help: 'Makes it smaller and plainer without changing what it does.', doing: 'Simplifying' },
   };
   // Every card action in dock order. Each entry holds its key, its button label, the cards that
   // offer it and what it does. An action without a label has no button. The dock, Enter and the
@@ -2527,17 +2525,19 @@ const S = {
     showQuick(id, value, field);
   }
   // Engine and Model keep their usual choices on buttons. Engine lists every engine. A blank
-  // field checks the daemon's engine. Model lists Default and the daemon's top models, pinned
-  // ones first. Its field then only opens the search, unless it holds a model that has no button.
+  // field checks the daemon's engine. Model lists the daemon's top models, pinned ones first,
+  // and a blank field checks the daemon default's button. Its field then only opens the search,
+  // unless it holds a model that has no button.
   function showQuick(id, value, field) {
     const group = $(`#${id}-quick`),
       cfg = PICKERS[id];
     if (!group) return;
     if (id === 'compose-engine') return selectSegment(group, value || cfg.fallback);
     const top = cfg.data?.top || [],
-      rest = !value || top.includes(value);
+      effective = value || cfg.data?.default,
+      rest = top.includes(effective);
     group.replaceChildren(
-      ...['', ...top].map((selector) => {
+      ...top.map((selector) => {
         // A catalog name ends with its provider in parentheses, which every button would repeat.
         const name = cfg.options.find((option) => option.value === selector)?.label,
           short = name?.replace(/\s*\([^)]*\)$/, '');
@@ -2548,10 +2548,10 @@ const S = {
             role: 'radio',
             class: 'seg',
             'data-value': selector,
-            'aria-checked': String(selector === value),
-            title: selector ? name || selector : cfg.fallback,
+            'aria-checked': String(selector === effective),
+            title: name || selector,
           },
-          selector ? (short && short.length < selector.length ? short : selector) : 'Default',
+          short && short.length < selector.length ? short : selector,
         );
       }),
     );
@@ -3755,11 +3755,15 @@ const S = {
       next.focus();
     });
   }
-  // A click redraws the Model buttons. The options take the focus, and the sheet keys still act.
+  // A click redraws the Model buttons. The daemon default's button leaves the field blank, the
+  // way the daemon engine's does, and the options take the focus.
+  function pickModelQuick(value) {
+    pickValue('compose-model', value === PICKERS['compose-model'].data?.default ? '' : value);
+  }
   $('#compose-model-quick').addEventListener('click', (e) => {
     const b = e.target.closest('[data-value]');
     if (!b) return;
-    pickValue('compose-model', b.dataset.value);
+    pickModelQuick(b.dataset.value);
     $('#compose-form').focus({ preventScroll: true });
   });
   // Outside a text field the sheet takes the option keys of the Emacs launch sheet. m and T move

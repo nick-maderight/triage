@@ -337,7 +337,7 @@
   (should (equal (triage-card-choice-keys (mapcar #'cadr triage-card-modes))
                  '(?g ?p ?P)))
   (should (equal (triage-card-choice-keys (mapcar #'cadr triage-card-tasks))
-                 '(?i ?f ?a ?v ?s)))
+                '(?i ?f ?a)))
   (should (equal (triage-card-choice-keys '("Default" "omp" "ompsdk"))
                  '(?d ?o ?O)))
   (should (equal (triage-card-choice-keys

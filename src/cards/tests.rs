@@ -765,7 +765,7 @@ fn a_brief_never_words_a_step_as_waiting_on_approval() {
     }
     let card = finding_card(Path::new("/tmp"));
     for start in [Start::Goal, Start::Plan, Start::PlanInto(None, None)] {
-        for task in [Task::Investigate, Task::Fix, Task::Act, Task::Verify, Task::Simplify] {
+        for task in [Task::Investigate, Task::Fix, Task::Act] {
             let brief = dispatch_brief(&card, start, task, None).to_lowercase();
             let brief = brief.split_whitespace().collect::<Vec<_>>().join(" ");
             let said = phrases.iter().find(|phrase| brief.contains(phrase.as_str()));
@@ -923,7 +923,7 @@ fn tasks_change_only_the_direction_and_title() {
             context_brief("Org: Child\n", start, Task::Act, ""),
             session_brief("Build it.", start, Task::Act),
         ];
-        for task in [Task::Investigate, Task::Fix, Task::Verify, Task::Simplify] {
+        for task in [Task::Investigate, Task::Fix] {
             let briefs = [
                 dispatch_brief(&card, start, task, None),
                 finding_brief(&card, &option, None, start, task),
@@ -5202,12 +5202,10 @@ fn task_parse_accepts_known_tasks_only() {
         ("investigate", Task::Investigate),
         ("fix", Task::Fix),
         ("act", Task::Act),
-        ("verify", Task::Verify),
-        ("simplify", Task::Simplify),
     ] {
         assert_eq!(Task::parse(value), Some(task), "{value}");
     }
-    for value in ["investigate-fix", "Act", "plan", ""] {
+    for value in ["investigate-fix", "Act", "plan", "verify", "simplify", ""] {
         assert_eq!(Task::parse(value), None, "{value}");
     }
 }

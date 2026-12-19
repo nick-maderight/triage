@@ -6,8 +6,8 @@
       if (!condition) fail(message);
     },
     text = (selector, root = document) => root.querySelector(selector)?.textContent.trim() || '',
-    // The model the Model row's Default button stands for.
-    modelDefault = () => document.querySelector('#compose-model-quick .seg')?.title || '',
+    // The model the Model field names when no button carries it.
+    modelDefault = () => text('#compose-model'),
     visible = (element) =>
       Boolean(
         element &&
@@ -624,9 +624,12 @@
         await closed(cwd, 'cwd reset close');
         assert(model.value === '' && cwd.value === '', 'Default leaves both fields blank');
         assert(
-          document.querySelector('#compose-model-quick .seg').getAttribute('aria-checked') === 'true',
-          'the Default button is checked',
+          ![...document.querySelectorAll('#compose-model-quick .seg')].some(
+            (b) => b.getAttribute('aria-checked') === 'true',
+          ),
+          'no Model button is checked when the daemon default has none',
         );
+        assert(text('#compose-model').includes('Default'), 'the Model field names the daemon default again');
         return { scenario: 'picker', passed: true };
       } finally {
         window.fetch = nativeFetch;
@@ -986,9 +989,9 @@
         pressIn('T');
         assert(document.activeElement === task('act'), 'T moves to the checked task');
         const taskKeys = [...document.querySelectorAll('#compose-task .seg:not([hidden]) kbd')].map((k) => k.textContent).join(' ');
-        assert(taskKeys === 'i f a v s', `the tasks take the Emacs keys (${taskKeys})`);
-        pressIn('v', document.activeElement);
-        assert(task('verify').getAttribute('aria-checked') === 'true', 'v selects Verify');
+        assert(taskKeys === 'i f a', `the tasks take the Emacs keys (${taskKeys})`);
+        pressIn('f', document.activeElement);
+        assert(task('fix').getAttribute('aria-checked') === 'true', 'f selects Fix');
         assert(document.activeElement === form, 'a picked task hands focus back to the options');
         pressIn('M');
         const picker = document.querySelector('#picker');
@@ -1409,7 +1412,7 @@
       assert(!narrow, `every Model button shows its whole name (${narrow?.textContent})`);
       assert(
         new Set(quick.map((b) => Math.round(b.getBoundingClientRect().width))).size === 1,
-        'the Model buttons are equally wide, Default included',
+        'the Model buttons are equally wide',
       );
       const mode = [...document.querySelectorAll('#compose-mode .seg')].find(
         (b) => b.getAttribute('aria-checked') === 'true',

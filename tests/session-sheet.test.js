@@ -37,7 +37,7 @@ function sheet(cards, daemon = 'omp', touch = false) {
       },
     }),
     modes = ['goal', 'plan', 'plan-into'].map(button),
-    tasks = ['investigate', 'fix', 'act', 'verify', 'simplify'].map(button),
+    tasks = ['investigate', 'fix', 'act'].map(button),
     elements = {
       '#note': { value: '' },
       '#compose-prompt': { value: '', focus: () => focused.push('text'), addEventListener: (type, listener) => (listeners[type] = listener) },
@@ -263,7 +263,7 @@ test('a typed instruction survives a mode or task switch', () => {
   ui.context.openSheet(finding, 'goal', 'act');
   ui.type('Only the staging rule');
   ui.context.setSheetMode('plan');
-  ui.context.setSheetTask('verify');
+  ui.context.setSheetTask('fix');
   assert.equal(ui.elements['#compose-prompt'].value, 'Only the staging rule');
   assert.equal(ui.context.draft(finding).note, 'Only the staging rule');
 });
@@ -274,7 +274,7 @@ test('the sheet offers every mode, and every task but Investigate for a finding 
   const ui = sheet([report, finding]);
   ui.context.openSheet(null, 'goal', 'fix');
   assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
-  assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act', 'verify', 'simplify']);
+  assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act']);
   ui.context.setSheetMode('plan-into');
   assert.equal(ui.elements['#compose-executor-pair'].hidden, false, 'plan into shows the execution model');
   assert.equal(ui.elements['#compose-executor-effort-pair'].hidden, false, 'plan into shows the execution effort');
@@ -283,11 +283,11 @@ test('the sheet offers every mode, and every task but Investigate for a finding 
   assert.equal(ui.elements['#compose-executor-effort-pair'].hidden, true);
 
   ui.context.openSheet(report, 'goal', 'investigate');
-  assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act', 'verify', 'simplify']);
+  assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act']);
 
   ui.context.openSheet(finding, 'goal', 'act', { answers: [{ option: 0 }] });
   assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
-  assert.deepEqual(ui.shownTasks(), ['fix', 'act', 'verify', 'simplify']);
+  assert.deepEqual(ui.shownTasks(), ['fix', 'act']);
   ui.context.setSheetTask('investigate');
   assert.equal(ui.task(), 'act', 'an answered finding falls back to Act');
 });
@@ -361,7 +361,7 @@ test('Clear turns the card sheet back into a plain new session', async () => {
   assert.equal(ui.elements['#compose-session-pair'].hidden, false, 'a plain session picks its own session');
   assert.equal(ui.elements['#compose-prompt'].value, '');
   assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
-  assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act', 'verify', 'simplify']);
+  assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act']);
   assert.equal(ui.mode(), 'plan-into', 'Clear falls back to the unpicked default mode');
   assert.equal(ui.task(), 'fix', 'Clear restores the last plain-session task');
   assert.equal(ui.elements['#compose-executor-pair'].hidden, false, 'Clear leaves Plan into showing the execution model');

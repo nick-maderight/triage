@@ -40,7 +40,7 @@ const checked = (group) => group.find((button) => button.getAttribute('aria-chec
 test('d, A, p, P and c open the session sheet with matching modes and tasks while g refreshes, S opens Settings and v keeps Peek', () => {
   const card = { id: 'card-1', kind: 'plan', title: 'Plan ready: Update tests', source: { pane: '%7' } },
     modeButtons = modes(['goal', 'plan', 'plan-into']),
-    taskButtons = modes(['investigate', 'fix', 'act', 'verify', 'simplify']),
+    taskButtons = modes(['investigate', 'fix', 'act']),
     dialog = { open: false },
     elements = {
       '#peek': { open: false },
@@ -363,7 +363,7 @@ test('finding options open the session sheet and answer with its choices', async
       ],
     },
     modeButtons = modes(['goal', 'plan', 'plan-into']),
-    taskButtons = modes(['investigate', 'fix', 'act', 'verify', 'simplify']),
+    taskButtons = modes(['investigate', 'fix', 'act']),
     dialog = { open: false, close() { this.open = false; } },
     start = { disabled: false },
     hint = { textContent: '' },
@@ -403,8 +403,6 @@ test('finding options open the session sheet and answer with its choices', async
         investigate: { help: 'Investigate help', doing: 'Investigating' },
         fix: { help: 'Fix help', doing: 'Fixing' },
         act: { help: 'Act help', doing: 'Acting' },
-        verify: { help: 'Verify help', doing: 'Verifying' },
-        simplify: { help: 'Simplify help', doing: 'Simplifying' },
       },
       S: state,
       PICKERS: {
