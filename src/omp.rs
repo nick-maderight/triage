@@ -2053,6 +2053,39 @@ pub fn dispatch_audit(transcript: &Path) -> io::Result<DispatchAudit> {
     Ok(audit)
 }
 
+/// Open todo items from the transcript's last todo HUD state, as `status: content (phase)`.
+/// The HUD state is structured JSON, unlike the todo tool's display text.
+pub fn open_todos(transcript: &Path) -> io::Result<Vec<String>> {
+    let mut open = Vec::new();
+    scan_jsonl(transcript, |value| {
+        if value.get("type").and_then(Value::as_str) != Some("custom")
+            || value.get("customType").and_then(Value::as_str) != Some("todo_hud_state")
+        {
+            return true;
+        }
+        let Some(fingerprint) = value.pointer("/data/fingerprint").and_then(Value::as_str) else {
+            return true;
+        };
+        let Ok(phases) = serde_json::from_str::<Value>(fingerprint) else {
+            return true;
+        };
+        open.clear();
+        for phase in phases.as_array().into_iter().flatten() {
+            let name = phase.get("name").and_then(Value::as_str).unwrap_or("");
+            for task in phase.get("tasks").and_then(Value::as_array).into_iter().flatten() {
+                let status = task.get("status").and_then(Value::as_str).unwrap_or("");
+                if status.is_empty() || status == "completed" {
+                    continue;
+                }
+                let content = task.get("content").and_then(Value::as_str).unwrap_or("");
+                open.push(format!("{status}: {content} ({name})"));
+            }
+        }
+        true
+    })?;
+    Ok(open)
+}
+
 fn scan_jsonl(path: &Path, mut visit: impl FnMut(Value) -> bool) -> io::Result<()> {
     let reader = BufReader::new(File::open(path)?);
     for line in reader.lines() {
@@ -2348,6 +2381,42 @@ mod tests {
         assert_eq!(turn_end_of(&[user, tool_use]), Some(TurnEnd::Running));
         assert_eq!(turn_end_of(&[user, blank_stop]), Some(TurnEnd::Running));
         assert_eq!(turn_end_of(&[user, no_reason]), Some(TurnEnd::Running));
+    }
+
+    fn open_todos_of(lines: &[&str]) -> Vec<String> {
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "triage-omp-open-todos-{}-{}.jsonl",
+            std::process::id(),
+            CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::write(&path, lines.join("\n")).unwrap();
+        let open = open_todos(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        open
+    }
+
+    #[test]
+    fn open_todos_reads_the_last_hud_state() {
+        let hud = |fingerprint: &str| {
+            serde_json::json!({
+                "type": "custom",
+                "customType": "todo_hud_state",
+                "data": {"fingerprint": fingerprint},
+            })
+            .to_string()
+        };
+        let first = hud(r#"[{"name":"Build","tasks":[{"content":"Parse","status":"pending"}]}]"#);
+        let last = hud(
+            r#"[{"name":"Build","tasks":[{"content":"Parse","status":"completed"},{"content":"Ship","status":"in_progress"}]},{"name":"QA","tasks":[{"content":"Test","status":"pending"}]}]"#,
+        );
+        assert_eq!(open_todos_of(&[&first]), vec!["pending: Parse (Build)".to_owned()]);
+        assert_eq!(
+            open_todos_of(&[&first, &last]),
+            vec!["in_progress: Ship (Build)".to_owned(), "pending: Test (QA)".to_owned()]
+        );
+        assert!(open_todos_of(&[]).is_empty());
+        assert!(open_todos_of(&[r#"{"type":"custom","customType":"todo_hud_state","data":{"fingerprint":"not json"}}"#]).is_empty());
     }
 
     #[test]
