@@ -239,6 +239,7 @@ fn state_with(db: Db, launch: crate::cards::Launch) -> Arc<AppState> {
         jcode: Mutex::default(),
         launch,
         allowed_hosts: Vec::new(),
+        pinned_models: Vec::new(),
     })
 }
 
@@ -939,6 +940,54 @@ async fn models_name_the_most_used_models_the_catalog_still_lists() {
         json["top"],
         serde_json::json!([crate::cards::EXECUTION_ROUTE]),
         "the default has its own button, a dropped model has none and another engine's models stay out"
+    );
+}
+
+#[tokio::test]
+async fn models_put_the_pinned_models_first_then_the_most_used_up_to_four() {
+    let directory = TestDir::new("triage-models-pinned");
+    std::fs::write(
+        directory.0.join("models.patch.json"),
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner-ok","name":"Planner ok","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/planner-top","name":"Planner top","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/opus","name":"Opus","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/sonnet","name":"Sonnet","reasoningEfforts":{"xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"high":"high"}}]}}}}]"#,
+    )
+    .unwrap();
+    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+    let now = crate::events::now_ms();
+    // The execution route ties Opus on count and loses on recency.
+    for (selector, at) in [
+        ("magpie-planner/group/sonnet", now),
+        ("magpie-planner/group/sonnet", now),
+        ("magpie-planner/group/planner-top", now),
+        (crate::cards::EXECUTION_ROUTE, now - 1_000),
+        ("magpie-planner/group/opus", now),
+    ] {
+        db.record_model_use("dsh", selector, at).unwrap();
+    }
+    let launch = crate::cards::Launch { dsh_route_dir: Some(directory.0.clone()), ..crate::cards::Launch::default() };
+    let state = Arc::new(AppState {
+        pinned_models: vec![
+            "magpie-planner/group/planner-top".to_owned(),
+            crate::cards::PLANNER_ROUTE.to_owned(),
+            "magpie/group/planner-top".to_owned(),
+        ],
+        ..Arc::into_inner(state_with(db, launch)).unwrap()
+    });
+    let response = super::models(
+        axum::extract::State(state),
+        axum::extract::Query(super::ModelsQuery { engine: Some("dsh".to_owned()) }),
+    )
+    .await;
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        json["top"],
+        serde_json::json!([
+            "magpie-planner/group/planner-top",
+            crate::cards::PLANNER_ROUTE,
+            "magpie-planner/group/sonnet",
+            "magpie-planner/group/opus",
+        ]),
+        "pins this catalog lists lead in flag order, the default included, then use fills to four"
     );
 }
 
@@ -3330,6 +3379,7 @@ async fn poll_broadcasts_when_deferred_card_becomes_due() {
         jcode: Mutex::default(),
         launch: crate::cards::Launch::default(),
         allowed_hosts: Vec::new(),
+        pinned_models: Vec::new(),
     });
     let server = tokio::spawn(super::serve(state.clone(), "127.0.0.1:0".parse().unwrap()));
     assert!(
@@ -3366,6 +3416,7 @@ async fn poll_broadcasts_a_card_written_outside_a_request() {
         jcode: Mutex::default(),
         launch: crate::cards::Launch::default(),
         allowed_hosts: Vec::new(),
+        pinned_models: Vec::new(),
     });
     let server = tokio::spawn(super::serve(state.clone(), "127.0.0.1:0".parse().unwrap()));
     assert!(
