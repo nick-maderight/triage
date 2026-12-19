@@ -91,6 +91,29 @@ test('Model draws the most used models, each under its shorter name', () => {
   assert.equal(ui.field.attrs['data-quick'], true);
 });
 
+test('buttons that would read alike keep their providers', () => {
+  const ui = quick({
+    'compose-model': {
+      fallback: 'plan role',
+      data: {
+        default: 'magpie/group/claude-fable-5-2',
+        top: ['magpie/group/planner-top', 'magpie/group/claude-fable-5-2', 'amazon-bedrock/global.anthropic.claude-fable-5-2'],
+      },
+      options: [
+        { value: 'magpie/group/planner-top', label: 'Planner top (magpie)' },
+        { value: 'magpie/group/claude-fable-5-2', label: 'Claude Fable 5.2 (magpie)' },
+        { value: 'amazon-bedrock/global.anthropic.claude-fable-5-2', label: 'Claude Fable 5.2 (Global)' },
+      ],
+    },
+  });
+  ui.context.showQuick('compose-model', '', ui.field);
+  assert.deepEqual(ui.model.children.map((b) => b.text), [
+    'Planner top',
+    'Claude Fable 5.2 (magpie)',
+    'Claude Fable 5.2 (Global)',
+  ]);
+});
+
 test('a picked model checks its own button', () => {
   const ui = quick({
     'compose-model': {

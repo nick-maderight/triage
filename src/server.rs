@@ -1163,15 +1163,13 @@ fn load_models() -> (Vec<Model>, bool) {
     (roles.into_iter().chain(catalog).collect(), true)
 }
 
-/// How many models the sheets put on buttons beside Default.
+/// How many models the sheets put on buttons beside the model search.
 const TOP_MODELS: usize = 4;
 
 /// The models for the buttons beside a sheet's model search. The `--top-model` pins come first
-/// in flag order, the default among them when pinned. The models launches named most fill the
-/// rest, apart from the default, which has its own button. A model the catalog does not list
-/// gets no button.
-fn top_models(pinned: &[String], used: Vec<String>, default: Option<&str>, listed: impl Fn(&str) -> bool) -> Vec<String> {
-    let used = used.into_iter().filter(|selector| Some(selector.as_str()) != default);
+/// in flag order. The models launches named most fill the rest. A default that no pin names
+/// earns a button by use like any other model. A model the catalog does not list gets no button.
+fn top_models(pinned: &[String], used: Vec<String>, listed: impl Fn(&str) -> bool) -> Vec<String> {
     let mut top: Vec<String> = Vec::with_capacity(TOP_MODELS);
     for selector in pinned.iter().cloned().chain(used) {
         if top.len() == TOP_MODELS {
@@ -1262,7 +1260,7 @@ async fn models(
             "goal_default_thinking": level_of(&executor, flag, crate::cards::EXECUTION_EFFORT),
             "default_executor": executor,
             "default_executor_thinking": level_of(&executor, flag, crate::cards::EXECUTION_EFFORT),
-            "top": top_models(&state.pinned_models, used, Some(planner.as_str()), |selector| rows.iter().any(|row| row.selector == selector)),
+            "top": top_models(&state.pinned_models, used, |selector| rows.iter().any(|row| row.selector == selector)),
         });
         return axum::Json(body).into_response();
     }
@@ -1284,7 +1282,7 @@ async fn models(
             "default": default,
             "default_thinking": default_thinking,
             "default_executor": null,
-            "top": top_models(&state.pinned_models, used, default, |selector| models.iter().any(|model| model.selector == selector)),
+            "top": top_models(&state.pinned_models, used, |selector| models.iter().any(|model| model.selector == selector)),
         })
     } else {
         let catalog = MODELS.try_read().map(|slot| slot.clone()).unwrap_or_default();
@@ -1297,7 +1295,7 @@ async fn models(
             "default": default,
             "default_thinking": default_thinking,
             "default_executor": state.launch.omp_executor(),
-            "top": top_models(&state.pinned_models, used, default, |selector| catalog.models.iter().any(|model| model.selector == selector)),
+            "top": top_models(&state.pinned_models, used, |selector| catalog.models.iter().any(|model| model.selector == selector)),
         })
     };
     axum::Json(body).into_response()

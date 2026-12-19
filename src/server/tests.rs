@@ -936,8 +936,8 @@ async fn models_name_the_most_used_models_the_catalog_still_lists() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(
         json["top"],
-        serde_json::json!([crate::cards::EXECUTION_ROUTE]),
-        "the default has its own button, a dropped model has none and another engine's models stay out"
+        serde_json::json!([crate::cards::EXECUTION_ROUTE, crate::cards::PLANNER_ROUTE]),
+        "use ranks the default like any model, a dropped model has no button and another engine's models stay out"
     );
 }
 
