@@ -5830,6 +5830,78 @@ fn plan_approval_selects_execution_model_before_enter() {
 
 #[cfg(unix)]
 #[test]
+fn plan_approval_without_a_role_moves_to_the_daemon_executor_the_review_offers() {
+    const NAME: &str = "plan_approval_without_a_role_moves_to_the_daemon_executor_the_review_offers";
+    if let Some(root) = child_root(NAME) {
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let pane = pane(&root, "%12", "/dev/pts/12", "π > session");
+        let screens = root.join("tmux-screens");
+        fs::create_dir_all(&screens).unwrap();
+        let review = |track: &str| {
+            format!("╭─ Plan Review ─╮\n│ continue with ◂ {track} ▸\n│ ↑/↓ select · ⏎ confirm · ←/→ model\n")
+        };
+        // Each approval starts on `default`. The review screen for it is read back after one arrow.
+        for (index, track) in [
+            "smol ◀ default ▶ slow",
+            "smol ┆ default ◀ slow ▶",
+            "smol ◀ default ▶ slow",
+            "◀ smol ▶ default ┆ slow",
+            "smol ◀ default ▶ slow",
+            "◀ smol ▶ default ┆ slow",
+        ]
+        .iter()
+        .enumerate()
+        {
+            fs::write(screens.join(index.to_string()), review(track)).unwrap();
+        }
+        let approved_on = |index: usize, launch: Launch| {
+            let card = plan_card(&pane, index);
+            db.insert_card(&card).unwrap();
+            answer(&db, &card, &answer_req(0, None), &launch, None).unwrap();
+            current_swipe(&db, &card.id).text
+        };
+        let daemon = |engine: Engine, executor: &str| Launch {
+            engine,
+            executor: Some(executor.to_owned()),
+            ..Launch::default()
+        };
+        assert_eq!(
+            approved_on(0, daemon(Engine::Ompsdk, "@slow")).as_deref(),
+            Some("@slow"),
+            "the daemon's executor is a role the review offers"
+        );
+        assert_eq!(
+            approved_on(1, daemon(Engine::Omp, "@execution")).as_deref(),
+            Some("@smol"),
+            "a role the review does not offer leaves the smol role"
+        );
+        assert_eq!(
+            approved_on(2, daemon(Engine::Dsh, "@slow")).as_deref(),
+            Some("@smol"),
+            "a dsh daemon names dsh routes, which an omp review cannot run"
+        );
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap();
+        assert_eq!(
+            keys.lines().collect::<Vec<_>>(),
+            [
+                "send-keys -t %12 Right",
+                "send-keys -t %12 Enter",
+                "send-keys -t %12 Left",
+                "send-keys -t %12 Enter",
+                "send-keys -t %12 Left",
+                "send-keys -t %12 Enter",
+            ]
+        );
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(NAME, scratch.path(), Some(scratch.path()), Some(&bin));
+}
+
+#[cfg(unix)]
+#[test]
 fn close_kills_source_pane_and_failed_kill_keeps_card_queued() {
     if let Some(root) = child_root("close_kills_source_pane_and_failed_kill_keeps_card_queued") {
         let db = Db::open(&root.join("triage.db")).unwrap();
@@ -9173,6 +9245,36 @@ fn ompsdk_plan_into_without_an_executor_approves_on_the_daemon_executor() {
             && m["params"]["value"] == "anthropic/claude-smol")
             .is_some()
     );
+}
+
+#[test]
+fn ompsdk_plan_approval_without_a_model_runs_on_the_daemon_executor() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = Launch {
+        executor: Some("anthropic/claude-smol".to_owned()),
+        ..ompsdk_launch(&fake)
+    };
+    let brief = ompsdk_brief(scratch.path(), "SCENARIO-plan.md", "Plan the change");
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, Start::Plan, None, "Plan it").unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("plan:ompsdk:sid-1:plan-1").unwrap().is_some()
+    });
+    let (card, _) = db.card("plan:ompsdk:sid-1:plan-1").unwrap().unwrap();
+    let approve = AnswerReq { option: Some(0), ..AnswerReq::default() };
+    answer(&db, &card, &approve, &launch, None).unwrap();
+    wait_for(&fake, |m| m["id"] == "plan-1" && m.get("result").is_some());
+    assert!(
+        fake.find(|m| m["method"] == "session/set_config_option"
+            && m["params"]["configId"] == "model"
+            && m["params"]["value"] == "anthropic/claude-smol")
+            .is_some(),
+        "Approve runs the plan on the daemon's executor"
+    );
+    assert_eq!(current_swipe(&db, &card.id).text.as_deref(), Some("anthropic/claude-smol"));
 }
 
 #[test]

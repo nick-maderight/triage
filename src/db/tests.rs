@@ -921,3 +921,16 @@ fn queue_reads_skip_handled_cards_without_parsing_them() {
     assert_eq!(ids(db.unresolved_cards_for_pane("%1").unwrap()), ["open"]);
     assert_eq!(ids(db.cards_for_exited_pane("%1").unwrap()), ["open"]);
 }
+
+#[test]
+fn top_models_rank_a_space_by_use_then_recency_inside_the_window() {
+    let db = db();
+    let day = 24 * 60 * 60 * 1000;
+    let now = 100 * day;
+    for (selector, age_days) in [("@old", 40), ("@early", 5), ("@twice", 3), ("@twice", 2), ("@late", 1)] {
+        db.record_model_use("omp", selector, now - age_days * day).unwrap();
+    }
+    db.record_model_use("dsh", "route/a", now).unwrap();
+    assert_eq!(db.top_models("omp", now).unwrap(), ["@twice", "@late", "@early"]);
+    assert_eq!(db.top_models("dsh", now).unwrap(), ["route/a"]);
+}

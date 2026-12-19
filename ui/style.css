@@ -1323,7 +1323,8 @@ dialog.sheet[open] {
 }
 .compose label,
 #compose-mode-label,
-#compose-task-label {
+#compose-task-label,
+#compose-engine-label {
   font-size: 13px;
   font-weight: 500;
 }
@@ -1427,7 +1428,7 @@ dialog.modal[open]:has(.compose) {
 }
 /* The session sheet prints each option's key, as the Emacs launch sheet does. Mode and Task
    show their buttons' keys only while the group holds focus. */
-:is(.compose label, #compose-mode-label, #compose-task-label, .seg) > .hint {
+:is(.compose label, #compose-mode-label, #compose-task-label, #compose-engine-label, .seg) > .hint {
   height: 18px;
   min-width: 18px;
   margin-left: 6px;
@@ -1469,8 +1470,39 @@ dialog.modal[open]:has(.compose) {
   margin: 0;
   font-weight: 400;
 }
-.picker-field[data-default] .opt-label {
+.picker-field:is([data-default], [data-quick]) .opt-label {
   color: var(--muted);
+}
+/* Engine and Model keep their usual choices on buttons. Each row holds its label beside the buttons. Model ends its row with the search. */
+.compose-grid .pair.quick-pair {
+  grid-column: 1 / -1;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.quick-row {
+  display: flex;
+  gap: 6px;
+}
+.quick-row .segmented {
+  display: flex;
+}
+/* A long model name gives way before the row does. Default keeps its width. */
+.quick-row .seg {
+  flex: 0 1 auto;
+  max-width: 10em;
+  padding-inline: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quick-row .seg:first-child {
+  flex-shrink: 0;
+}
+.quick-row .picker-field {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 45%;
 }
 dialog.picker {
   inset: auto;
@@ -2088,15 +2120,24 @@ dialog.picker::backdrop {
     align-items: center;
     gap: 8px;
   }
-  /* The buttons name the mode and the task. Because the mode's help says whether a plan waits for review, it stays. */
+  /* The buttons name the mode, the task, the engine and the model. Because the mode's help says whether a plan waits for review, it stays. The Model search shows only its arrow until it holds a model. */
   #compose-mode-label,
-  #compose-task-label {
+  #compose-task-label,
+  #compose-engine-label,
+  #compose-model-label,
+  .quick-row .picker-field[data-quick] .picker-value {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+  .compose-grid .pair.quick-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .quick-row .picker-field[data-quick]::after {
+    right: calc(50% - 4px);
   }
   #compose-task-help {
     display: none;
@@ -2311,6 +2352,11 @@ dialog.picker::backdrop {
   }
   .compose-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .compose-grid .pair.quick-pair {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 6px;
   }
   .compose-actions {
     margin: auto 0 0;

@@ -1,0 +1,118 @@
+// The session sheet keeps Engine and Model choices on buttons. These tests hold which buttons
+// it draws, which one it checks and what the search field shows beside them.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const app = fs.readFileSync(path.join(__dirname, '..', 'ui', 'app.js'), 'utf8');
+const functionSource = (name) => {
+  const source = app.match(new RegExp(`^  function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^  \\}`, 'm'))?.[0];
+  assert.ok(source, `app.js defines ${name}`);
+  return source;
+};
+
+function quick(pickers) {
+  const node = (attrs, kids) => ({ attrs, text: kids.map((kid) => kid.text ?? kid).join('') }),
+    button = (value) => ({
+      dataset: { value },
+      attrs: {},
+      tabIndex: -1,
+      setAttribute(name, next) {
+        this.attrs[name] = next;
+      },
+    }),
+    engine = { children: ['omp', 'ompsdk', 'jcode', 'dsh'].map(button) },
+    model = {
+      children: [],
+      replaceChildren(...kids) {
+        this.children = kids;
+      },
+    },
+    field = {
+      attrs: {},
+      shown: null,
+      toggleAttribute(name, on) {
+        this.attrs[name] = on;
+      },
+      replaceChildren(kid) {
+        this.shown = kid.text;
+      },
+    },
+    context = vm.createContext({
+      PICKERS: pickers,
+      $: (selector) => ({ '#compose-engine-quick': engine, '#compose-model-quick': model })[selector] || null,
+      h: (_tag, attrs, ...kids) => node(attrs, kids),
+      el: (_tag, cls, ...kids) => node({ class: cls }, kids),
+    });
+  vm.runInContext(
+    `${functionSource('selectSegment')}\n${functionSource('showQuick')}\nglobalThis.showQuick = showQuick;`,
+    context,
+  );
+  return { context, engine, model, field };
+}
+
+test('a blank Engine checks the daemon engine and a picked engine checks its own button', () => {
+  const ui = quick({ 'compose-engine': { fallback: 'ompsdk' } }),
+    checked = () =>
+      ui.engine.children.filter((b) => b.attrs['aria-checked'] === 'true').map((b) => b.dataset.value);
+  ui.context.showQuick('compose-engine', '', ui.field);
+  assert.deepEqual(checked(), ['ompsdk']);
+  ui.context.showQuick('compose-engine', 'dsh', ui.field);
+  assert.deepEqual(checked(), ['dsh']);
+});
+
+test('Model draws Default and the most used models, each under its shorter name', () => {
+  const ui = quick({
+    'compose-model': {
+      fallback: 'plan role',
+      data: { top: ['@opus', 'route/planner-long'] },
+      options: [
+        { value: '@opus', label: 'opus role (provider/opus)' },
+        { value: 'route/planner-long', label: 'Planner' },
+      ],
+    },
+  });
+  ui.context.showQuick('compose-model', '@opus', ui.field);
+  assert.deepEqual(ui.model.children.map((b) => b.text), ['Default', '@opus', 'Planner']);
+  assert.deepEqual(ui.model.children.map((b) => b.attrs['aria-checked']), ['false', 'true', 'false']);
+  assert.equal(ui.model.children[0].attrs.title, 'plan role', 'Default names the model it stands for');
+  assert.equal(ui.field.shown, 'Search', 'a model on a button leaves the field to the search');
+  assert.equal(ui.field.attrs['data-quick'], true);
+});
+
+test('a searched model that has no button stays in the field', () => {
+  const ui = quick({ 'compose-model': { fallback: 'plan role', data: { top: ['@opus'] }, options: [] } });
+  ui.field.shown = 'Beta Two';
+  ui.context.showQuick('compose-model', 'fixture/beta-2', ui.field);
+  assert.ok(ui.model.children.every((b) => b.attrs['aria-checked'] === 'false'));
+  assert.equal(ui.field.shown, 'Beta Two');
+  assert.equal(ui.field.attrs['data-quick'], false);
+});
+
+test('a catalog that names no most used models draws Default alone', () => {
+  const ui = quick({ 'compose-model': { fallback: 'plan role', data: null, options: [] } });
+  ui.context.showQuick('compose-model', '', ui.field);
+  assert.deepEqual(ui.model.children.map((b) => b.text), ['Default']);
+  assert.equal(ui.model.children[0].attrs['aria-checked'], 'true');
+});
+
+test('the plan card Default names the daemon executor, else the omp smol role', () => {
+  const pickers = { 'plan-executor': { options: [], fallback: '' } },
+    context = vm.createContext({ PICKERS: pickers });
+  vm.runInContext(
+    `${functionSource('rowLabel')}\n${functionSource('planExecutorLabels')}\nglobalThis.planExecutorLabels = planExecutorLabels;`,
+    context,
+  );
+  context.planExecutorLabels('omp');
+  assert.equal(pickers['plan-executor'].fallback, 'omp smol role');
+  pickers['plan-executor'].data = {
+    default_executor: '@execution',
+    models: [{ selector: '@execution', name: 'execution role' }],
+  };
+  context.planExecutorLabels('omp');
+  assert.equal(pickers['plan-executor'].fallback, 'execution role');
+  context.planExecutorLabels('ompsdk');
+  assert.equal(pickers['plan-executor'].fallback, 'omp smol role', 'another engine drops the old catalog');
+});

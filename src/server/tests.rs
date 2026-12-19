@@ -391,8 +391,13 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         image: None,
     };
     let response =
-        super::start_session(axum::extract::State(daemon_state), axum::Json(request)).await;
+        super::start_session(axum::extract::State(daemon_state.clone()), axum::Json(request)).await;
     assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        daemon_state.db.top_models("omp", crate::events::now_ms()).unwrap(),
+        ["provider/chosen"],
+        "a launch counts the model its request names and never the daemon's own"
+    );
     let launch = last_launch();
     assert!(
         launch.contains("-t bill:")
@@ -901,6 +906,58 @@ async fn models_take_a_dsh_daemon_flag_only_when_the_catalog_lists_it() {
     assert_eq!(json["default_thinking"], "low");
     assert_eq!(json["default_executor"], crate::cards::EXECUTION_ROUTE, "an omp role is not a dsh row");
     assert_eq!(json["default_executor_thinking"], "low", "the flag applies to the executor row too, which lists it");
+}
+
+#[tokio::test]
+async fn models_name_the_most_used_models_the_catalog_still_lists() {
+    let directory = TestDir::new("triage-models-top");
+    std::fs::write(
+        directory.0.join("models.patch.json"),
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner-ok","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
+    )
+    .unwrap();
+    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+    let now = crate::events::now_ms();
+    for selector in [
+        crate::cards::EXECUTION_ROUTE,
+        crate::cards::EXECUTION_ROUTE,
+        crate::cards::PLANNER_ROUTE,
+        "magpie-gone/group/gone",
+    ] {
+        db.record_model_use("dsh", selector, now).unwrap();
+    }
+    db.record_model_use("omp", "@opus", now).unwrap();
+    let launch = crate::cards::Launch { dsh_route_dir: Some(directory.0.clone()), ..crate::cards::Launch::default() };
+    let response = super::models(
+        axum::extract::State(state_with(db, launch)),
+        axum::extract::Query(super::ModelsQuery { engine: Some("dsh".to_owned()) }),
+    )
+    .await;
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        json["top"],
+        serde_json::json!([crate::cards::EXECUTION_ROUTE]),
+        "the default has its own button, a dropped model has none and another engine's models stay out"
+    );
+}
+
+#[tokio::test]
+async fn omp_models_leave_out_a_dsh_daemon_executor() {
+    let launch = crate::cards::Launch {
+        engine: crate::cards::Engine::Dsh,
+        executor: Some(crate::cards::EXECUTION_ROUTE.to_owned()),
+        ..crate::cards::Launch::default()
+    };
+    let response = super::models(
+        axum::extract::State(state_with(Db::open(Path::new(":memory:")).unwrap(), launch)),
+        axum::extract::Query(super::ModelsQuery { engine: Some("omp".to_owned()) }),
+    )
+    .await;
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(json["default_executor"].is_null(), "a dsh route is not an omp selector");
+    assert_eq!(json["top"], serde_json::json!([]));
 }
 
 #[tokio::test]
