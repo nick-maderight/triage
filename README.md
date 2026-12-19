@@ -346,7 +346,25 @@ Triage reads omp's plan proposals and its Plan Review screen, and an omp update 
 
 The Emacs client lives in `emacs/`. With Emacs 30.1 or newer and dependencies under `ELPACA` listed in `emacs/Makefile` under `DEPS`, run `make -C emacs check`. Run `cargo build` first for daemon-backed ERT tests. Set `TRIAGE_BIN` to the absolute daemon path when needed.
 
-To load changed Emacs files into a running Emacs, run `make -C emacs compile` and then `emacsclient --eval '(triage-reload)'`. A plain `load` keeps each Triage keymap as Emacs first defined it. A new key then stays unbound until Emacs restarts. A deploy that changes `emacs/` also runs `deploy/emacs-client.sh`, which copies the client into the directory Emacs loads, then reloads every Emacs that uses the daemon. The deck warns until each one has loaded the same commit.
+To load changed Emacs files into a running Emacs, run `make -C emacs compile` and then `emacsclient --eval '(triage-reload)'`. A plain `load` keeps each Triage keymap as Emacs first defined it. A new key then stays unbound until Emacs restarts.
+
+### Deploying the daemon and the Emacs client
+
+Every daemon deploy, even one that changed nothing under `emacs/`, runs `deploy/emacs-client.sh` from a worktree at the commit you built. It copies the client into the directory Emacs loads and removes `*.elc` there. Never copy single files by hand, because the daemon hashes all of them. `AGENTS.md` makes this step a requirement for every deploy.
+
+Then reload every Emacs that uses the daemon, and check the hashes.
+
+```sh
+emacsclient --socket-name=$HOME/.emacs.d/server/default --eval '(progn (triage-reload) (triage-queue-refresh))'
+ssh -o BatchMode=yes magicbook 'PATH=/opt/homebrew/bin:$PATH emacsclient -a false -e "(progn (triage-reload) (triage-queue-refresh))"'
+curl -s http://127.0.0.1:7340/v1/queue | jq -r .emacs
+emacsclient --socket-name=$HOME/.emacs.d/server/default --eval '(list triage-api-client-sha triage-queue-client-stale)'
+ssh -o BatchMode=yes magicbook 'PATH=/opt/homebrew/bin:$PATH emacsclient -a false -e "(list triage-api-client-sha triage-queue-client-stale)"'
+```
+
+Syncthing carries the directory to the Mac. If its files lag, run `scp -p ~/Documents/projects/triage/emacs/*.el magicbook:Documents/projects/triage/emacs/` first. The daemon's hash, the Fedora hash and the Mac hash must be the same value, and both stale flags must be `nil`. Put those three hashes in your worklog entry.
+
+When the deck already warns, start at the reload. If the hashes still differ after it, the directory holds the wrong commit. Find the commit the daemon was built from, usually `origin/master`, and run `deploy/emacs-client.sh` from there. The deck warns until each Emacs has loaded the same commit.
 
 ## License
 MIT. See `LICENSE`. The bundled Geist and Geist Mono fonts in `ui/fonts/` are under the SIL Open Font License 1.1, in `ui/fonts/OFL.txt`.
