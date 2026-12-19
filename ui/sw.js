@@ -1,4 +1,4 @@
-const VERSION = 'triage-shell-v50';
+const VERSION = 'triage-shell-v51';
 const SHELL = [
   '/',
   '/style.css',

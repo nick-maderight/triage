@@ -1485,7 +1485,7 @@ dialog.modal[open]:has(.compose) {
   align-items: flex-start;
   gap: 6px;
 }
-/* The Model buttons share the row evenly, Default included, and wrap to a second line before a name gets cut. */
+/* The Model buttons share the row evenly and wrap to a second line before a name gets cut. A name wraps inside its button, which keeps models that differ only by provider apart. */
 .quick-row .segmented {
   flex: 1 1 0;
   min-width: 0;
@@ -1494,9 +1494,7 @@ dialog.modal[open]:has(.compose) {
 }
 .quick-row .seg {
   padding-inline: 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 /* The search lines up with the first line of buttons, inside the group's 3px padding. */
 .quick-row .picker-field {
