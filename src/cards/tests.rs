@@ -3613,7 +3613,7 @@ fn info_card_waits_for_final_reply_on_disk() {
         fs::write(root.join("tmux-waiting"), b"").unwrap();
         let transcript = root.join("transcript.jsonl");
         let narration = assistant_entry("t1", "toolUse", Some("Dumping rows now."), None);
-        write_transcript(&root, "/dev/pts/12", &transcript, &[narration.clone()]);
+        write_transcript(&root, "/dev/pts/12", &transcript, std::slice::from_ref(&narration));
         let db = Db::open(&root.join("triage.db")).unwrap();
         let mut tracker = Tracker::default();
         let mid_turn = tracker.tick(&db).written;
@@ -8362,7 +8362,7 @@ fn startup_death_without_a_busy_log_is_forgotten() {
 
         assert_eq!(tracker.tick(&db).written, 0);
         assert!(
-            tracker.startup.get(command).is_none(),
+            !tracker.startup.contains_key(command),
             "another crash is not repeated"
         );
         assert!(!root.join("tmux-new-window-count").exists());
@@ -8403,7 +8403,7 @@ fn startup_retries_stop_with_a_card() {
                 .as_deref()
                 .is_some_and(|body| body.contains(command))
         );
-        assert!(tracker.startup.get(command).is_none(), "no fifth attempt");
+        assert!(!tracker.startup.contains_key(command), "no fifth attempt");
         assert!(!root.join("tmux-new-window-count").exists());
         return;
     }
@@ -8435,7 +8435,7 @@ fn startup_launch_that_wrote_a_session_is_not_repeated() {
 
         assert_eq!(tracker.tick(&db).written, 0);
         assert!(
-            tracker.startup.get(command).is_none(),
+            !tracker.startup.contains_key(command),
             "a session owns the exit"
         );
         assert!(!root.join("tmux-new-window-count").exists());
@@ -9322,7 +9322,7 @@ fn ompsdk_brief_into_a_session_that_ran_plans_on_the_launch_model() {
     };
     let prompt = turn
         .iter()
-        .position(|m| briefed(m))
+        .position(briefed)
         .expect("the next brief was never prompted");
     for (config, value) in [("mode", "plan"), ("model", "openai/gpt-x"), ("thinking", "high")] {
         assert!(

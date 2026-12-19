@@ -349,8 +349,7 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         std::fs::read_to_string(&args)
             .unwrap()
             .lines()
-            .filter(|line| line.starts_with("new-window"))
-            .last()
+            .rfind(|line| line.starts_with("new-window"))
             .unwrap()
             .to_owned()
     };
@@ -590,8 +589,7 @@ async fn new_session_expands_a_tilde_directory_and_refuses_a_relative_one() {
     let launch = std::fs::read_to_string(&args)
         .unwrap()
         .lines()
-        .filter(|line| line.starts_with("new-window"))
-        .last()
+        .rfind(|line| line.starts_with("new-window"))
         .unwrap()
         .to_owned();
     let home = std::env::var("HOME").unwrap();
@@ -3700,6 +3698,7 @@ async fn history_count_and_rows_use_one_snapshot() {
 #[tokio::test]
 async fn models_answers_immediately_while_the_first_load_runs() {
     let _load_in_flight = super::MODELS.write().unwrap();
+    drop(_load_in_flight);
     let response = tokio::time::timeout(
         Duration::from_secs(1),
         super::models(

@@ -90,7 +90,7 @@ pub fn catalog(route_dir: &std::path::Path) -> Result<Vec<DshModel>, String> {
 }
 
 /// A dsh choice for one phase. Effort None leaves dsh's default for the model in place.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PhaseChoice {
     pub selector: String,
     pub provider: String,
@@ -99,7 +99,7 @@ pub struct PhaseChoice {
 }
 
 /// The choices a dsh launch makes. Goal has one session, the executor. Plan into adds a planner.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Choices {
     pub planner: Option<PhaseChoice>,
     pub executor: PhaseChoice,
@@ -353,7 +353,8 @@ pub enum Delivery {
     /// The turn ended. Its stop reason is recorded beside this state.
     Ended,
     /// A restart found the prompt in `Sent` with no terminal result. The turn may have run, and
-    /// nothing repeats it. Only an explicit resume on the named SID may continue the work.
+    /// the same prompt never goes out again. The run continues in its saved session with a new
+    /// prompt, or posts a card when the launch saved too little to resume.
     Interrupted,
 }
 
@@ -387,6 +388,15 @@ pub struct Session {
     /// Where the phase's prompt stands. A restart reads this before writing anything.
     pub delivery: Option<Delivery>,
     pub stop_reason: Option<String>,
+    /// Whether the task keeps its executor read-only.
+    #[serde(default)]
+    pub read_only: bool,
+    /// The model choices the launch resolved. A resume needs them to pick the phase.
+    #[serde(default)]
+    pub choices: Option<Choices>,
+    /// How many times a restart has resumed this run.
+    #[serde(default)]
+    pub resumes: u32,
 }
 
 impl Session {
@@ -394,6 +404,30 @@ impl Session {
     pub fn uri(sid: &str) -> String {
         format!("dsh://session/{sid}")
     }
+
+    /// Whether a restart may continue this run. It needs the brief and choices the launch saved,
+    /// a session to reopen, and a resume count under the limit.
+    fn resumable(&self) -> bool {
+        self.sid.is_some() && self.brief.is_some() && self.choices.is_some() && self.resumes < MAX_RESUMES
+    }
+
+    /// A planner that finished its plan before the executor started. A restart in that window
+    /// leaves the plan saved and no executor to run it.
+    fn awaits_handoff(&self) -> bool {
+        self.phase == Some(Phase::Planner) && self.delivery == Some(Delivery::Ended) && self.plan.is_some() && self.executor_sid.is_none()
+    }
+}
+
+/// The most times restarts resume one run. A run that keeps getting cut off posts a card at
+/// the limit and does not start again.
+pub const MAX_RESUMES: u32 = 3;
+
+/// Every read and write of the state file in this process takes this lock. A read then never
+/// sees a file another run is still writing, and `save_run` keeps its read and write together.
+static STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn locked() -> std::sync::MutexGuard<'static, ()> {
+    STATE.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 /// The durable records, kept in a private JSON file beside the database.
@@ -412,6 +446,11 @@ impl Store {
     /// Read the state beside `db_path`. A missing file is a first run. Unreadable or corrupt
     /// content fails, because those bytes are the only record of what a prompt already did.
     pub fn load(db_path: &std::path::Path) -> Result<Self, String> {
+        let _held = locked();
+        Self::read(db_path)
+    }
+
+    fn read(db_path: &std::path::Path) -> Result<Self, String> {
         let path = Self::path_for(db_path);
         match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
@@ -423,6 +462,26 @@ impl Store {
 
     /// Write the state beside `db_path`. The file names paths and SIDs. It is private.
     pub fn save(&self, db_path: &std::path::Path) -> Result<(), String> {
+        let _held = locked();
+        self.write(db_path)
+    }
+
+    /// Save the record of one run and leave every other record as the file holds it. Each run
+    /// works on its own copy of the state. A whole-file save from a stale copy would roll back
+    /// the runs that moved on since the copy was read.
+    pub fn save_run(&self, db_path: &std::path::Path, run: &str) -> Result<(), String> {
+        let _held = locked();
+        let mut disk = Self::read(db_path)?;
+        if let Some(mine) = self.find(run) {
+            match disk.sessions.iter_mut().find(|known| known.run == run) {
+                Some(slot) => *slot = mine.clone(),
+                None => disk.sessions.push(mine.clone()),
+            }
+        }
+        disk.write(db_path)
+    }
+
+    fn write(&self, db_path: &std::path::Path) -> Result<(), String> {
         let path = Self::path_for(db_path);
         let text = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
         let mut options = std::fs::OpenOptions::new();
@@ -453,37 +512,44 @@ impl Store {
         &mut self.sessions[last]
     }
 
-    /// Mark every run a restart left in `Sent` as interrupted. Nothing is sent again. One daemon
-    /// owns a database, so a `Sent` record at startup belongs to a turn that will never finish.
-    pub fn recover(&mut self) -> usize {
-        let mut marked = 0;
+    /// Mark every run a restart cut off as interrupted and return those runs. A run is cut off
+    /// when its prompt is in `Sent`, or when its planner finished and no executor started. One
+    /// daemon owns a database, so such a record at startup belongs to a turn that will never finish.
+    pub fn recover(&mut self) -> Vec<Session> {
+        let mut cut = Vec::new();
         for session in &mut self.sessions {
-            if session.delivery == Some(Delivery::Sent) {
+            if session.delivery == Some(Delivery::Sent) || session.awaits_handoff() {
                 session.delivery = Some(Delivery::Interrupted);
                 session.stop_reason = Some("interrupted".to_owned());
-                marked += 1;
+                cut.push(session.clone());
             }
         }
-        marked
+        cut
     }
 }
 
-/// Recover the dsh record after a restart. A run left in `Sent` is marked interrupted, and the
-/// count returned is how many were. Each one posts a card that keeps the cut turn in the inbox.
-/// A missing record is a first run and marks nothing.
-pub fn recover(db_path: &std::path::Path) -> Result<usize, String> {
+/// Recover the dsh record after a restart and return how many cut runs it found. A run whose
+/// launch saved what a resume needs continues at once on its own thread, in its saved session,
+/// with a prompt that says what the restart did. Every other run posts a card that keeps the
+/// cut turn in the inbox. A missing record is a first run and marks no run.
+pub fn recover(db_path: &std::path::Path, dsh_bin: &std::path::Path, route_dir: Option<&std::path::Path>) -> Result<usize, String> {
     let mut store = Store::load(db_path)?;
-    let cut: Vec<Session> = store
-        .sessions
-        .iter()
-        .filter(|session| session.delivery == Some(Delivery::Sent))
-        .cloned()
-        .collect();
-    let marked = store.recover();
+    let cut = store.recover();
+    let marked = cut.len();
+    let (resume, post): (Vec<Session>, Vec<Session>) = cut.into_iter().partition(|session| route_dir.is_some() && session.resumable());
+    for session in &resume {
+        store.entry(&session.run).resumes += 1;
+    }
     if marked > 0 {
         store.save(db_path)?;
     }
-    for session in &cut {
+    if let Some(route_dir) = route_dir {
+        for session in resume {
+            let (db_path, dsh_bin, route_dir) = (db_path.to_owned(), dsh_bin.to_owned(), route_dir.to_owned());
+            std::thread::spawn(move || resume_run(&db_path, &dsh_bin, &route_dir, &session));
+        }
+    }
+    for session in &post {
         publish_run(
             db_path,
             &session.run,
@@ -696,7 +762,7 @@ mod tests {
         store.entry("cut-off").delivery = Some(Delivery::Sent);
         store.entry("finished").delivery = Some(Delivery::Ended);
         store.save(&db_path).unwrap();
-        assert_eq!(recover(&db_path).unwrap(), 1);
+        assert_eq!(recover(&db_path, std::path::Path::new("dsh"), None).unwrap(), 1);
         let posted = Db::open(&db_path).unwrap().queue(crate::events::now_ms()).unwrap();
         assert!(
             posted.iter().any(|card| card.body.as_deref() == Some("Stopped when the daemon restarted during this turn.")),
@@ -707,7 +773,76 @@ mod tests {
         assert_eq!(cut_off.delivery, Some(Delivery::Interrupted));
         assert_eq!(cut_off.stop_reason.as_deref(), Some("interrupted"));
         assert_eq!(store.find("finished").unwrap().delivery, Some(Delivery::Ended));
-        assert_eq!(recover(&db_path).unwrap(), 0);
+        assert_eq!(recover(&db_path, std::path::Path::new("dsh"), None).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_run_over_the_resume_limit_posts_the_card_and_does_not_start() {
+        let dir = std::env::temp_dir().join(format!("triage-dsh-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("triage.sqlite");
+        let choice = PhaseChoice { selector: "m/x".to_owned(), provider: "m".to_owned(), model: "x".to_owned(), effort: None };
+        let mut store = Store::load(&db_path).unwrap();
+        {
+            let session = store.entry("run-limit");
+            session.sid = Some("sid-1".to_owned());
+            session.cwd = dir.display().to_string();
+            session.brief = Some(dir.join("brief.md").display().to_string());
+            session.choices = Some(Choices { planner: None, executor: choice });
+            session.resumes = MAX_RESUMES;
+            session.delivery = Some(Delivery::Sent);
+        }
+        store.save(&db_path).unwrap();
+        assert_eq!(recover(&db_path, std::path::Path::new("dsh"), Some(&dir)).unwrap(), 1);
+        let posted = Db::open(&db_path).unwrap().queue(crate::events::now_ms()).unwrap();
+        assert!(
+            posted.iter().any(|card| card.body.as_deref() == Some("Stopped when the daemon restarted during this turn.")),
+            "the over-limit run posted no card: {posted:?}"
+        );
+        let session = Store::load(&db_path).unwrap().find("run-limit").unwrap().clone();
+        assert_eq!(session.delivery, Some(Delivery::Interrupted));
+        assert_eq!(session.resumes, MAX_RESUMES);
+    }
+
+    #[test]
+    fn a_record_without_saved_choices_posts_the_card() {
+        let dir = std::env::temp_dir().join(format!("triage-dsh-nochoices-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("triage.sqlite");
+        let mut store = Store::load(&db_path).unwrap();
+        {
+            let session = store.entry("run-bare");
+            session.sid = Some("sid-1".to_owned());
+            session.cwd = dir.display().to_string();
+            session.brief = Some(dir.join("brief.md").display().to_string());
+            session.delivery = Some(Delivery::Sent);
+        }
+        store.save(&db_path).unwrap();
+        assert_eq!(recover(&db_path, std::path::Path::new("dsh"), Some(&dir)).unwrap(), 1);
+        let posted = Db::open(&db_path).unwrap().queue(crate::events::now_ms()).unwrap();
+        assert!(
+            posted.iter().any(|card| card.body.as_deref() == Some("Stopped when the daemon restarted during this turn.")),
+            "the choiceless run posted no card: {posted:?}"
+        );
+    }
+
+    #[test]
+    fn two_runs_saving_from_stale_copies_keep_both_records() {
+        let dir = std::env::temp_dir().join(format!("triage-dsh-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("triage.sqlite");
+        let mut first = Store::load(&db_path).unwrap();
+        let mut second = Store::load(&db_path).unwrap();
+        first.entry("run-a").sid = Some("sid-a".to_owned());
+        second.entry("run-b").sid = Some("sid-b".to_owned());
+        first.save_run(&db_path, "run-a").unwrap();
+        second.save_run(&db_path, "run-b").unwrap();
+        let disk = Store::load(&db_path).unwrap();
+        assert_eq!(disk.find("run-a").unwrap().sid.as_deref(), Some("sid-a"));
+        assert_eq!(disk.find("run-b").unwrap().sid.as_deref(), Some("sid-b"));
     }
 }
 
@@ -769,6 +904,53 @@ pub fn configure(child: &crate::dsh::DshChild, session: &str, choice: &PhaseChoi
     Ok(Some(current).filter(|value| !value.is_empty()))
 }
 
+/// Start a child under `mode` and open its session. A `resume` SID reopens a session dsh saved,
+/// which keeps the model and effort it had. Otherwise a new session takes `choice`. The child,
+/// the SID and the effort applied come back. A failure shuts the child down.
+fn open_session(
+    dsh_bin: &std::path::Path,
+    route_dir: &std::path::Path,
+    cwd: &std::path::Path,
+    mode: &str,
+    choice: &PhaseChoice,
+    resume: Option<&str>,
+) -> Result<(crate::dsh::DshChild, String, Option<String>), String> {
+    let env = [("DSH_PERMISSION_MODE".to_owned(), mode.to_owned())];
+    let overlay = route_dir.join(OVERLAY);
+    let child = crate::dsh::spawn(dsh_bin, cwd, std::slice::from_ref(&overlay), &env)?;
+    let opened = (|| -> Result<(String, Option<String>), String> {
+        let initialized = child.call("initialize", serde_json::json!({"protocolVersion": crate::dsh::PROTOCOL_VERSION}))?;
+        if initialized["protocolVersion"] != crate::dsh::PROTOCOL_VERSION {
+            return Err("dsh speaks another ACP version".to_owned());
+        }
+        let (sid, options) = match resume {
+            Some(sid) => (sid.to_owned(), crate::dsh::resume_session(&child, sid, &cwd.display().to_string())?),
+            None => {
+                let created = child.call(
+                    "session/new",
+                    serde_json::json!({"cwd": cwd.display().to_string(), "mcpServers": []}),
+                )?;
+                let sid = created["sessionId"].as_str().ok_or("session/new gave no sessionId")?.to_owned();
+                (sid, created["configOptions"].clone())
+            }
+        };
+        let effort = configure(&child, &sid, choice, &options)?;
+        Ok((sid, effort))
+    })();
+    match opened {
+        Ok((sid, effort)) => Ok((child, sid, effort)),
+        Err(error) => {
+            child.shutdown();
+            Err(error)
+        }
+    }
+}
+
+/// The record a restart marked interrupted for `run`, if there is one.
+fn cut<'a>(store: &'a Store, run: &str) -> Option<&'a Session> {
+    store.find(run).filter(|session| session.delivery == Some(Delivery::Interrupted))
+}
+
 /// The brief prompt a dsh session starts with. It names the brief file and asks for all of it,
 /// the same way the other engines' first prompts do.
 fn first_prompt(brief: &std::path::Path) -> Result<String, String> {
@@ -794,7 +976,8 @@ pub const GOAL_MARKER: &str = "TRIAGE_GOAL_DONE";
 /// A goal runs up to `MAX_GOAL_TURNS` turns on one SID. Each reply that ends in `end_turn`
 /// without the marker asks for a continuation. The run posts one card when it ends, with its
 /// report or with the last reply and the reason it stopped early. `read_only` keeps the child
-/// from writing, which an Investigate task asks for.
+/// from writing, which an Investigate task asks for. A run a restart cut off is marked
+/// interrupted. Launching it again reopens its session and goes on from the turn it was cut at.
 #[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn launch_goal(
     db_path: &std::path::Path,
@@ -807,51 +990,48 @@ fn launch_goal(
     read_only: bool,
 ) -> Result<String, String> {
     let mut store = Store::load(db_path)?;
-    if store.find(run).is_some_and(|session| session.sid.is_some()) {
+    let resume = cut(&store, run).and_then(|session| session.sid.clone());
+    if resume.is_none() && store.find(run).is_some_and(|session| session.sid.is_some()) {
         return Err(format!("run {run} already has a session"));
     }
     let mode = Phase::Executor.permission_mode(if read_only { Task::Investigate } else { Task::Act });
-    let env = [("DSH_PERMISSION_MODE".to_owned(), mode.to_owned())];
-    let overlay = route_dir.join(OVERLAY);
-    let child = crate::dsh::spawn(dsh_bin, cwd, std::slice::from_ref(&overlay), &env)?;
+    let (child, sid, effort) = open_session(dsh_bin, route_dir, cwd, mode, choice, resume.as_deref())?;
     let started = (|| -> Result<String, String> {
-        let initialized = child.call("initialize", serde_json::json!({"protocolVersion": crate::dsh::PROTOCOL_VERSION}))?;
-        if initialized["protocolVersion"] != crate::dsh::PROTOCOL_VERSION {
-            return Err("dsh speaks another ACP version".to_owned());
-        }
-        let created = child.call(
-            "session/new",
-            serde_json::json!({"cwd": cwd.display().to_string(), "mcpServers": []}),
-        )?;
-        let sid = created["sessionId"].as_str().ok_or("session/new gave no sessionId")?.to_owned();
-        let effort = configure(&child, &sid, choice, &created["configOptions"])?;
         let session = store.entry(run);
         session.phase = Some(Phase::Executor);
         session.sid = Some(sid.clone());
         session.cwd = cwd.display().to_string();
         session.brief = Some(brief.display().to_string());
         session.route = Some(choice.selector.clone());
-        session.effort = effort;
-        session.turn = 0;
-        store.save(db_path)?;
-        let mut text = first_prompt(brief)?;
-        for turns in 1..=MAX_GOAL_TURNS {
+        session.read_only = read_only;
+        session.choices = Some(Choices { planner: None, executor: choice.clone() });
+        if resume.is_none() {
+            session.effort = effort;
+            session.turn = 0;
+        }
+        let cut_turn = session.turn;
+        store.save_run(db_path, run)?;
+        let (mut text, first) = match resume {
+            Some(_) => (goal_resume_prompt(brief), cut_turn.max(1)),
+            None => (first_prompt(brief)?, 1),
+        };
+        for turns in first..=MAX_GOAL_TURNS {
             if let Some(session) = store.sessions.iter_mut().find(|known| known.run == run) {
                 session.turn = turns;
                 session.delivery = Some(Delivery::Attempted);
             }
-            store.save(db_path)?;
+            store.save_run(db_path, run)?;
             if let Some(session) = store.sessions.iter_mut().find(|known| known.run == run) {
                 session.delivery = Some(Delivery::Sent);
             }
-            store.save(db_path)?;
+            store.save_run(db_path, run)?;
             let db = crate::db::Db::open(db_path).ok();
             let turn = prompt_with_permissions(&child, db.as_ref(), &sid, &text)?;
             if let Some(session) = store.sessions.iter_mut().find(|known| known.run == run) {
                 session.delivery = Some(Delivery::Ended);
                 session.stop_reason = Some(turn.stop_reason.clone());
             }
-            store.save(db_path)?;
+            store.save_run(db_path, run)?;
             let reply = turn.final_text();
             let stopped = if let Some(stopped) = early_stop(&turn) {
                 Some(stopped)
@@ -879,6 +1059,34 @@ fn launch_goal(
 fn continue_prompt(brief: &std::path::Path) -> String {
     format!(
         "Keep going on the brief at {}. Read the whole file again if you need it. End your reply with the line {GOAL_MARKER} on its own line once the whole brief is finished.",
+        brief.display()
+    )
+}
+
+/// The line every resumed prompt opens with. The session's own history shows how far it got.
+const RESTART_NOTE: &str = "The daemon restarted and cut your last turn off.";
+
+/// The prompt a resumed goal turn gets. The cut turn may have changed files, which the session
+/// checks before it does more.
+fn goal_resume_prompt(brief: &std::path::Path) -> String {
+    format!(
+        "{RESTART_NOTE} Check what your work has already changed, then keep going on the brief at {} without repeating a finished step. End your reply with the line {GOAL_MARKER} on its own line once the whole brief is finished.",
+        brief.display()
+    )
+}
+
+/// The prompt a resumed planner gets. It still only reads, and its plan still ends with the marker.
+fn planner_resume_prompt(brief: &std::path::Path) -> String {
+    format!(
+        "{RESTART_NOTE} Keep planning the brief at {}. Do not change any file or run any command that edits state. Reply with the complete plan as assistant text. End the reply with the line {PLAN_MARKER} on its own line.",
+        brief.display()
+    )
+}
+
+/// The prompt a resumed executor gets. Its history already holds the approved plan.
+fn executor_resume_prompt(brief: &std::path::Path) -> String {
+    format!(
+        "{RESTART_NOTE} Check what your work has already changed, then keep carrying out the approved plan for the brief at {} without repeating a finished step.",
         brief.display()
     )
 }
@@ -993,9 +1201,38 @@ fn end_failed_turn(store: &mut Store, db_path: &std::path::Path, run: &str) {
     if let Some(session) = sent {
         session.delivery = Some(Delivery::Ended);
         session.stop_reason = Some("error".to_owned());
-        if let Err(error) = store.save(db_path) {
+        if let Err(error) = store.save_run(db_path, run) {
             eprintln!("triage: dsh: could not record the failed turn of {run}: {error}");
         }
+    }
+}
+
+/// Post the card of a run that stopped on an error. The record names the session the failed
+/// phase reached, which a next prompt can resume.
+fn post_failure(db_path: &std::path::Path, run: &str, cwd: &std::path::Path, read_only: bool, error: &str) {
+    let sid = Store::load(db_path)
+        .ok()
+        .and_then(|store| store.find(run).and_then(|session| session.sid.clone()));
+    publish_run(db_path, run, sid.as_deref(), cwd, "", read_only, Some(&format!("Stopped with error: {error}")));
+}
+
+/// Run the phases a launch's choices call for. A goal has no planner. The run's record decides
+/// whether this starts a session or reopens the one a restart cut off.
+#[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
+fn start(
+    db_path: &std::path::Path,
+    dsh_bin: &std::path::Path,
+    route_dir: &std::path::Path,
+    cwd: &std::path::Path,
+    brief: &std::path::Path,
+    run: &str,
+    choices: &Choices,
+    read_only: bool,
+) -> Result<String, String> {
+    if choices.planner.is_some() {
+        launch_plan_into(db_path, dsh_bin, route_dir, cwd, brief, run, choices, read_only)
+    } else {
+        launch_goal(db_path, dsh_bin, route_dir, cwd, brief, run, &choices.executor, read_only)
     }
 }
 
@@ -1012,17 +1249,20 @@ pub fn launch(
     choices: &Choices,
     read_only: bool,
 ) {
-    let outcome = if choices.planner.is_some() {
-        launch_plan_into(db_path, dsh_bin, route_dir, cwd, brief, run, choices, read_only)
-    } else {
-        launch_goal(db_path, dsh_bin, route_dir, cwd, brief, run, &choices.executor, read_only)
+    if let Err(error) = start(db_path, dsh_bin, route_dir, cwd, brief, run, choices, read_only) {
+        post_failure(db_path, run, cwd, read_only, &error);
+    }
+}
+
+/// Continue a run a restart cut off. It ends the way a launch does, with its own card or an error card.
+fn resume_run(db_path: &std::path::Path, dsh_bin: &std::path::Path, route_dir: &std::path::Path, session: &Session) {
+    let cwd = std::path::Path::new(&session.cwd);
+    let outcome = match (session.brief.as_deref(), session.choices.as_ref()) {
+        (Some(brief), Some(choices)) => start(db_path, dsh_bin, route_dir, cwd, std::path::Path::new(brief), &session.run, choices, session.read_only),
+        _ => Err("the run's record lacks its brief or choices".to_owned()),
     };
     if let Err(error) = outcome {
-        // The record names the session the failed phase reached, which a next prompt can resume.
-        let sid = Store::load(db_path)
-            .ok()
-            .and_then(|store| store.find(run).and_then(|session| session.sid.clone()));
-        publish_run(db_path, run, sid.as_deref(), cwd, "", read_only, Some(&format!("Stopped with error: {error}")));
+        post_failure(db_path, &session.run, cwd, session.read_only, &error);
     }
 }
 
@@ -1048,6 +1288,8 @@ fn executor_prompt(brief: &std::path::Path, plan: &str) -> Result<String, String
 /// Run a plan-into launch. A read-only planner child returns a plan that ends with the marker. The
 /// plan is saved first, then a fresh executor child runs it. Each child is shut down after its own
 /// turn. A saved plan permits exactly one handoff. `read_only` keeps the executor from writing.
+/// A run a restart cut off reopens the phase that was running. A saved plan without an executor
+/// goes straight to a new one.
 #[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn launch_plan_into(
     db_path: &std::path::Path,
@@ -1060,16 +1302,31 @@ fn launch_plan_into(
     read_only: bool,
 ) -> Result<String, String> {
     let mut store = Store::load(db_path)?;
-    if store.find(run).is_some_and(|session| session.sid.is_some()) {
+    let resume = cut(&store, run).is_some();
+    if !resume && store.find(run).is_some_and(|session| session.sid.is_some()) {
         return Err(format!("run {run} already has a session"));
     }
-    let planner = choice.planner.as_ref().ok_or("plan-into needs a planner choice")?;
-    let plan = run_planner(db_path, &mut store, dsh_bin, route_dir, cwd, brief, run, planner)?;
+    if !resume {
+        // The record holds what a resume needs before any child starts.
+        let session = store.entry(run);
+        session.cwd = cwd.display().to_string();
+        session.brief = Some(brief.display().to_string());
+        session.read_only = read_only;
+        session.choices = Some(choice.clone());
+        store.save_run(db_path, run)?;
+    }
+    let plan = match cut(&store, run).and_then(|session| session.plan.clone()) {
+        Some(plan) => plan,
+        None => {
+            let planner = choice.planner.as_ref().ok_or("plan-into needs a planner choice")?;
+            run_planner(db_path, &mut store, dsh_bin, route_dir, cwd, brief, run, planner)?
+        }
+    };
     run_executor(db_path, &mut store, dsh_bin, route_dir, cwd, brief, run, &plan, choice, read_only)
 }
 
 /// Run the planner phase and save its plan. A reply that does not end with the marker is refused,
-/// and so is any stop reason other than `end_turn`.
+/// and so is any stop reason other than `end_turn`. A cut planner reopens its own session.
 #[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn run_planner(
     db_path: &std::path::Path,
@@ -1081,22 +1338,11 @@ fn run_planner(
     run: &str,
     choice: &PhaseChoice,
 ) -> Result<String, String> {
+    let resume = cut(store, run).and_then(|session| session.planner_sid.clone());
     let mode = Phase::Planner.permission_mode(Task::Investigate);
-    let env = [("DSH_PERMISSION_MODE".to_owned(), mode.to_owned())];
-    let overlay = route_dir.join(OVERLAY);
-    let child = crate::dsh::spawn(dsh_bin, cwd, std::slice::from_ref(&overlay), &env)?;
+    let (child, sid, effort) = open_session(dsh_bin, route_dir, cwd, mode, choice, resume.as_deref())?;
     let outcome = (|| -> Result<String, String> {
-        let initialized = child.call("initialize", serde_json::json!({"protocolVersion": crate::dsh::PROTOCOL_VERSION}))?;
-        if initialized["protocolVersion"] != crate::dsh::PROTOCOL_VERSION {
-            return Err("dsh speaks another ACP version".to_owned());
-        }
-        let created = child.call(
-            "session/new",
-            serde_json::json!({"cwd": cwd.display().to_string(), "mcpServers": []}),
-        )?;
-        let sid = created["sessionId"].as_str().ok_or("session/new gave no sessionId")?.to_owned();
-        let effort = configure(&child, &sid, choice, &created["configOptions"])?;
-        let text = planner_prompt(brief)?;
+        let text = if resume.is_some() { planner_resume_prompt(brief) } else { planner_prompt(brief)? };
         let session = store.entry(run);
         session.phase = Some(Phase::Planner);
         session.sid = Some(sid.clone());
@@ -1104,10 +1350,12 @@ fn run_planner(
         session.cwd = cwd.display().to_string();
         session.brief = Some(brief.display().to_string());
         session.route = Some(choice.selector.clone());
-        session.effort = effort;
-        session.turn = 1;
+        if resume.is_none() {
+            session.effort = effort;
+            session.turn = 1;
+        }
         session.delivery = Some(Delivery::Sent);
-        store.save(db_path)?;
+        store.save_run(db_path, run)?;
         let db = crate::db::Db::open(db_path).ok();
         let turn = prompt_with_permissions(&child, db.as_ref(), &sid, &text)?;
         if turn.stop_reason != "end_turn" {
@@ -1120,7 +1368,7 @@ fn run_planner(
         session.delivery = Some(Delivery::Ended);
         session.stop_reason = Some(turn.stop_reason.clone());
         session.plan = Some(plan.clone());
-        store.save(db_path)?;
+        store.save_run(db_path, run)?;
         Ok(plan)
     })();
     child.shutdown();
@@ -1132,7 +1380,8 @@ fn run_planner(
 
 /// Run the executor phase on a saved plan and post its report as a card. The executor is a new
 /// child with its own SID. Its prompt is recorded before it is written. A record that already
-/// reached `Sent` refuses a second write, so a restart never runs the plan twice.
+/// reached `Sent` refuses a second write, so a restart never runs the plan twice. A cut executor
+/// reopens its own session with a prompt that names the restart.
 #[allow(clippy::too_many_arguments)] // Each argument is one input of the run, and grouping them would add a type used once.
 fn run_executor(
     db_path: &std::path::Path,
@@ -1147,41 +1396,34 @@ fn run_executor(
     read_only: bool,
 ) -> Result<String, String> {
     // The executor SID and the Sent state are saved in one write. A SID on the record means a
-    // prompt may already have reached the executor. Such a run never starts a second one.
-    if store.find(run).is_some_and(|session| session.executor_sid.is_some()) {
+    // prompt may already have reached the executor. Such a run starts a second one only as a resume.
+    let resume = cut(store, run)
+        .filter(|session| session.phase == Some(Phase::Executor))
+        .and_then(|session| session.executor_sid.clone());
+    if resume.is_none() && store.find(run).is_some_and(|session| session.executor_sid.is_some()) {
         return Err(format!("run {run} already handed its plan to an executor"));
     }
     let mode = Phase::Executor.permission_mode(if read_only { Task::Investigate } else { Task::Act });
-    let env = [("DSH_PERMISSION_MODE".to_owned(), mode.to_owned())];
-    let overlay = route_dir.join(OVERLAY);
-    let child = crate::dsh::spawn(dsh_bin, cwd, std::slice::from_ref(&overlay), &env)?;
+    let (child, sid, effort) = open_session(dsh_bin, route_dir, cwd, mode, &choice.executor, resume.as_deref())?;
     let outcome = (|| -> Result<String, String> {
-        let initialized = child.call("initialize", serde_json::json!({"protocolVersion": crate::dsh::PROTOCOL_VERSION}))?;
-        if initialized["protocolVersion"] != crate::dsh::PROTOCOL_VERSION {
-            return Err("dsh speaks another ACP version".to_owned());
-        }
-        let created = child.call(
-            "session/new",
-            serde_json::json!({"cwd": cwd.display().to_string(), "mcpServers": []}),
-        )?;
-        let sid = created["sessionId"].as_str().ok_or("session/new gave no sessionId")?.to_owned();
-        let effort = configure(&child, &sid, &choice.executor, &created["configOptions"])?;
-        let text = executor_prompt(brief, plan)?;
+        let text = if resume.is_some() { executor_resume_prompt(brief) } else { executor_prompt(brief, plan)? };
         let session = store.entry(run);
         session.phase = Some(Phase::Executor);
         session.sid = Some(sid.clone());
         session.executor_sid = Some(sid.clone());
         session.route = Some(choice.executor.selector.clone());
-        session.effort = effort;
-        session.turn = session.turn.saturating_add(1);
+        if resume.is_none() {
+            session.effort = effort;
+            session.turn = session.turn.saturating_add(1);
+        }
         session.delivery = Some(Delivery::Sent);
-        store.save(db_path)?;
+        store.save_run(db_path, run)?;
         let db = crate::db::Db::open(db_path).ok();
         let turn = prompt_with_permissions(&child, db.as_ref(), &sid, &text)?;
         let session = store.entry(run);
         session.delivery = Some(Delivery::Ended);
         session.stop_reason = Some(turn.stop_reason.clone());
-        store.save(db_path)?;
+        store.save_run(db_path, run)?;
         publish_run(db_path, run, Some(&sid), cwd, turn.final_text(), read_only, early_stop(&turn).as_deref());
         Ok(Session::uri(&sid))
     })();
@@ -1364,6 +1606,7 @@ while read -r line; do
 id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 case "$line" in
 *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id" ;;
+*'"method":"session/resume"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"[\\\"magpie-execution\\\",\\\"group/execution\\\"]","name":"Execution"}},{{"value":"[\\\"magpie-execution\\\",\\\"group/deepseek-v4.1-flash\\\"]","name":"DeepSeek"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"[\\\"magpie-planner\\\",\\\"group/planner-ok\\\"]","name":"Planner"}},{{"value":"[\\\"magpie-planner\\\",\\\"group/claude-haiku-5-5\\\"]","name":"Haiku"}}]}}]}},{{"id":"reasoning_effort","options":[{{"value":"low"}},{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" ;;
 *'"method":"session/new"'*)
   count=$(cat "$count_file" 2>/dev/null || echo 0); count=$((count + 1)); printf '%s' "$count" > "$count_file"
   printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sid-%s","configOptions":[{{"id":"model","options":[{{"group":"magpie-execution","name":"magpie-execution","options":[{{"value":"[\\\"magpie-execution\\\",\\\"group/execution\\\"]","name":"Execution"}},{{"value":"[\\\"magpie-execution\\\",\\\"group/deepseek-v4.1-flash\\\"]","name":"DeepSeek"}}]}},{{"group":"magpie-planner","name":"magpie-planner","options":[{{"value":"[\\\"magpie-planner\\\",\\\"group/planner-ok\\\"]","name":"Planner"}},{{"value":"[\\\"magpie-planner\\\",\\\"group/claude-haiku-5-5\\\"]","name":"Haiku"}}]}}]}},{{"id":"reasoning_effort","options":[{{"value":"low"}},{{"value":"high"}},{{"value":"xhigh"}}]}}]}}}}\n' "$id" "$count" ;;
@@ -1539,6 +1782,120 @@ done
         let after = std::fs::read_to_string(dir.join("prompts.log")).unwrap();
         assert_eq!(first, after, "a restart re-sent a prompt");
     }
+
+    // The record of one run, as a restart that just marked it interrupted holds it.
+    fn cut_record(store: &mut Store, run: &str, cwd: &std::path::Path, brief: &std::path::Path) {
+        let session = store.entry(run);
+        session.cwd = cwd.display().to_string();
+        session.brief = Some(brief.display().to_string());
+        session.read_only = false;
+        session.choices = Some(both());
+        session.delivery = Some(Delivery::Interrupted);
+    }
+
+    // The resumed run's record, once its turn has ended with an executor on the books.
+    fn finished(store_path: &std::path::Path, run: &str) -> Session {
+        (0..500)
+            .find_map(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                Store::load(store_path).ok()?.find(run).cloned().filter(|session| {
+                    session.delivery == Some(Delivery::Ended) && session.executor_sid.is_some()
+                })
+            })
+            .expect("the resumed run never finished")
+    }
+
+    #[test]
+    fn a_cut_planner_resumes_its_saved_session() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = scratch("resume-planner");
+        let db_path = dir.join("triage.sqlite");
+        let brief = dir.join("brief.md");
+        std::fs::write(&brief, "# Fix: parser\n\nFix the parser.\n").unwrap();
+        overlays(&dir);
+        let bin = fake_dsh(&dir, "Step one.\\nTRIAGE_PLAN_READY");
+        let mut store = Store::load(&db_path).unwrap();
+        cut_record(&mut store, "run-cp", &dir, &brief);
+        {
+            let session = store.entry("run-cp");
+            session.phase = Some(Phase::Planner);
+            session.sid = Some("sid-1".to_owned());
+            session.planner_sid = Some("sid-1".to_owned());
+            session.effort = Some(PLANNER_EFFORT.to_owned());
+            session.turn = 1;
+            session.delivery = Some(Delivery::Sent);
+        }
+        store.save(&db_path).unwrap();
+        assert_eq!(recover(&db_path, &bin, Some(&dir)).unwrap(), 1);
+        let done = finished(&db_path, "run-cp");
+        assert_eq!(done.planner_sid.as_deref(), Some("sid-1"), "the planner reopened a new session");
+        assert_eq!(done.executor_sid.as_deref(), Some("sid-1"), "the planner's resume opened no executor session");
+        assert_eq!(done.plan.as_deref(), Some("Step one."));
+        let prompts = std::fs::read_to_string(dir.join("prompts.log")).unwrap();
+        let lines: Vec<&str> = prompts.lines().collect();
+        assert_eq!(lines.len(), 2, "{prompts}");
+        assert!(lines[0].contains("The daemon restarted"), "the planner got no resume prompt: {}", lines[0]);
+        assert!(lines[0].contains("Keep planning"), "{}", lines[0]);
+        assert!(lines[1].contains("Carry out the approved plan"), "{}", lines[1]);
+    }
+
+    #[test]
+    fn a_cut_executor_resumes_its_own_session() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = scratch("resume-executor");
+        let db_path = dir.join("triage.sqlite");
+        let brief = dir.join("brief.md");
+        std::fs::write(&brief, "# Fix: parser\n\nFix the parser.\n").unwrap();
+        let bin = fake_dsh(&dir, r"Step one.\nTRIAGE_PLAN_READY");
+        overlays(&dir);
+        launch_plan_into(&db_path, &bin, &dir, &dir, &brief, "run-ce", &both(), false).unwrap();
+        let before = std::fs::read_to_string(dir.join("prompts.log")).unwrap();
+        // The executor's prompt was sent and the restart cut the turn before any result.
+        let mut store = Store::load(&db_path).unwrap();
+        store.entry("run-ce").delivery = Some(Delivery::Sent);
+        store.save(&db_path).unwrap();
+        assert_eq!(recover(&db_path, &bin, Some(&dir)).unwrap(), 1);
+        let done = finished(&db_path, "run-ce");
+        assert_eq!(done.executor_sid.as_deref(), Some("sid-2"), "the executor reopened a new session");
+        assert_eq!(done.plan.as_deref(), Some("Step one."));
+        let prompts = std::fs::read_to_string(dir.join("prompts.log")).unwrap();
+        let lines: Vec<&str> = prompts.lines().collect();
+        assert_eq!(lines.len(), 3, "{prompts}");
+        assert!(lines[2].contains("The daemon restarted"), "the executor got no resume prompt: {}", lines[2]);
+        assert!(lines[2].contains("approved plan"), "{}", lines[2]);
+        assert!(before.lines().count() == 2);
+    }
+
+    #[test]
+    fn a_plan_saved_without_an_executor_goes_to_a_new_executor() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = scratch("handoff-cut");
+        let db_path = dir.join("triage.sqlite");
+        let brief = dir.join("brief.md");
+        std::fs::write(&brief, "# Fix: parser\n\nFix the parser.\n").unwrap();
+        overlays(&dir);
+        let bin = fake_dsh(&dir, "unused");
+        let mut store = Store::load(&db_path).unwrap();
+        cut_record(&mut store, "run-h", &dir, &brief);
+        {
+            let session = store.entry("run-h");
+            session.phase = Some(Phase::Planner);
+            session.sid = Some("sid-1".to_owned());
+            session.planner_sid = Some("sid-1".to_owned());
+            session.plan = Some("Step one.".to_owned());
+            session.delivery = Some(Delivery::Ended);
+        }
+        store.save(&db_path).unwrap();
+        assert_eq!(recover(&db_path, &bin, Some(&dir)).unwrap(), 1);
+        let done = finished(&db_path, "run-h");
+        assert_eq!(done.executor_sid.as_deref(), Some("sid-1"));
+        assert_eq!(done.plan.as_deref(), Some("Step one."));
+        let prompts = std::fs::read_to_string(dir.join("prompts.log")).unwrap();
+        let lines: Vec<&str> = prompts.lines().collect();
+        assert_eq!(lines.len(), 1, "the saved plan was planned again: {prompts}");
+        assert!(lines[0].contains("Carry out the approved plan"), "{}", lines[0]);
+        assert!(lines[0].contains("Step one."), "{}", lines[0]);
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -1661,7 +2018,7 @@ done
             assert_eq!(session.stop_reason.as_deref(), Some("error"), "{case}");
             let db = crate::db::Db::open(&db_path).unwrap();
             assert_eq!(reports(&db, "sid-fake").len(), 1, "{case}");
-            assert_eq!(recover(&db_path), Ok(0), "{case}");
+            assert_eq!(recover(&db_path, std::path::Path::new("dsh"), None), Ok(0), "{case}");
             assert_eq!(reports(&db, "sid-fake").len(), 1, "{case}");
         }
     }
@@ -1775,6 +2132,33 @@ done
         assert_eq!(posted.len(), 1, "{posted:?}");
         assert_eq!(posted[0].source.uri, "triage://launch");
         assert!(posted[0].title.starts_with("Stopped with error: could not start dsh"), "{}", posted[0].title);
+    }
+
+    #[test]
+    fn a_failed_resume_posts_the_error_and_leaves_the_record_interrupted() {
+        let _serial = crate::dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = permission_scratch("failed-resume");
+        let db_path = dir.join("triage.sqlite");
+        let brief = dir.join("brief.md");
+        std::fs::write(&brief, "# Act: ship it\n\nDo the work.\n").unwrap();
+        let mut store = Store::load(&db_path).unwrap();
+        {
+            let session = store.entry("run-dead");
+            session.sid = Some("sid-1".to_owned());
+            session.cwd = dir.display().to_string();
+            session.brief = Some(brief.display().to_string());
+            session.read_only = false;
+            session.choices = Some(Choices { planner: None, executor: executor() });
+            session.resumes = 1;
+            session.delivery = Some(Delivery::Interrupted);
+        }
+        store.save(&db_path).unwrap();
+        resume_run(&db_path, &dir.join("missing-dsh"), &dir, store.find("run-dead").unwrap());
+        let posted = Db::open(&db_path).unwrap().queue(crate::events::now_ms()).unwrap();
+        assert!(posted.iter().any(|card| card.title.starts_with("Stopped with error: could not start dsh")), "{posted:?}");
+        let session = Store::load(&db_path).unwrap().find("run-dead").unwrap().clone();
+        assert_eq!(session.delivery, Some(Delivery::Interrupted), "the failed resume closed the record");
+        assert_eq!(session.resumes, 1);
     }
 
     #[test]
