@@ -2535,12 +2535,16 @@ const S = {
     if (id === 'compose-engine') return selectSegment(group, value || cfg.fallback);
     const top = cfg.data?.top || [],
       effective = value || cfg.data?.default,
-      rest = top.includes(effective);
+      rest = top.includes(effective),
+      nameOf = (selector) => cfg.options.find((option) => option.value === selector)?.label,
+      // A catalog name ends with its provider in parentheses, which every button would repeat.
+      shortOf = (selector) => nameOf(selector)?.replace(/\s*\([^)]*\)$/, ''),
+      shorts = top.map(shortOf);
     group.replaceChildren(
-      ...top.map((selector) => {
-        // A catalog name ends with its provider in parentheses, which every button would repeat.
-        const name = cfg.options.find((option) => option.value === selector)?.label,
-          short = name?.replace(/\s*\([^)]*\)$/, '');
+      ...top.map((selector, i) => {
+        // Buttons that share a short name keep their providers, which tell them apart.
+        const name = nameOf(selector),
+          label = shorts.indexOf(shorts[i]) === shorts.lastIndexOf(shorts[i]) ? shorts[i] : name;
         return h(
           'button',
           {
@@ -2551,7 +2555,7 @@ const S = {
             'aria-checked': String(selector === effective),
             title: name || selector,
           },
-          short && short.length < selector.length ? short : selector,
+          label && label.length < selector.length ? label : selector,
         );
       }),
     );
