@@ -105,6 +105,8 @@ The daemon launches on ompsdk unless `--engine` names another. Engine in the ses
 
 `triage ompsdk-audit --dry-run` asks the running Triage service to check for stranded prompts through a private socket beside the database. Without `--dry-run`, the service can retire a prompt only after both ompsdk and the worker have observed a full day without work. You can reopen the saved transcript from the review card without restarting the task. Removing the nightly schedule leaves existing reviews and transcripts in place. The check needs an ompsdk hub that reports `audit_protocol` 1 in `ompsdk status --json`. An older hub makes the command fail with `hub does not support the audit protocol`.
 
+The same run reads the omp transcripts under `~/.omp/agent/sessions/` that changed in the last three days and have sat idle for six hours. A session whose last turn ended on a model error, or ended with open todos and nothing after it, gets one card. The card names the error or the open items and carries an `omp --restore <id>` line. The scan skips subagent transcripts and never writes to a transcript. Under `--dry-run` it writes no card.
+
 The model list comes from omp's catalog at `/v1/models?engine=ompsdk`. Selectors use `provider/id[:level]` or `@role[:level]`. Triage resolves a role from `modelRoles` in `~/.omp/agent/config.yml` before it opens the session.
 
 The prompt that gives a session its brief names the brief's file and quotes the start of its task, up to 1,500 characters and without triage's own instructions. A model gateway that picks a model from what the user's message asks for reads only that message. The quote lets it route a session whose model is a routing group, such as a `plan` role that points at one.
