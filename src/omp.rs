@@ -2054,7 +2054,9 @@ pub fn dispatch_audit(transcript: &Path) -> io::Result<DispatchAudit> {
 }
 
 /// Open todo items from the transcript's last todo HUD state, as `status: content (phase)`.
-/// The HUD state is structured JSON, unlike the todo tool's display text.
+/// A task is closed when it is completed or abandoned (dropped), as omp counts it. Pending,
+/// in_progress and blocked tasks are open. The HUD state is structured JSON, unlike the todo
+/// tool's display text.
 pub fn open_todos(transcript: &Path) -> io::Result<Vec<String>> {
     let mut open = Vec::new();
     scan_jsonl(transcript, |value| {
@@ -2074,7 +2076,7 @@ pub fn open_todos(transcript: &Path) -> io::Result<Vec<String>> {
             let name = phase.get("name").and_then(Value::as_str).unwrap_or("");
             for task in phase.get("tasks").and_then(Value::as_array).into_iter().flatten() {
                 let status = task.get("status").and_then(Value::as_str).unwrap_or("");
-                if status.is_empty() || status == "completed" {
+                if matches!(status, "" | "completed" | "abandoned") {
                     continue;
                 }
                 let content = task.get("content").and_then(Value::as_str).unwrap_or("");
@@ -2408,12 +2410,12 @@ mod tests {
         };
         let first = hud(r#"[{"name":"Build","tasks":[{"content":"Parse","status":"pending"}]}]"#);
         let last = hud(
-            r#"[{"name":"Build","tasks":[{"content":"Parse","status":"completed"},{"content":"Ship","status":"in_progress"}]},{"name":"QA","tasks":[{"content":"Test","status":"pending"}]}]"#,
+            r#"[{"name":"Build","tasks":[{"content":"Parse","status":"completed"},{"content":"Ship","status":"in_progress"},{"content":"Docs","status":"abandoned"}]},{"name":"QA","tasks":[{"content":"Test","status":"pending"},{"content":"Sign off","status":"blocked"}]}]"#,
         );
         assert_eq!(open_todos_of(&[&first]), vec!["pending: Parse (Build)".to_owned()]);
         assert_eq!(
             open_todos_of(&[&first, &last]),
-            vec!["in_progress: Ship (Build)".to_owned(), "pending: Test (QA)".to_owned()]
+            vec!["in_progress: Ship (Build)".to_owned(), "pending: Test (QA)".to_owned(), "blocked: Sign off (QA)".to_owned()]
         );
         assert!(open_todos_of(&[]).is_empty());
         assert!(open_todos_of(&[r#"{"type":"custom","customType":"todo_hud_state","data":{"fingerprint":"not json"}}"#]).is_empty());

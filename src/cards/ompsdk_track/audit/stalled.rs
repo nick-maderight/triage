@@ -236,6 +236,8 @@ mod tests {
     const REPLY: &str = r#"{"type":"message","id":"a1","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done for now."}]}}"#;
     const TODOS_OPEN: &str = r#"{"type":"custom","customType":"todo_hud_state","data":{"fingerprint":"[{\"name\":\"Build\",\"tasks\":[{\"content\":\"Ship\",\"status\":\"pending\"}]}]"}}"#;
     const TODOS_DONE: &str = r#"{"type":"custom","customType":"todo_hud_state","data":{"fingerprint":"[{\"name\":\"Build\",\"tasks\":[{\"content\":\"Ship\",\"status\":\"completed\"}]}]"}}"#;
+    const TODOS_DROPPED: &str = r#"{"type":"custom","customType":"todo_hud_state","data":{"fingerprint":"[{\"name\":\"Ship\",\"tasks\":[{\"content\":\"Push\",\"status\":\"abandoned\"},{\"content\":\"Report\",\"status\":\"completed\"}]}]"}}"#;
+    const TODOS_DROPPED_AND_OPEN: &str = r#"{"type":"custom","customType":"todo_hud_state","data":{"fingerprint":"[{\"name\":\"Ship\",\"tasks\":[{\"content\":\"Push\",\"status\":\"abandoned\"},{\"content\":\"Report\",\"status\":\"pending\"}]}]"}}"#;
 
     #[test]
     fn an_error_with_no_later_activity_cards_once() {
@@ -284,6 +286,20 @@ mod tests {
         scratch.transcript("01ffff", &[USER, REPLY, TODOS_OPEN]);
         assert_eq!(scan_sessions(&db, &scratch.root(), 2, false).unwrap(), 1);
         assert_eq!(db.unresolved_cards().unwrap()[0].id, "done:ompsdk:01ffff:a1");
+    }
+
+    #[test]
+    fn a_dropped_todo_is_closed_and_only_open_ones_are_listed() {
+        let scratch = Scratch::new();
+        let db = scratch.db();
+        scratch.transcript("01jjjj", &[USER, REPLY, TODOS_DROPPED]);
+        scratch.transcript("01kkkk", &[USER, REPLY, TODOS_DROPPED_AND_OPEN]);
+        assert_eq!(scan_sessions(&db, &scratch.root(), 1, false).unwrap(), 1);
+        let cards = db.unresolved_cards().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].id, "done:ompsdk:01kkkk:a1");
+        let body = cards[0].body.as_deref().unwrap();
+        assert!(body.contains("pending: Report (Ship)") && !body.contains("abandoned"));
     }
 
     #[test]
