@@ -4120,9 +4120,40 @@ async fn models_serve_the_omp_catalog_for_the_ompsdk_engine() {
 #[test]
 fn a_jcode_plan_into_checks_its_executor_as_a_jcode_route() {
     let launch = crate::cards::Launch { engine: crate::cards::Engine::Jcode, ..Default::default() };
-    // omp's levels do not apply. A jcode executor names a jcode route at a jcode effort.
-    let start = crate::cards::Start::PlanInto(Some("openai-api:gpt-5"), Some("ultra-high"));
+    // omp's levels do not apply. A jcode executor names a magpie group at a jcode effort.
+    let start = crate::cards::Start::PlanInto(Some("magpie:group/execution"), Some("ultra-high"));
     assert_eq!(super::check_start(&launch, start), Ok(()));
-    let bad = crate::cards::Start::PlanInto(Some("openai api"), None);
+    let bad = crate::cards::Start::PlanInto(Some("magpie:group execution"), None);
     assert!(super::check_start(&launch, bad).is_err());
+}
+
+#[test]
+fn a_jcode_plan_into_refuses_an_executor_outside_the_magpie_groups() {
+    let launch = crate::cards::Launch { engine: crate::cards::Engine::Jcode, ..Default::default() };
+    for executor in ["openai-api:gpt-5", "bedrock-claude:global.anthropic.claude-sonnet-5-5", "magpie:raw-model", "group/execution"] {
+        let start = crate::cards::Start::PlanInto(Some(executor), None);
+        assert!(super::check_start(&launch, start).is_err(), "{executor} is not a magpie routing group");
+    }
+}
+
+#[test]
+fn a_jcode_launch_takes_only_a_magpie_routing_group_as_its_model() {
+    for model in ["bedrock-claude:global.anthropic.claude-sonnet-5-5", "opencode:big-pickle", "deepseek-api:deepseek-v4-flash", "magpie:raw-model"] {
+        let mut launch = crate::cards::Launch::default();
+        assert!(
+            super::apply_launch_choices(&mut launch, Some("jcode"), Some(model), None).is_err(),
+            "{model} is not a magpie routing group"
+        );
+    }
+    let mut launch = crate::cards::Launch::default();
+    super::apply_launch_choices(&mut launch, Some("jcode"), Some("magpie:group/planner-top"), None).unwrap();
+    assert_eq!(launch.model.as_deref(), Some("magpie:group/planner-top"));
+}
+
+// The rule is jcode's. omp and ompsdk keep their own selectors, Bedrock ones included.
+#[test]
+fn other_engines_keep_their_own_model_selectors() {
+    let mut launch = crate::cards::Launch::default();
+    super::apply_launch_choices(&mut launch, Some("omp"), Some("bedrock-mantle/openai.gpt-6-luna"), None).unwrap();
+    assert_eq!(launch.model.as_deref(), Some("bedrock-mantle/openai.gpt-6-luna"));
 }

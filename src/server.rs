@@ -540,7 +540,12 @@ fn apply_launch_choices(
         }
         launch.engine = engine;
     }
-    if let Some(model) = crate::cards::model_selector(model)? {
+    let model = if launch.engine == crate::cards::Engine::Jcode {
+        crate::cards::jcode_route(model)?
+    } else {
+        crate::cards::model_selector(model)?
+    };
+    if let Some(model) = model {
         launch.model = Some(model.to_owned());
     }
     if let Some(thinking) = thinking.map(str::trim).filter(|thinking| !thinking.is_empty()) {
@@ -566,7 +571,7 @@ fn check_start(launch: &crate::cards::Launch, start: crate::cards::Start<'_>) ->
     if let crate::cards::Start::PlanInto(executor, effort) = start {
         // jcode's executor is one of its own routes, at an effort its daemon checks.
         if launch.engine == crate::cards::Engine::Jcode {
-            crate::cards::model_selector(executor)?;
+            crate::cards::jcode_route(executor)?;
             crate::cards::jcode_effort(effort)?;
         } else {
             crate::cards::plan_into_choices(executor, effort)?;

@@ -132,9 +132,13 @@ async fn run() -> Result<(), String> {
             } else if engine != cards::Engine::Jcode {
                 cards::launch_flags(model.as_deref(), thinking.as_deref())?;
             } else {
-                cards::model_selector(model.as_deref())?;
+                cards::jcode_route(model.as_deref())?;
             }
-            cards::model_selector(executor.as_deref())?;
+            if engine == cards::Engine::Jcode {
+                cards::jcode_route(executor.as_deref())?;
+            } else {
+                cards::model_selector(executor.as_deref())?;
+            }
             let path = match db {
                 Some(path) => path,
                 None => default_db_path()?,

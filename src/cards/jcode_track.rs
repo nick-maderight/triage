@@ -216,6 +216,14 @@ fn create_connection(socket: &Path, cwd: &str, read_only: bool) -> Result<(Arc<C
 /// again before its prompt.
 fn configure(client: &Client, sid: &str, model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
     if let Some(model) = model {
+        // A choice stored before the magpie-only rule moves to a routing group. Skipping it
+        // would leave the session on the provider it already runs.
+        let model = if jcode::is_route(model) {
+            model
+        } else {
+            eprintln!("triage: jcode: {sid} held {model}, which is no magpie routing group; using {}", jcode::FALLBACK_ROUTE);
+            jcode::FALLBACK_ROUTE
+        };
         client.set_model(sid, model)?;
     }
     if let Some(effort) = effort {
@@ -866,21 +874,14 @@ fn catalog_of(info: &jcode::RuntimeInfo) -> Catalog {
     Catalog { models, default, effort: info.effort.clone() }
 }
 
-/// The picker choices for a route list. A configured OpenAI-compatible profile is preferred,
-/// because a bare model name may fall through to a provider route without credentials.
+/// The picker choices for a route list, the available magpie routing groups. The daemon lists
+/// every provider it holds credentials for, and a route outside the groups is never offered.
 fn selectors(routes: &[Route]) -> Vec<CatalogModel> {
-    fn preferred(route: &Route) -> bool {
-        route.available && route.api_method.starts_with("openai-compatible:")
-    }
-    let any_preferred = routes.iter().any(preferred);
     let mut seen = HashSet::new();
     let mut models = Vec::new();
-    for route in routes
-        .iter()
-        .filter(|route| route.available && (!any_preferred || preferred(route)))
-    {
+    for route in routes.iter().filter(|route| route.available) {
         let selector = selector(route);
-        if seen.insert(selector.clone()) {
+        if jcode::is_route(&selector) && seen.insert(selector.clone()) {
             // The provider tells apart a model that several routes offer.
             models.push(CatalogModel { selector, name: format!("{} ({})", route.model, route.provider) });
         }
@@ -930,34 +931,60 @@ mod tests {
         }
     }
 
+    // jcode in this setup serves magpie routing groups and nothing else. The daemon also
+    // reports Bedrock, OpenAI, Anthropic and every other route it finds credentials for.
     #[test]
-    fn a_configured_profile_beats_a_bare_native_route() {
+    fn the_picker_lists_only_magpie_routing_groups() {
         let routes = vec![
             route("claude-haiku-5-5", "AWS Bedrock", "bedrock", true),
-            route("claude-haiku-5-5", "Bedrock", "openai-compatible:bedrock-claude", true),
+            route("global.anthropic.claude-sonnet-5-5", "Bedrock", "openai-compatible:bedrock-claude", true),
+            route("gpt-5", "OpenAI", "openai-api-key", true),
+            route("claude-sonnet-4-6", "Anthropic", "claude-oauth", true),
+            route("deepseek-v4-flash", "DeepSeek", "openai-compatible:deepseek-api", true),
+            route("big-pickle", "OpenCode", "openai-compatible:opencode", true),
+            route("raw-model", "magpie", "openai-compatible:magpie", true),
+            route("group/planner-top", "magpie", "openai-compatible:magpie", true),
+            route("group/planner-ok", "magpie", "openai-compatible:magpie", true),
         ];
-        let models = selectors(&routes);
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].selector, "bedrock-claude:claude-haiku-5-5");
+        let selectors: Vec<String> = selectors(&routes).into_iter().map(|model| model.selector).collect();
+        assert_eq!(selectors, ["magpie:group/planner-top", "magpie:group/planner-ok"]);
     }
 
     #[test]
+    fn a_default_route_outside_the_magpie_groups_names_no_default() {
+        let info = jcode::RuntimeInfo {
+            model: Some("global.anthropic.claude-sonnet-5-5".to_owned()),
+            provider: Some("Bedrock".to_owned()),
+            routes: vec![
+                route("global.anthropic.claude-sonnet-5-5", "Bedrock", "openai-compatible:bedrock-claude", true),
+                route("group/planner-top", "magpie", "openai-compatible:magpie", true),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(catalog_of(&info).default, None);
+    }
+
+    // `selector` spells a route the way jcode's own picker does. The picker filters first.
+    #[test]
     fn native_routes_use_jcodes_own_specs() {
-        let routes = vec![
+        let specs: Vec<String> = [
             route("gpt-5", "OpenAI", "openai-api-key", true),
             route("claude-sonnet-4-6", "Anthropic", "claude-oauth", true),
             route("llama", "Antigravity", "unknown", true),
-        ];
-        let selectors: Vec<String> = selectors(&routes).into_iter().map(|model| model.selector).collect();
-        assert_eq!(selectors, ["openai-api:gpt-5", "claude-oauth:claude-sonnet-4-6", "antigravity:llama"]);
+            route("group/planner-top", "magpie", "openai-compatible:magpie", true),
+        ]
+        .iter()
+        .map(selector)
+        .collect();
+        assert_eq!(specs, ["openai-api:gpt-5", "claude-oauth:claude-sonnet-4-6", "antigravity:llama", "magpie:group/planner-top"]);
     }
 
     #[test]
     fn unavailable_routes_and_duplicates_are_dropped() {
         let routes = vec![
-            route("gpt-5", "OpenAI", "openai-api-key", false),
-            route("gpt-5", "OpenAI", "openai-api-key", true),
-            route("gpt-5", "OpenAI", "openai-api-key", true),
+            route("group/planner-top", "magpie", "openai-compatible:magpie", false),
+            route("group/planner-top", "magpie", "openai-compatible:magpie", true),
+            route("group/planner-top", "magpie", "openai-compatible:magpie", true),
         ];
         assert_eq!(selectors(&routes).len(), 1);
     }
@@ -1171,7 +1198,7 @@ mod tests {
         let socket = root.join("jcode.sock");
         let seen = numbering_bridge(&socket);
         let launch = Launch { jcode_socket: Some(socket), ..Default::default() };
-        let pane = launch_new(&db, &launch, root.to_str().unwrap(), &brief, Start::PlanInto(Some("openai-api:gpt-5"), Some("high")), None, "Fix", false).unwrap();
+        let pane = launch_new(&db, &launch, root.to_str().unwrap(), &brief, Start::PlanInto(Some("magpie:group/execution"), Some("high")), None, "Fix", false).unwrap();
         assert_eq!(pane, "jcode:sid-0");
         let seen = seen.lock().unwrap();
         let create = seen.iter().find(|request| request["req"] == "create_session").unwrap();
@@ -1180,7 +1207,7 @@ mod tests {
         assert!(send["content"].as_str().unwrap().contains("Plan only"), "the planner is told to plan");
         let entry = lookup(&db, "sid-0").unwrap();
         assert_eq!(entry.stage, Stage::Plan);
-        assert_eq!(entry.executor.as_deref(), Some("openai-api:gpt-5"));
+        assert_eq!(entry.executor.as_deref(), Some("magpie:group/execution"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1199,7 +1226,7 @@ mod tests {
             effort: Some("low".to_owned()),
             phase: Phase::Running,
             stage: Stage::Plan,
-            executor: Some("openai-api:gpt-5".to_owned()),
+            executor: Some("magpie:group/execution".to_owned()),
             executor_effort: Some("high".to_owned()),
             ..Entry::default()
         };
@@ -1207,7 +1234,7 @@ mod tests {
         assert_eq!(hand_off(&db, &launch, &planner, "1. Edit a.rs"), 0);
         let seen = seen.lock().unwrap();
         let set_model = seen.iter().find(|request| request["req"] == "set_model").unwrap();
-        assert_eq!(set_model["model"], "openai-api:gpt-5");
+        assert_eq!(set_model["model"], "magpie:group/execution");
         let effort = seen.iter().find(|request| request["req"] == "set_reasoning_effort").unwrap();
         assert_eq!(effort["effort"], "high");
         let prompt = seen.iter().find(|request| request["req"] == "send_message").unwrap()["content"].as_str().unwrap().to_owned();
@@ -1217,7 +1244,34 @@ mod tests {
         let executor = lookup(&db, "sid-0").unwrap();
         assert_eq!(executor.stage, Stage::Work);
         assert_eq!(executor.origin, "sid-plan", "the report reads the launch's trail");
-        assert_eq!(executor.model.as_deref(), Some("openai-api:gpt-5"));
+        assert_eq!(executor.model.as_deref(), Some("magpie:group/execution"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    // A selector stored before the rule, such as one the old picker offered, must never reach
+    // the daemon again. Every turn used to set it back, so a session stayed on Bedrock.
+    #[test]
+    fn a_stored_route_outside_the_magpie_groups_is_never_sent_to_the_daemon() {
+        let (root, brief, db) = scratch("legacy-route");
+        let socket = root.join("jcode.sock");
+        let seen = numbering_bridge(&socket);
+        let launch = Launch { jcode_socket: Some(socket), ..Default::default() };
+        let planner = Entry {
+            sid: "sid-plan".to_owned(),
+            cwd: root.display().to_string(),
+            brief: brief.display().to_string(),
+            title: "Fix".to_owned(),
+            model: Some("bedrock-claude:global.anthropic.claude-sonnet-5-5".to_owned()),
+            phase: Phase::Running,
+            stage: Stage::Plan,
+            executor: Some("deepseek-api:deepseek-v4-flash".to_owned()),
+            ..Entry::default()
+        };
+        edit(&db, |state| state.sessions.push(planner.clone())).unwrap();
+        assert_eq!(hand_off(&db, &launch, &planner, "1. Edit a.rs"), 0);
+        let seen = seen.lock().unwrap();
+        let models: Vec<&str> = seen.iter().filter(|request| request["req"] == "set_model").filter_map(|request| request["model"].as_str()).collect();
+        assert_eq!(models, ["magpie:group/planner-top"], "the executor lands on a magpie group");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
