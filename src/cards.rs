@@ -1358,7 +1358,7 @@ fn launch_text(
     // jcode takes its model and effort from its own catalog. omp's flags and plan roles do not
     // apply to it.
     if launch.engine == Engine::Jcode {
-        model_selector(launch.model.as_deref())?;
+        jcode_route(launch.model.as_deref())?;
         let path = write_brief(db, brief())?;
         let title = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
         return jcode_track::launch_new(db, launch, cwd, &path, start, image, title, false);
@@ -4273,6 +4273,17 @@ pub fn jcode_catalog(launch: &Launch) -> JcodeCatalog {
         models: catalog.models.into_iter().map(|model| (model.selector, model.name)).collect(),
         default: catalog.default,
         effort: catalog.effort,
+    }
+}
+
+/// Check a jcode model. jcode runs magpie routing groups only, so any other selector is
+/// refused for every caller, clients and direct API alike.
+pub fn jcode_route(model: Option<&str>) -> Result<Option<&str>, String> {
+    match model_selector(model)? {
+        Some(model) if !jcode::is_route(model) => {
+            Err(format!("jcode runs magpie routing groups only, not {model}"))
+        }
+        model => Ok(model),
     }
 }
 
