@@ -3,6 +3,8 @@
 const S = {
   cards: [],
   deferred: [],
+  done: [],
+  closingDone: false,
   linkDeferred: null,
   counts: {},
   version: -1,
@@ -395,6 +397,9 @@ const S = {
     updateCounts();
     setConnection(S.connection);
     document.title = S.cards.length ? `(${S.cards.length}) triage` : 'triage — decision inbox';
+    $('#btn-done')?.toggleAttribute('hidden', !S.done.length);
+    if ($('#done-count')) $('#done-count').textContent = String(S.done.length);
+    if ($('#done')?.open) renderDone();
   }
   function snapshot() {
     const d = S.shownId && S.drafts.get(S.shownId),
@@ -474,6 +479,20 @@ const S = {
     const byId = new Map(q.cards.map((c) => [c.id, c])),
       deck = S.cards.map((c) => byId.get(c.id)).filter((c) => c && !S.inflight.has(c.id)),
       held = new Set(deck.map((c) => c.id));
+    // Finished reports and Reading list cards wait in the Done list, out of the deck.
+    const agentUris = new Set(q.cards.filter((c) => c.kind !== 'info' && c.source?.uri).map((c) => c.source.uri));
+    S.done = q.cards.filter(
+      (c) =>
+        c.kind === 'info' &&
+        !held.has(c.id) &&
+        !S.inflight.has(c.id) &&
+        (Number(c.priority) === 5 ||
+          (['complete', 'complete-pending-verification'].includes(c.status) &&
+            /^Plan into \+ (Fix|Act)\b/.test(c.star?.task || '') &&
+            !c.star?.action &&
+            !agentUris.has(c.source?.uri))),
+    );
+    for (const c of S.done) held.add(c.id);
     // Hold arrivals below the hand so a stale key cannot answer them.
     for (const c of q.cards.filter((x) => !held.has(x.id) && !S.inflight.has(x.id)).sort(byPriority)) {
       let at = Math.min(deck.length, Math.max(4, S.idx + 4));
@@ -1608,6 +1627,8 @@ const S = {
               ),
         ),
       );
+    if (S.done.length)
+      kids.push(h('button', { type: 'button', class: 'btn', onclick: openDoneList }, `Done list · ${S.done.length}`));
     kids.push(
       h(
         'ul',
@@ -3408,6 +3429,78 @@ const S = {
       );
   }
 
+  // The Done list holds finished reports and Reading list cards. Z closes them all.
+  function renderDone() {
+    $('#done-list').replaceChildren(
+      ...(S.done.length
+        ? S.done.map((c) =>
+            el(
+              'li',
+              'history-item',
+              el('div', 'h-meta', chip(c.kind), rowStatus({ card: c }), el('span', 'h-source', sourceName(c.source || {}))),
+              h('button', { type: 'button', class: 'h-title done-title', onclick: () => openDone(c.id) }, cardStatus(c).title),
+            ),
+          )
+        : [el('li', 'muted', 'Nothing left to close.')]),
+    );
+    $('#done-close-all').disabled = !S.done.length;
+  }
+  function openDoneList() {
+    renderDone();
+    showDialog($('#done'));
+  }
+  // Moves a Done card into the deck, in front of the card on show.
+  function adoptDone(id) {
+    const c = S.done.find((x) => x.id === id);
+    if (!c) return false;
+    const at = Math.min(S.idx, S.cards.length);
+    S.cards.splice(at, 0, c);
+    S.idx = at;
+    S.done = S.done.filter((x) => x.id !== id);
+    S.counts = countsFrom(S.cards);
+    return true;
+  }
+  function openDone(id) {
+    if (!adoptDone(id)) return;
+    const d = $('#done');
+    if (d.open) {
+      d.close();
+      closeDialog(d);
+    }
+    S.linkAnswered = false;
+    render();
+  }
+  // Closes each Done card in order. A card the daemon no longer queues counts as closed.
+  async function closeDone() {
+    if (S.closingDone || !S.done.length) return;
+    S.closingDone = true;
+    const failed = [];
+    let closed = 0;
+    for (const c of S.done.slice()) {
+      const verb = Number(c.priority) === 5 ? 'answer' : 'close',
+        body = verb === 'answer' ? { option: null, text: null } : {};
+      S.inflight.add(c.id);
+      try {
+        await api(`/v1/cards/${enc(c.id)}/${verb}`, body);
+        closed++;
+      } catch (e) {
+        if (e.status !== 404 && e.status !== 409) failed.push(e.message);
+      } finally {
+        S.inflight.delete(c.id);
+        S.done = S.done.filter((x) => x.id !== c.id);
+        S.actionRevision++;
+        updateHeader();
+      }
+    }
+    S.closingDone = false;
+    if (failed.length) {
+      const message = `${failed.length} Done ${failed.length === 1 ? 'card' : 'cards'} not closed: ${failed[0]}`;
+      toast(message, true);
+      announce(`Error: ${message}`);
+    } else if (closed) announce(`Closed ${closed} Done ${closed === 1 ? 'card' : 'cards'}`);
+    void refresh();
+  }
+
   // The context thread: one card's whole story, oldest first.
   async function openContext(id) {
     S.contextId = id;
@@ -3505,7 +3598,7 @@ const S = {
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     const t = e.target,
       // Peek, History and Context take the keys of their Emacs buffers. Context opens above History.
-      view = ['context', 'history', 'peek'].map((id) => $(`#${id}`)).find((d) => d?.open);
+      view = ['context', 'history', 'peek', 'done'].map((id) => $(`#${id}`)).find((d) => d?.open);
     if (view) {
       if (textField(t)) return;
       const shown = current(),
@@ -3523,6 +3616,7 @@ const S = {
               t: () => row && $('.h-context', row)?.click(),
               r: () => row && $('.h-reload', row)?.click(),
             },
+            done: { Z: closeDone },
             context: { g: () => openContext(S.contextId) },
           }[view.id][e.key] || (e.key === 'q' && (() => view.close()));
       if (fn) {
@@ -3556,6 +3650,8 @@ const S = {
       });
     if (key === '?') return run(() => showDialog($('#keys')));
     if (key === 'h') return run(openHistory);
+    if (key === 'z') return run(openDoneList);
+    if (key === 'Z') return run(closeDone);
     if (key === 'c') return run(openCompose);
     if (key === 'S') return run(openSettings);
     if (key === 'g') return run(retryNow);
@@ -3621,6 +3717,8 @@ const S = {
     true,
   );
   $('#btn-history').addEventListener('click', openHistory);
+  $('#btn-done').addEventListener('click', openDoneList);
+  $('#done-close-all').addEventListener('click', closeDone);
   $('#btn-compose').addEventListener('click', openCompose);
   $('#btn-keys').addEventListener('click', () => showDialog($('#keys')));
   if ('serviceWorker' in navigator) {
@@ -3897,6 +3995,12 @@ const S = {
     try {
       cardId = decodeURIComponent(match[1]);
     } catch {}
+    // A linked card in the Done list moves into the deck, in front of the card on show.
+    const doneAt = (S.done || []).findIndex((c) => c.id === cardId);
+    if (doneAt >= 0 && !S.cards.some((c) => c.id === cardId)) {
+      const [card] = S.done.splice(doneAt, 1);
+      S.cards.splice(Math.min(S.idx, S.cards.length), 0, card);
+    }
     const i = S.cards.findIndex((c) => c.id === cardId),
       deferred = (S.deferred || []).find((c) => c.id === cardId);
     if (i < 0) {

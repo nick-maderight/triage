@@ -47,6 +47,7 @@ function harness() {
       connection: 'connected',
       initialized: true,
       cards: [],
+      done: [],
       history: { loading: false, loaded: true, error: null, today: 0, lastAt: null },
       offline: false,
       offlineTimer: 0,
