@@ -234,7 +234,7 @@ Defaults name the execution row and high."
                 ((symbol-function 'read-multiple-choice)
                  (lambda (_prompt choices)
                    (setq used-multiple-choice t)
-                  (should (equal (mapcar #'car choices) '(?d ?o ?O ?j ?D)))
+                  (should (equal (mapcar #'car choices) '(?d ?o ?O ?D)))
                    (nth 1 choices)))
                 ((symbol-function 'completing-read)
                  (lambda (&rest _args) "omp")))
@@ -699,22 +699,3 @@ Defaults name the execution row and high."
 (provide 'triage-launch-test)
 ;;; triage-launch-test.el ends here
 
-(ert-deftest triage-launch-test-jcode-sheet-offers-goal-and-plan-into ()
-  "A jcode sheet offers Goal and Plan into, and its execution rows name jcode's default."
-  (with-temp-buffer
-    (let ((triage-launch--daemon-engine "omp")
-          (triage-launch--advanced t))
-      (triage-launch-test--sheet 'compose "plan-into" "fix")
-      (setq triage-launch--engine "jcode"
-            triage-launch--catalogs
-            '(("jcode" (engine . "jcode")
-               (default_mode . "plan-into")
-                       (default . "magpie:group/planner-top")
-                       (models ((selector . "magpie:group/planner-top")
-                                (name . "group/planner-top (magpie)"))))))
-      (triage-launch--draw)
-      (should (equal (mapcar #'car (triage-launch--offered-modes)) '("goal" "plan-into")))
-      (should (equal (triage-launch--effective-mode) "plan-into"))
-      (should (equal (triage-launch--model-default) "Default (group/planner-top (magpie))"))
-      (should (equal (triage-launch--executor-default) "Default (jcode default)"))
-      (should (equal (triage-launch--executor-effort-default) "Default (jcode default)")))))

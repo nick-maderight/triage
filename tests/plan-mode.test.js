@@ -432,7 +432,6 @@ test('finding options open the session sheet and answer with its choices', async
       sourceName: () => 'unknown',
       ompsdkOf: () => null,
       dshOf: () => null,
-      jcodeOf: () => null,
       setPickerValue() {},
       clearModels() {},
       noteValue: (current) => state.drafts.get(current.id).note.trim() || null,
@@ -857,8 +856,8 @@ test('a dsh catalog labels and levels follow the mode the sheet shows', () => {
   assert.equal(pickers['compose-executor-effort'].fallback, 'dsh default');
 });
 
-test('a jcode sheet offers Goal and Plan into and keeps a picked Plan into', () => {
-  const engine = { value: 'jcode' },
+test('a dsh sheet offers Goal and Plan into and keeps a picked Plan into', () => {
+  const engine = { value: 'dsh' },
     modeButtons = ['goal', 'plan', 'plan-into'].map((value) => ({ dataset: { value }, hidden: false })),
     context = vm.createContext({
       $: (selector) =>
@@ -874,9 +873,9 @@ test('a jcode sheet offers Goal and Plan into and keeps a picked Plan into', () 
     `${app.slice(app.indexOf('  const DSH_MODES'), app.indexOf('  // What a session is asked'))}\n${functionSource('sheetMode')}\n${functionSource('showSheetTarget')}\nObject.assign(globalThis, { sheetMode, showSheetTarget });`,
     context,
   );
-  context.showSheetTarget(null, 'jcode');
+  context.showSheetTarget(null, 'dsh');
   assert.deepEqual(modeButtons.filter((b) => !b.hidden).map((b) => b.dataset.value), ['goal', 'plan-into']);
   assert.equal(context.sheetMode('plan-into'), 'plan-into');
-  assert.equal(context.sheetMode('plan'), 'plan-into', 'a standalone plan maps to plan into, the jcode default');
+  assert.equal(context.sheetMode('plan'), 'plan-into', 'a standalone plan maps to plan into, the dsh default');
   assert.equal(context.sheetMode(null), 'plan-into');
 });

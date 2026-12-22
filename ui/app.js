@@ -162,14 +162,12 @@ const S = {
   };
   const answerable = (c) => (c.kind !== 'ask' && c.kind !== 'plan') || c.answerable !== false,
     ompsdkUri = 'ompsdk://session/',
-    jcodeUri = 'jcode://session/',
     dshUri = 'dsh://session/',
     ompsdkOf = (c) => (c.engine === 'ompsdk' && c.source?.uri?.startsWith(ompsdkUri) ? c.source.uri.slice(ompsdkUri.length) : null),
-    jcodeOf = (c) => (c.engine === 'jcode' && c.source?.uri?.startsWith(jcodeUri) ? c.source.uri.slice(jcodeUri.length) : null),
     dshOf = (c) => (c.engine === 'dsh' && c.source?.uri?.startsWith(dshUri) ? c.source.uri.slice(dshUri.length) : null),
-    paneOf = (c) => c.source?.pane || (ompsdkOf(c) ? `ompsdk:${ompsdkOf(c)}` : jcodeOf(c) ? `jcode:${jcodeOf(c)}` : dshOf(c) ? `dsh:${dshOf(c)}` : null),
-    // An ompsdk, jcode or dsh session has no tmux pane. Peek and Jump are not offered for it.
-    shownPane = (c) => (ompsdkOf(c) || jcodeOf(c) || dshOf(c) ? null : paneOf(c)),
+    paneOf = (c) => c.source?.pane || (ompsdkOf(c) ? `ompsdk:${ompsdkOf(c)}` : dshOf(c) ? `dsh:${dshOf(c)}` : null),
+    // An ompsdk or dsh session has no tmux pane. Peek and Jump are not offered for it.
+    shownPane = (c) => (ompsdkOf(c) || dshOf(c) ? null : paneOf(c)),
     paneApi = (pane) => `/v1/panes/${enc(pane)}`,
     restorable = (c) => c.kind === 'info' && /^(exited|reload:exited):/.test(c.id),
     // The step a report left open, named by its `Recommended action:` line.
@@ -182,7 +180,7 @@ const S = {
     plan: 'Read-only planning. The plan arrives here for review before anything runs.',
     'plan-into': 'Plans read-only, then runs the plan without review.',
   };
-  // dsh and jcode run two modes. Goal runs the executor. Plan into runs a planner then an executor.
+  // dsh runs two modes. Goal runs the executor. Plan into runs a planner then an executor.
   // A standalone Plan has no form on either.
   const DSH_MODES = ['goal', 'plan-into'];
   // What a session is asked to do. The daemon keeps each task's direction text. The sheet
@@ -247,7 +245,7 @@ const S = {
       offered: restorable,
       run: (c) => act(c, 'restore', {}, 'restore'),
     },
-    cli: { key: 'O', label: 'Open in CLI', offered: (c) => ompsdkOf(c) || jcodeOf(c), run: (c) => act(c, 'cli', {}, 'cli') },
+    cli: { key: 'O', label: 'Open in CLI', offered: (c) => ompsdkOf(c), run: (c) => act(c, 'cli', {}, 'cli') },
     ack: {
       key: 'a',
       label: 'Acknowledge',
@@ -1240,7 +1238,7 @@ const S = {
           el(
             'p',
             null,
-            el('strong', null, c.engine === 'ompsdk' ? 'Answer in the CLI. ' : c.engine === 'jcode' ? 'Answer in the session. ' : 'Answer in the pane. '),
+            el('strong', null, c.engine === 'ompsdk' ? 'Answer in the CLI. ' : 'Answer in the pane. '),
             'This prompt is read only here.',
           ),
         ),
@@ -2468,7 +2466,7 @@ const S = {
   const PICKERS = {
     'compose-cwd': { title: 'Working directory', placeholder: 'Search or type a path', free: true, fallback: 'Home directory', options: [] },
     'compose-session': { title: 'tmux session', placeholder: 'Search sessions', free: false, fallback: 'Daemon default', options: [] },
-    'compose-engine': { title: 'Engine', placeholder: 'Search engines', free: false, fallback: 'Daemon default', options: [pickerOption('omp'), pickerOption('ompsdk'), pickerOption('jcode'), pickerOption('dsh')] },
+    'compose-engine': { title: 'Engine', placeholder: 'Search engines', free: false, fallback: 'Daemon default', options: [pickerOption('omp'), pickerOption('ompsdk'), pickerOption('dsh')] },
     'compose-model': { title: 'Model', placeholder: 'Search or type a selector', free: true, fallback: 'Daemon default', options: [] },
     'compose-thinking': { title: 'Thinking', placeholder: 'Search levels', free: false, fallback: 'Daemon default', options: [] },
     'compose-executor': { title: 'Execution model', placeholder: 'Search or type a selector', free: true, fallback: 'omp smol role', options: [] },
@@ -2837,7 +2835,7 @@ const S = {
           ? launchLevel
           : `${engine} default`
         : data.default_thinking ?? `${engine} default`;
-    if (executorCfg) executorCfg.fallback = rowLabel(data, data.default_executor) || (engine === 'jcode' ? 'jcode default' : 'omp smol role');
+    if (executorCfg) executorCfg.fallback = rowLabel(data, data.default_executor) || 'omp smol role';
     fitExecutorEffort(`${sheet}-executor-effort`, value(`${sheet}-executor`));
   }
   // The mode the sheet shows, for the fields whose defaults follow it.
@@ -2867,8 +2865,6 @@ const S = {
   // a level keeps it, a model that lists efforts takes the launch level only when it accepts it,
   // a role takes the level omp's config gives it, and anything else runs at high.
   function executorEffortDefault(data, selector, engine = 'omp') {
-    // jcode names no effort of its own for a model. Its daemon decides.
-    if (engine === 'jcode') return 'jcode default';
     const executor = selector || data?.default_executor || '@smol',
       named = executor.includes(':') ? executor.slice(executor.lastIndexOf(':') + 1) : null;
     if (named && data?.thinking?.includes(named)) return named;
@@ -2983,8 +2979,7 @@ const S = {
 
   function sheetMode(mode) {
     const engine = $('#compose-engine').value || PICKERS['compose-engine'].fallback;
-    // jcode and dsh run goal and plan into, and an unpicked or unsupported mode becomes plan into.
-    if (engine === 'jcode') return mode === 'goal' ? 'goal' : 'plan-into';
+    // dsh runs goal and plan into, and an unpicked or unsupported mode becomes plan into.
     if (engine === 'dsh') return mode === 'goal' ? 'goal' : 'plan-into';
     return mode || PICKERS['compose-model'].data?.default_mode || 'plan-into';
   }
@@ -3123,13 +3118,12 @@ const S = {
   }
   // A card supplies its own directory and tmux session, and ompsdk and dsh run no tmux session.
   function showSheetTarget(c, engine) {
-    const jcode = engine === 'jcode',
-      dsh = engine === 'dsh';
+    const dsh = engine === 'dsh';
     $('#compose-cwd-pair').hidden = Boolean(c);
-    $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk' || jcode || dsh;
-    // jcode and dsh run goal and plan into.
+    $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk' || dsh;
+    // dsh runs goal and plan into.
     for (const b of $('#compose-mode').children)
-      b.hidden = (jcode || dsh) && !DSH_MODES.includes(b.dataset.value);
+      b.hidden = dsh && !DSH_MODES.includes(b.dataset.value);
   }
   // The tasks the sheet offers. A finding's answers already decide, question by question, what to
   // investigate. Its sheet drops Investigate.
@@ -3174,7 +3168,7 @@ const S = {
       const d = draft(c),
         // A session card preselects its engine. Every other card keeps the engine last picked in
         // the sheet.
-        engine = ompsdkOf(c) ? 'ompsdk' : jcodeOf(c) ? 'jcode' : dshOf(c) ? 'dsh' : S.sheetEngine,
+        engine = ompsdkOf(c) ? 'ompsdk' : dshOf(c) ? 'dsh' : S.sheetEngine,
         // Default names the daemon's engine. A move between those two keeps the model list.
         daemon = PICKERS['compose-engine'].fallback,
         same = (field.value || daemon) === (engine || daemon);

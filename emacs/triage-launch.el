@@ -178,9 +178,9 @@ Point on the option rows stays there."
 
 (defun triage-launch--offered-modes ()
   "Return the mode rows available for the sheet's engine.
-jcode and dsh run Goal or Plan into."
+dsh runs Goal or Plan into."
   (let ((engine (triage-launch--effective-engine)))
-    (cond ((member engine '("jcode" "dsh"))
+    (cond ((equal engine "dsh")
            (seq-filter (lambda (row) (member (car row) '("goal" "plan-into")))
                        triage-card-modes))
           (t triage-card-modes))))
@@ -303,7 +303,6 @@ It names the daemon's execution model, or omp's smol role when it has none."
     (triage-launch--default-label
      (cond (model (alist-get 'name model))
            (default default)
-           ((equal (triage-launch--effective-engine) "jcode") "jcode default")
            (t "omp smol role")))))
 
 (defun triage-launch--engine-text ()
@@ -352,10 +351,7 @@ a role takes the level omp's config gives it, and any other model runs at high."
          (named (and (string-search ":" executor)
                      (car (last (split-string executor ":"))))))
     (triage-launch--default-label
-     (cond ((equal (triage-launch--effective-engine) "jcode")
-            ;; jcode's daemon decides the effort of a route.
-            "jcode default")
-           ((assq 'efforts row)
+     (cond ((assq 'efforts row)
             (let ((level (or (alist-get 'default_executor_thinking catalog)
                              (alist-get 'level row)
                              "high")))
@@ -418,7 +414,7 @@ The Advanced keys name an option only while Advanced is shown."
          ("d" (memq triage-launch--kind '(compose context)))
          ("s" (and (memq triage-launch--kind '(compose context))
                    (not (member (triage-launch--effective-engine)
-                                '("ompsdk" "jcode" "dsh")))))
+                                '("ompsdk" "dsh")))))
          (_ t))))
 
 (defun triage-launch--require (key)
@@ -815,8 +811,7 @@ openDispatch in ui/app.js."
       (triage-launch--remember-current)
       (unless (derived-mode-p 'triage-launch-mode)
         (triage-launch-mode))
-      (let* ((engine (cond ((triage-card-jcode-id card) "jcode")
-                           ((triage-card-ompsdk-id card) "ompsdk")
+      (let* ((engine (cond ((triage-card-ompsdk-id card) "ompsdk")
                            (t triage-launch--last-dispatch-engine)))
              (draft (triage-queue-draft card)))
         (unless (equal triage-launch--engine engine)
@@ -973,8 +968,7 @@ A sheet with answers cannot investigate, because each question decides that."
   (triage-launch--require "e")
   (let ((engine (triage-launch--read-fixed
                  "Engine"
-                 '(("Default" nil) ("omp" "omp") ("ompsdk" "ompsdk")
-                   ("jcode" "jcode") ("dsh" "dsh")))))
+                 '(("Default" nil) ("omp" "omp") ("ompsdk" "ompsdk") ("dsh" "dsh")))))
     (setq triage-launch--engine engine
           triage-launch--model nil
           triage-launch--thinking nil

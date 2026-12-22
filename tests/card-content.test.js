@@ -148,7 +148,7 @@ test('a card names the engine that ran its session, and a producer card names no
     session = (uri) => ({ uri, label: 'Deploy check', cwd: '/srv/app' });
 
   assert.deepEqual(engine({ engine: 'ompsdk', source: session('ompsdk://session/s1') }), ['Engine', 'ompsdk']);
-  assert.deepEqual(engine({ engine: 'jcode', source: session('jcode://session/s1') }), ['Engine', 'jcode']);
+  assert.deepEqual(engine({ engine: 'dsh', source: session('dsh://session/s1') }), ['Engine', 'dsh']);
   assert.deepEqual(
     engine({ source: { ...session('tmux://pane/%7'), pane: '%7', target: 'work:1.0' } }),
     ['Engine', 'omp'],

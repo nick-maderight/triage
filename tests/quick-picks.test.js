@@ -23,7 +23,7 @@ function quick(pickers) {
         this.attrs[name] = next;
       },
     }),
-    engine = { children: ['omp', 'ompsdk', 'jcode', 'dsh'].map(button) },
+    engine = { children: ['omp', 'ompsdk', 'dsh'].map(button) },
     model = {
       children: [],
       replaceChildren(...kids) {

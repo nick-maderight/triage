@@ -17,8 +17,6 @@ pub struct AppState {
     pub tracker: Mutex<Tracker>,
     /// The ompsdk poll's memory, apart from `tracker` so its calls wait without blocking the inbox poll.
     pub ompsdk: Mutex<crate::cards::OmpsdkMemo>,
-    /// The jcode poll's memory, kept apart for the same reason.
-    pub jcode: Mutex<crate::cards::JcodeMemo>,
     /// Where and how triage launches omp sessions, from `triage serve` flags.
     pub launch: crate::cards::Launch,
     /// Host names accepted besides loopback, from `serve --allow-host`.
@@ -524,7 +522,7 @@ async fn answer(
 }
 
 /// omp and ompsdk share selectors, so a switch between them keeps the daemon's model and
-/// thinking level. jcode names its own routes and efforts, so a switch to or from it drops both.
+/// thinking level. dsh names its own routes and efforts, so a switch to or from it drops both.
 fn apply_launch_choices(
     launch: &mut crate::cards::Launch,
     engine: Option<&str>,
@@ -540,19 +538,12 @@ fn apply_launch_choices(
         }
         launch.engine = engine;
     }
-    let model = if launch.engine == crate::cards::Engine::Jcode {
-        crate::cards::jcode_route(model)?
-    } else {
-        crate::cards::model_selector(model)?
-    };
+    let model = crate::cards::model_selector(model)?;
     if let Some(model) = model {
         launch.model = Some(model.to_owned());
     }
     if let Some(thinking) = thinking.map(str::trim).filter(|thinking| !thinking.is_empty()) {
-        // jcode's efforts belong to its models and providers. The daemon checks the choice.
-        if launch.engine == crate::cards::Engine::Jcode {
-            crate::cards::jcode_effort(Some(thinking))?;
-        } else if !crate::cards::THINKING_LEVELS.contains(&thinking) {
+        if !crate::cards::THINKING_LEVELS.contains(&thinking) {
             return Err(format!("unknown thinking level {thinking}"));
         }
         launch.thinking = Some(thinking.to_owned());
@@ -569,13 +560,7 @@ fn check_start(launch: &crate::cards::Launch, start: crate::cards::Start<'_>) ->
         return Ok(());
     }
     if let crate::cards::Start::PlanInto(executor, effort) = start {
-        // jcode's executor is one of its own routes, at an effort its daemon checks.
-        if launch.engine == crate::cards::Engine::Jcode {
-            crate::cards::jcode_route(executor)?;
-            crate::cards::jcode_effort(effort)?;
-        } else {
-            crate::cards::plan_into_choices(executor, effort)?;
-        }
+        crate::cards::plan_into_choices(executor, effort)?;
     }
     Ok(())
 }
@@ -811,8 +796,7 @@ async fn close(
     request: Option<axum::Json<CardNoteRequest>>,
 ) -> axum::response::Response {
     let note = request.and_then(|request| request.0.note).filter(|note| !note.trim().is_empty());
-    let launch = state.launch.clone();
-    card_action(state, id, move |db, card| crate::cards::close(db, &card, &launch, note.as_deref())).await
+    card_action(state, id, move |db, card| crate::cards::close(db, &card, note.as_deref())).await
 }
 async fn request_report(
     State(state): State<Arc<AppState>>,
@@ -1191,11 +1175,6 @@ fn top_models(pinned: &[String], used: Vec<String>, listed: impl Fn(&str) -> boo
     top
 }
 
-/// The omp catalog name of a magpie routing group. jcode's `magpie:group/<id>` is omp's `magpie/group/<id>`.
-fn omp_name(selector: &str, models: &[Model]) -> Option<String> {
-    let omp = format!("magpie/group/{}", selector.strip_prefix(crate::jcode::ROUTE_PREFIX)?);
-    models.iter().find(|model| model.selector == omp).map(|model| model.name.clone())
-}
 
 /// Count the model a launch request names toward those buttons. A failed write loses one count.
 fn note_model_use(db: &Db, launch: &crate::cards::Launch, model: Option<&str>) {
@@ -1279,39 +1258,7 @@ async fn models(
         });
         return axum::Json(body).into_response();
     }
-    // omp's catalog never waits for jcode, and jcode's daemon is queried only when asked.
-    let body = if engine == crate::cards::Engine::Jcode {
-        let launch = state.launch.clone();
-        let catalog = tokio::task::spawn_blocking(move || crate::cards::jcode_catalog(&launch))
-            .await
-            .unwrap_or_else(|_| crate::cards::JcodeCatalog { models: Vec::new(), default: None, effort: None });
-        let omp = MODELS.read().ok();
-        let models = catalog
-            .models
-            .into_iter()
-            .map(|(selector, name)| {
-                let name = omp.as_ref().and_then(|slot| omp_name(&selector, &slot.models)).unwrap_or(name);
-                Model { selector, name, level: None, efforts: None }
-            })
-            .collect::<Vec<_>>();
-        // A jcode daemon under jcode flags starts on them. Otherwise a new session starts on the
-        // route and effort the jcode daemon reports, and that route heads the buttons.
-        let default = default.map(str::to_owned).or(catalog.default);
-        let default_thinking = default_thinking.map(str::to_owned).or(catalog.effort);
-        let pinned: Vec<String> = default.iter().chain(state.pinned_models.iter()).cloned().collect();
-        serde_json::json!({
-            "engine": engine.name(),
-            "models": models,
-            // Plan into runs its plan on a second session, which can be on any route.
-            "execution_models": models,
-            "thinking": [],
-            "default_mode": crate::cards::DEFAULT_MODE,
-            "default": default,
-            "default_thinking": default_thinking,
-            "default_executor": default,
-            "top": top_models(&pinned, used, |selector| models.iter().any(|model| model.selector == selector)),
-        })
-    } else {
+    let body = {
         let catalog = MODELS.try_read().map(|slot| slot.clone()).unwrap_or_default();
         serde_json::json!({
             "engine": engine.name(),
@@ -2020,25 +1967,6 @@ pub async fn serve(
             .await;
             if let Ok(Ok(Some(version))) = result {
                 let _ = ompsdk_state.bus.send(version);
-            }
-        }
-    });
-    let jcode_state = Arc::clone(&state);
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            interval.tick().await;
-            let state = Arc::clone(&jcode_state);
-            let result = tokio::task::spawn_blocking(move || {
-                let mut memo = state.jcode.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let written = memo.tick(&state.db, &state.launch).written;
-                drop(memo);
-                if written > 0 { state.db.version().map(Some) } else { Ok(None) }
-            })
-            .await;
-            if let Ok(Ok(Some(version))) = result {
-                let _ = jcode_state.bus.send(version);
             }
         }
     });

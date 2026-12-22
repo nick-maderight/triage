@@ -146,9 +146,7 @@ Signal a `user-error' when CARD is no longer in the queue."
 
 (defun triage-inbox--read-only-notice (card)
   "Return the notice that explains how to answer CARD outside the deck."
-  (cond ((triage-card-jcode-id card)
-         "Answer in the session. This prompt is read only here.")
-        ((triage-card-ompsdk-id card)
+  (cond ((triage-card-ompsdk-id card)
          "Answer in the CLI. This prompt is read only here.")
         (t "Answer in the pane. This prompt is read only here.")))
 
@@ -932,7 +930,7 @@ The sheet starts a fresh session for the card."
   (triage-inbox--act (triage-inbox--card 'restore) "restore" nil))
 
 (defun triage-inbox-open-cli ()
-  "Open the ompsdk or jcode session behind the shown card in a window of its own."
+  "Open the ompsdk session behind the shown card in a window of its own."
   (interactive)
   (triage-inbox--act (triage-inbox--card 'cli) "cli" nil))
 

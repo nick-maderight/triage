@@ -37,8 +37,6 @@ A status without a tone is stored as (LABEL), so its tone is nil.")
 (defconst triage-card--ompsdk-uri-prefix "ompsdk://session/"
   "URI prefix of a card that belongs to an ompsdk session.")
 
-(defconst triage-card--jcode-uri-prefix "jcode://session/"
-  "URI prefix of a card that belongs to a jcode session.")
 (defconst triage-card--dsh-uri-prefix "dsh://session/"
   "URI prefix of a card that belongs to a dsh session.")
 
@@ -170,32 +168,21 @@ Port of cardStatus and legacyStatus in ui/app.js."
   "Return the ompsdk session id of CARD, or nil when it has none."
   (triage-card--session-id card "ompsdk" triage-card--ompsdk-uri-prefix))
 
-(defun triage-card-jcode-id (card)
-  "Return the jcode session id of CARD, or nil when it has none."
-  (triage-card--session-id card "jcode" triage-card--jcode-uri-prefix))
-
 (defun triage-card-dsh-id (card)
   "Return the dsh session id of CARD, or nil when it has none."
   (triage-card--session-id card "dsh" triage-card--dsh-uri-prefix))
 
 (defun triage-card-pane (card)
   "Return the pane that CARD came from, or nil.
-An ompsdk card names its pane as ompsdk:ID, a jcode card as jcode:ID, and
-a dsh card as dsh:ID."
+An ompsdk card names its pane as ompsdk:ID and a dsh card as dsh:ID."
   (or (alist-get 'pane (alist-get 'source card))
-      (let ((id (or (triage-card-ompsdk-id card) (triage-card-jcode-id card)
-                    (triage-card-dsh-id card))))
-        (and id (concat (cond ((triage-card-jcode-id card) "jcode:")
-                              ((triage-card-dsh-id card) "dsh:")
-                              (t "ompsdk:"))
-                         id)))))
+      (let ((id (or (triage-card-ompsdk-id card) (triage-card-dsh-id card))))
+        (and id (concat (if (triage-card-dsh-id card) "dsh:" "ompsdk:") id)))))
 
 (defun triage-card-shown-pane (card)
   "Return the pane of CARD that Peek and Jump can show, or nil.
-An ompsdk, jcode or dsh session runs inside the daemon, so it has no pane
-to show."
-  (and (not (or (triage-card-ompsdk-id card) (triage-card-jcode-id card)
-                (triage-card-dsh-id card)))
+An ompsdk or dsh session runs inside the daemon, so it has no pane to show."
+  (and (not (or (triage-card-ompsdk-id card) (triage-card-dsh-id card)))
        (triage-card-pane card)))
 
 (defun triage-card-answerable-p (card)
