@@ -65,6 +65,66 @@
   (should (equal (triage-inbox-test--arrival "p3-1")
                  '("p3-1" "p3-2" "p3-3" "p3-4" "urgent" "p3-5" "p3-6"))))
 
+(defun triage-inbox-test--queue (cards)
+  "Apply CARDS as one queue response and return the deck and Done ids."
+  (let* ((triage-queue-cards nil)
+         (triage-queue-done nil)
+         (triage-queue-shown-id nil)
+         (triage-queue--inflight (make-hash-table :test #'equal))
+         (triage-queue--drafts (make-hash-table :test #'equal))
+         (triage-queue-update-hook nil)
+         triage-queue-counts triage-queue-version triage-queue-initialized
+         triage-queue-unreachable-since)
+    (triage-queue--apply `((cards . ,cards)))
+    (list (mapcar (lambda (card) (alist-get 'id card)) triage-queue-cards)
+          (mapcar (lambda (card) (alist-get 'id card)) triage-queue-done))))
+
+(defun triage-inbox-test--report (id task status &optional action)
+  "Return an info card with ID, Star TASK and STATUS, and ACTION when given."
+  `((id . ,id) (kind . "info") (priority . 3) (created_ms . 1)
+    (status . ,status) (title . "Done: report")
+    (source . ((uri . ,(format "ompsdk://session/%s" id))))
+    (star . ((task . ,task) (action . ,action)))))
+
+(ert-deftest triage-inbox-test-reading-list-card-moves-to-done ()
+  "A priority 5 card leaves the deck for the Done list."
+  (should (equal (triage-inbox-test--queue
+                  `(((id . "rl") (kind . "info") (priority . 5) (created_ms . 1))
+                    ((id . "p3") (kind . "info") (priority . 3) (created_ms . 2))))
+                 '(("p3") ("rl")))))
+
+(ert-deftest triage-inbox-test-finished-fix-report-moves-to-done ()
+  "A complete Plan into + Fix report with no open step leaves the deck."
+  (should (equal (triage-inbox-test--queue
+                  (list (triage-inbox-test--report "r1" "Plan into + Fix: a" "complete")))
+                 '(() ("r1")))))
+
+(ert-deftest triage-inbox-test-report-with-open-step-stays-in-deck ()
+  "A finished report that names a next step stays in the deck."
+  (should (equal (triage-inbox-test--queue
+                  (list (triage-inbox-test--report "r1" "Plan into + Act: a" "complete" "Ship it")))
+                 '(("r1") ()))))
+
+(ert-deftest triage-inbox-test-report-with-queued-agent-question-stays-in-deck ()
+  "A finished report stays in the deck while its session queues a question."
+  (should (equal (triage-inbox-test--queue
+                  (list (triage-inbox-test--report "r1" "Plan into + Fix: a" "complete")
+                        '((id . "q1") (kind . "ask") (priority . 2) (created_ms . 3)
+                          (source . ((uri . "ompsdk://session/r1"))))))
+                 '(("q1" "r1") ()))))
+
+(ert-deftest triage-inbox-test-open-done-puts-card-before-shown ()
+  "Opening a Done card puts it in front of the card on show."
+  (let* ((triage-queue-shown-id "p3")
+         (triage-queue-cards '(((id . "p3") (kind . "info"))))
+         (triage-queue-done '(((id . "rl") (kind . "info"))))
+         (triage-queue-counts nil)
+         (triage-queue-update-hook nil))
+    (should (triage-queue-open-done "rl"))
+    (should (equal (mapcar (lambda (c) (alist-get 'id c)) triage-queue-cards)
+                   '("rl" "p3")))
+    (should-not triage-queue-done)))
+
 (ert-deftest triage-inbox-test-arrival-stays-four-places-below-the-shown-card ()
   "An arrival enters four places below a card deep in the deck."
   (should (equal (triage-inbox-test--arrival "p3-3")

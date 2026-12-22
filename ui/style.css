@@ -1643,6 +1643,22 @@ dialog.picker::backdrop {
   font-weight: 500;
   line-height: 1.4;
 }
+/* A Done row's title is a button that opens its card in the deck. */
+.done-title {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
 .h-result {
   color: var(--muted);
   font-size: 13px;

@@ -44,6 +44,7 @@
       triage-queue--advance nil
       triage-queue--remote-until 0.0
       triage-queue-counts nil
+      triage-queue-done nil
       triage-queue-version nil
       triage-queue-initialized nil
       triage-queue-connection 'connecting

@@ -30,6 +30,10 @@ Until float time UNTIL, the card with ID only accepts RUN.")
 (defvar triage-queue-counts nil
   "Counts of the queue cards by kind, from `triage-card-counts'.")
 
+(defvar triage-queue-done nil
+  "Finished reports and Reading list cards held out of the deck.
+These close together with `triage-queue-close-done'.")
+
 (defvar triage-queue-version nil
   "Queue version the daemon reported on the last good refresh.")
 
@@ -219,18 +223,41 @@ A saved edit of its option draft goes to the kill ring, so the words survive."
             (remhash id by-id)))))
     deck))
 
+(defun triage-queue--done-p (card incoming)
+  "Return non-nil when CARD of INCOMING belongs in the Done list.
+A Reading list card (priority 5) does.  So does a finished Fix or Act
+report whose step is closed and whose session has no question queued."
+  (and (equal (alist-get 'kind card) "info")
+       (or (eql (alist-get 'priority card) 5)
+           (and (member (alist-get 'status card) '("complete" "complete-pending-verification"))
+                (string-match-p "\\`Plan into \\+ \\(Fix\\|Act\\)\\b"
+                                (or (alist-get 'task (alist-get 'star card)) ""))
+                (not (alist-get 'action (alist-get 'star card)))
+                (not (cl-some (lambda (other)
+                                (and (not (equal (alist-get 'kind other) "info"))
+                                     (equal (alist-get 'uri (alist-get 'source other))
+                                            (alist-get 'uri (alist-get 'source card)))))
+                              incoming))))))
+
 (defun triage-queue--apply (body)
   "Replace the queue with the good queue response BODY and prune drafts."
-  (let ((incoming (alist-get 'cards body))
-        (known (make-hash-table :test #'equal))
-        stale)
+  (let* ((incoming (alist-get 'cards body))
+         (known (make-hash-table :test #'equal))
+         stale)
     (dolist (card incoming)
       (puthash (alist-get 'id card) t known))
     (maphash (lambda (id _) (puthash id t known)) triage-queue--inflight)
     (maphash (lambda (id _) (unless (gethash id known) (push id stale)))
              triage-queue--drafts)
     (mapc #'triage-queue--forget-draft stale)
-    (setq triage-queue-cards (triage-queue--deck incoming))
+    (setq triage-queue-done
+          (cl-remove-if-not (lambda (card)
+                              (and (triage-queue--done-p card incoming)
+                                   (not (gethash (alist-get 'id card) triage-queue--inflight))))
+                            incoming))
+    (setq triage-queue-cards
+          (triage-queue--deck
+           (cl-remove-if (lambda (card) (memq card triage-queue-done)) incoming)))
     (setq triage-queue-counts (triage-card-counts triage-queue-cards)
           triage-queue-version (alist-get 'version body)
           triage-queue-client-stale (let ((built (alist-get 'emacs body)))
@@ -314,6 +341,54 @@ Return nil if CARD is absent or guarded, else t."
                                            'face 'error)))
                (triage-queue--settle id)))
       t)))
+
+(defun triage-queue-open-done (id)
+  "Move the Done card ID into the deck, in front of the card on show.
+Return non-nil when ID was in the Done list."
+  (let ((card (cl-find id triage-queue-done
+                       :key (lambda (c) (alist-get 'id c)) :test #'equal)))
+    (when card
+      (let ((at (min (length triage-queue-cards)
+                     (or (cl-position triage-queue-shown-id triage-queue-cards
+                                      :key (lambda (c) (alist-get 'id c)) :test #'equal)
+                         0))))
+        (setq triage-queue-done (delq card triage-queue-done)
+              triage-queue-cards (append (cl-subseq triage-queue-cards 0 at)
+                                         (list card)
+                                         (nthcdr at triage-queue-cards))
+              triage-queue-counts (triage-card-counts triage-queue-cards)))
+      (run-hooks 'triage-queue-update-hook)
+      t)))
+
+(defun triage-queue-close-done ()
+  "Close every Done card, one request at a time, then refresh the queue.
+Priority 5 cards are acknowledged.  The rest are closed with their session.
+A card the daemon already dropped counts as closed."
+  (let ((cards triage-queue-done))
+    (setq triage-queue-done nil)
+    (triage-queue--close-next cards)))
+
+(defun triage-queue--close-next (cards)
+  "Close the first of CARDS, then the rest in order."
+  (if (null cards)
+      (triage-queue-refresh)
+    (let* ((card (car cards))
+           (id (alist-get 'id card))
+           (ack (eql (alist-get 'priority card) 5))
+           (verb (if ack "answer" "close"))
+           (body (if ack '((option . :null) (text . :null)) nil)))
+      (puthash id t triage-queue--inflight)
+      (triage-api-request
+       'post (triage-api-card-path id verb)
+       :body body
+       :then (lambda (_response)
+               (remhash id triage-queue--inflight)
+               (triage-queue--close-next (cdr cards)))
+       :else (lambda (status reason)
+               (remhash id triage-queue--inflight)
+               (unless (memq status '(404 409))
+                 (message "! %s · %s" reason (triage-card-title-of card)))
+               (triage-queue--close-next (cdr cards)))))))
 
 (provide 'triage-queue)
 ;;; triage-queue.el ends here

@@ -75,6 +75,8 @@ A plist with :today (the count), :last-at (milliseconds), :error,
     (keymap-set map "?" #'triage-inbox-menu)
     (keymap-set map "q" #'quit-window)
     (keymap-set map "<remap> <mwheel-scroll>" #'triage-inbox-wheel)
+    (keymap-set map "z" #'triage-inbox-done)
+    (keymap-set map "Z" #'triage-inbox-close-done)
     map)
   "Keymap for `triage-inbox-mode'.
 Every card key comes from `triage-card-actions', so the keys match the table.")
@@ -283,6 +285,11 @@ and review rows as `(step . INDEX)'."
   (insert (propertize "Inbox zero" 'font-lock-face 'triage-title) "\n")
   (insert (propertize "Nothing is waiting on you." 'font-lock-face 'triage-muted)
           "\n\n")
+  (when triage-queue-done
+    (insert (propertize (format "Done list: %d · press z to open, Z to close all"
+                                (length triage-queue-done))
+                        'font-lock-face 'triage-muted)
+            "\n\n"))
   (triage-inbox--insert-history)
   (insert "\n")
   (dolist (row '(("ask" . "Choose an answer")
@@ -530,11 +537,12 @@ goes next and the age goes last."
   (let* ((cards triage-queue-cards)
          (count (length cards))
          (idx (max 0 (min triage-inbox--idx (1- count))))
-         (counts (format "ask %d · plan %d · finding %d · info %d"
+         (counts (format "ask %d · plan %d · finding %d · info %d · done %d"
                          (alist-get 'ask triage-queue-counts 0)
                          (alist-get 'plan triage-queue-counts 0)
                          (alist-get 'finding triage-queue-counts 0)
-                         (alist-get 'info triage-queue-counts 0)))
+                         (alist-get 'info triage-queue-counts 0)
+                         (length triage-queue-done)))
          (connection (pcase triage-queue-connection
                        ('connected "Connected")
                        ('reconnecting "Reconnecting")
@@ -1018,6 +1026,25 @@ The choices come from the engine's catalog."
      :else (lambda (_status text)
              (message "%s" (propertize text 'face 'error))))))
 
+(defun triage-inbox-done ()
+  "Pick a Done card and move it into the deck to read or close."
+  (interactive)
+  (unless triage-queue-done
+    (user-error "The Done list is empty"))
+  (let* ((titles (mapcar (lambda (card)
+                           (cons (triage-card-title-of card) (alist-get 'id card)))
+                         triage-queue-done))
+         (choice (completing-read "Done: " titles nil t))
+         (id (cdr (assoc choice titles))))
+    (triage-queue-open-done id)))
+
+(defun triage-inbox-close-done ()
+  "Close every card in the Done list, one request at a time."
+  (interactive)
+  (if triage-queue-done
+      (triage-queue-close-done)
+    (user-error "The Done list is empty")))
+
 (defun triage-inbox-refresh ()
   "Retry the queue stream now and refresh the deck."
   (interactive)
@@ -1076,14 +1103,18 @@ The choices come from the engine's catalog."
      :inapt-if-not (lambda () (triage-inbox--offers-p 'restore)))
     ("O" "Open in CLI" triage-inbox-open-cli
      :inapt-if-not (lambda () (triage-inbox--offers-p 'cli)))]
-   ["Inbox"
-    ("j" "Next card" triage-inbox-next)
-    ("k" "Previous card" triage-inbox-previous)
-    ("g" "Refresh" triage-inbox-refresh)
-    ("h" "History" triage-history)
-    ("c" "New session" triage-new-session)
-    ("S" "Settings" triage-settings)
-    ("q" "Quit" quit-window)]])
+  ["Inbox"
+   ("j" "Next card" triage-inbox-next)
+   ("k" "Previous card" triage-inbox-previous)
+   ("g" "Refresh" triage-inbox-refresh)
+   ("h" "History" triage-history)
+   ("z" "Done list" triage-inbox-done
+    :inapt-if-not (lambda () triage-queue-done))
+   ("Z" "Close Done list" triage-inbox-close-done
+    :inapt-if-not (lambda () triage-queue-done))
+   ("c" "New session" triage-new-session)
+   ("S" "Settings" triage-settings)
+   ("q" "Quit" quit-window)]])
 
 (provide 'triage-inbox)
 ;;; triage-inbox.el ends here
