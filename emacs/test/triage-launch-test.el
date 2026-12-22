@@ -708,7 +708,7 @@ Defaults name the execution row and high."
       (setq triage-launch--engine "jcode"
             triage-launch--catalogs
             '(("jcode" (engine . "jcode")
-                       (default_mode . "goal")
+               (default_mode . "plan-into")
                        (default . "magpie:group/planner-top")
                        (models ((selector . "magpie:group/planner-top")
                                 (name . "group/planner-top (magpie)"))))))

@@ -26,7 +26,7 @@ const MAX_FRAME: usize = 16 * 1024 * 1024;
 
 /// Every jcode route triage offers or sends is a magpie routing group, spelled the way jcode's
 /// own picker spells it. Nothing else, whatever credentials the daemon holds.
-const ROUTE_PREFIX: &str = "magpie:group/";
+pub(crate) const ROUTE_PREFIX: &str = "magpie:group/";
 
 /// The route a session moves to when it holds a choice outside the routing groups. It is the
 /// group jcode's own config starts sessions on. A daemon without it refuses the switch, so the

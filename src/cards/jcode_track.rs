@@ -216,20 +216,23 @@ fn create_connection(socket: &Path, cwd: &str, read_only: bool) -> Result<(Arc<C
 /// again before its prompt.
 fn configure(client: &Client, sid: &str, model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
     if let Some(model) = model {
-        // A choice stored before the magpie-only rule moves to a routing group. Skipping it
-        // would leave the session on the provider it already runs.
-        let model = if jcode::is_route(model) {
-            model
-        } else {
-            eprintln!("triage: jcode: {sid} held {model}, which is no magpie routing group; using {}", jcode::FALLBACK_ROUTE);
-            jcode::FALLBACK_ROUTE
-        };
+        let model = route_of(model);
         client.set_model(sid, model)?;
     }
     if let Some(effort) = effort {
         client.set_effort(sid, effort)?;
     }
     Ok(())
+}
+
+/// The magpie routing group a stored model runs on. A choice stored before the magpie-only rule
+/// moves to a routing group. Skipping it would leave the session on the provider it already runs.
+fn route_of(model: &str) -> &str {
+    if jcode::is_route(model) {
+        return model;
+    }
+    eprintln!("triage: jcode: stored {model} is no magpie routing group; using {}", jcode::FALLBACK_ROUTE);
+    jcode::FALLBACK_ROUTE
 }
 
 fn images_of(image: Option<&Upload>) -> Vec<(String, String)> {
@@ -250,10 +253,11 @@ fn brief_at(entry: &Entry) -> String {
 /// What a planner is told after the brief. The executor session gets the plan and the brief.
 const PLAN_PROMPT: &str = "\n\nPlan only. This session can read files and cannot change anything. Study what the task needs, then reply with the plan alone: the steps, the files each step touches and the checks that prove it. Do not write the final report or an ENVOY_STATUS line. A second session carries the plan out.";
 
-/// The first prompt of a session. It names the brief and asks for all of it.
+/// The first prompt of a session. It names the brief and asks for all of it. jcode expands no
+/// `/name` in a message, so the skills the brief names load through `skill_manage`.
 fn first_prompt(brief: &Path) -> Result<String, String> {
     Ok(format!(
-        "{}\n\nCarry out the triage brief saved at {}. Read the whole file before you start and again before you finish. It holds the full task and the report format.{}",
+        "{}\n\nCarry out the triage brief saved at {}. Read the whole file before you start and again before you finish. It holds the full task and the report format. The brief names skills as `skill://name` or `/name`. Load each one with the skill_manage tool (action load, skill name) and follow it.{}",
         brief_heading(brief, 120)?,
         brief.display(),
         brief_opening(brief)?
@@ -1089,6 +1093,27 @@ mod tests {
         let entry = lookup(&db, "sid-prompt").expect("the session is persisted");
         assert_eq!(entry.phase, Phase::Running, "the turn is persisted running, so a poll does not resend it");
         assert_eq!(entry.prompt, "Keep the two lines.");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_stored_bedrock_model_runs_on_the_magpie_fallback_route() {
+        assert_eq!(
+            route_of("bedrock-claude:global.anthropic.claude-sonnet-5-5"),
+            jcode::FALLBACK_ROUTE
+        );
+        assert_eq!(route_of("magpie:group/planner-ok"), "magpie:group/planner-ok");
+    }
+
+    #[test]
+    fn the_first_prompt_tells_jcode_to_load_the_named_skills() {
+        let root = std::env::temp_dir().join(format!("triage-jcode-skills-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let brief = root.join("brief.md");
+        std::fs::write(&brief, "# Fix it\n\nBody.\n").unwrap();
+        let prompt = first_prompt(&brief).unwrap();
+        assert!(prompt.contains("skill_manage"), "{prompt}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

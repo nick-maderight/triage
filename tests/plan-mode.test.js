@@ -877,6 +877,6 @@ test('a jcode sheet offers Goal and Plan into and keeps a picked Plan into', () 
   context.showSheetTarget(null, 'jcode');
   assert.deepEqual(modeButtons.filter((b) => !b.hidden).map((b) => b.dataset.value), ['goal', 'plan-into']);
   assert.equal(context.sheetMode('plan-into'), 'plan-into');
-  assert.equal(context.sheetMode('plan'), 'goal', 'a standalone plan has no jcode form');
-  assert.equal(context.sheetMode(null), 'goal');
+  assert.equal(context.sheetMode('plan'), 'plan-into', 'a standalone plan maps to plan into, the jcode default');
+  assert.equal(context.sheetMode(null), 'plan-into');
 });
