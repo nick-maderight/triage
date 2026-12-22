@@ -546,9 +546,7 @@ fn apply_launch_choices(
     if let Some(thinking) = thinking.map(str::trim).filter(|thinking| !thinking.is_empty()) {
         // jcode's efforts belong to its models and providers. The daemon checks the choice.
         if launch.engine == crate::cards::Engine::Jcode {
-            if thinking.len() > 32 || !thinking.chars().all(|c| c.is_ascii_lowercase() || c == '-' || c.is_ascii_digit()) {
-                return Err(format!("invalid jcode effort {thinking}"));
-            }
+            crate::cards::jcode_effort(Some(thinking))?;
         } else if !crate::cards::THINKING_LEVELS.contains(&thinking) {
             return Err(format!("unknown thinking level {thinking}"));
         }
@@ -566,7 +564,13 @@ fn check_start(launch: &crate::cards::Launch, start: crate::cards::Start<'_>) ->
         return Ok(());
     }
     if let crate::cards::Start::PlanInto(executor, effort) = start {
-        crate::cards::plan_into_choices(executor, effort)?;
+        // jcode's executor is one of its own routes, at an effort its daemon checks.
+        if launch.engine == crate::cards::Engine::Jcode {
+            crate::cards::model_selector(executor)?;
+            crate::cards::jcode_effort(effort)?;
+        } else {
+            crate::cards::plan_into_choices(executor, effort)?;
+        }
     }
     Ok(())
 }
@@ -1267,22 +1271,30 @@ async fn models(
     // omp's catalog never waits for jcode, and jcode's daemon is queried only when asked.
     let body = if engine == crate::cards::Engine::Jcode {
         let launch = state.launch.clone();
-        let models = tokio::task::spawn_blocking(move || crate::cards::jcode_models(&launch))
+        let catalog = tokio::task::spawn_blocking(move || crate::cards::jcode_catalog(&launch))
             .await
-            .unwrap_or_default()
+            .unwrap_or_else(|_| crate::cards::JcodeCatalog { models: Vec::new(), default: None, effort: None });
+        let models = catalog
+            .models
             .into_iter()
             .map(|(selector, name)| Model { selector, name, level: None, efforts: None })
             .collect::<Vec<_>>();
+        // A jcode daemon under jcode flags starts on them. Otherwise a new session starts on the
+        // route and effort the jcode daemon reports, and that route heads the buttons.
+        let default = default.map(str::to_owned).or(catalog.default);
+        let default_thinking = default_thinking.map(str::to_owned).or(catalog.effort);
+        let pinned: Vec<String> = default.iter().chain(state.pinned_models.iter()).cloned().collect();
         serde_json::json!({
             "engine": engine.name(),
             "models": models,
-            "execution_models": [],
+            // Plan into runs its plan on a second session, which can be on any route.
+            "execution_models": models,
             "thinking": [],
             "default_mode": engine.default_mode(),
             "default": default,
             "default_thinking": default_thinking,
-            "default_executor": null,
-            "top": top_models(&state.pinned_models, used, |selector| models.iter().any(|model| model.selector == selector)),
+            "default_executor": default,
+            "top": top_models(&pinned, used, |selector| models.iter().any(|model| model.selector == selector)),
         })
     } else {
         let catalog = MODELS.try_read().map(|slot| slot.clone()).unwrap_or_default();

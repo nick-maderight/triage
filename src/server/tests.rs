@@ -4116,3 +4116,13 @@ async fn models_serve_the_omp_catalog_for_the_ompsdk_engine() {
         serde_json::json!(crate::cards::THINKING_LEVELS)
     );
 }
+
+#[test]
+fn a_jcode_plan_into_checks_its_executor_as_a_jcode_route() {
+    let launch = crate::cards::Launch { engine: crate::cards::Engine::Jcode, ..Default::default() };
+    // omp's levels do not apply. A jcode executor names a jcode route at a jcode effort.
+    let start = crate::cards::Start::PlanInto(Some("openai-api:gpt-5"), Some("ultra-high"));
+    assert_eq!(super::check_start(&launch, start), Ok(()));
+    let bad = crate::cards::Start::PlanInto(Some("openai api"), None);
+    assert!(super::check_start(&launch, bad).is_err());
+}

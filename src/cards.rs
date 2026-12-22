@@ -861,7 +861,7 @@ pub const DEFAULT_MODE: &str = "plan-into";
 
 impl<'a> Start<'a> {
     /// Read the `mode` of every launch route. A missing mode is the engine's default, Goal on
-    /// jcode and `DEFAULT_MODE` elsewhere. jcode accepts Goal only. A plan-into start that names
+    /// jcode and `DEFAULT_MODE` elsewhere. jcode accepts Goal and Plan into. A plan-into start that names
     /// no execution model takes the launch's `executor`.
     pub fn parse(
         mode: Option<&str>,
@@ -870,9 +870,10 @@ impl<'a> Start<'a> {
         executor_thinking: Option<&'a str>,
     ) -> Result<Self, String> {
         let mode = mode.unwrap_or(launch.engine.default_mode());
-        // jcode speaks Goal only, on every launch route.
-        if launch.engine == Engine::Jcode && matches!(mode, "plan" | "plan-into") {
-            return Err(format!("jcode has no {mode} start"));
+        // jcode has no plan approval handshake, so a standalone plan has no jcode form.
+        // Plan into plans in a read-only session and hands the plan to a new executor session.
+        if launch.engine == Engine::Jcode && mode == "plan" {
+            return Err("jcode has no plan start, use plan-into".to_owned());
         }
         // dsh runs goal and plan-into. A standalone plan has no dsh form, because the planner
         // phase exists only inside plan-into.
@@ -1477,7 +1478,8 @@ fn launch_brief(
     // `new_window` opens a session of its own. A card's own ompsdk or jcode session is never resumed.
     if launch.engine == Engine::Jcode {
         mark_image_handoff(image, &mut image_may_be_handed_off);
-        if new_window {
+        // Plan into opens sessions of its own, a planner and then an executor.
+        if new_window || matches!(start, Start::PlanInto(..)) {
             return jcode_track::launch_new(db, launch, &workdir(&card.source.cwd)?, brief, start, image, &card.title, read_only);
         }
         return jcode_track::launch_brief(db, card, launch, brief, start, image, read_only);
@@ -4257,11 +4259,33 @@ pub enum Engine {
 
 /// Model choices jcode's daemon exposes for the launch's socket, as selector and display name
 /// pairs for the shared pickers.
-pub fn jcode_models(launch: &Launch) -> Vec<(String, String)> {
-    jcode_track::models(launch)
-        .into_iter()
-        .map(|model| (model.selector, model.name))
-        .collect()
+pub struct JcodeCatalog {
+    pub models: Vec<(String, String)>,
+    /// The selector a new session starts on, when the daemon's default route is listed.
+    pub default: Option<String>,
+    /// The effort a new session starts at.
+    pub effort: Option<String>,
+}
+
+pub fn jcode_catalog(launch: &Launch) -> JcodeCatalog {
+    let catalog = jcode_track::catalog(launch);
+    JcodeCatalog {
+        models: catalog.models.into_iter().map(|model| (model.selector, model.name)).collect(),
+        default: catalog.default,
+        effort: catalog.effort,
+    }
+}
+
+/// Check a jcode effort. The daemon refuses an effort its model lacks, so only the shape is
+/// checked here.
+pub fn jcode_effort(effort: Option<&str>) -> Result<Option<&str>, String> {
+    let Some(effort) = effort.map(str::trim).filter(|effort| !effort.is_empty()) else {
+        return Ok(None);
+    };
+    if effort.len() > 32 || !effort.chars().all(|c| c.is_ascii_lowercase() || c == '-' || c.is_ascii_digit()) {
+        return Err(format!("invalid jcode effort {effort}"));
+    }
+    Ok(Some(effort))
 }
 
 impl Engine {

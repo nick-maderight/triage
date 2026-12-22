@@ -182,7 +182,8 @@ const S = {
     plan: 'Read-only planning. The plan arrives here for review before anything runs.',
     'plan-into': 'Plans read-only, then runs the plan without review.',
   };
-  // dsh runs two modes. Goal runs the executor. Plan into runs a planner then an executor.
+  // dsh and jcode run two modes. Goal runs the executor. Plan into runs a planner then an executor.
+  // A standalone Plan has no form on either.
   const DSH_MODES = ['goal', 'plan-into'];
   // What a session is asked to do. The daemon keeps each task's direction text. The sheet
   // shows its help line, and the result message names the launch by its verb.
@@ -2836,7 +2837,7 @@ const S = {
           ? launchLevel
           : `${engine} default`
         : data.default_thinking ?? `${engine} default`;
-    if (executorCfg) executorCfg.fallback = rowLabel(data, data.default_executor) || 'omp smol role';
+    if (executorCfg) executorCfg.fallback = rowLabel(data, data.default_executor) || (engine === 'jcode' ? 'jcode default' : 'omp smol role');
     fitExecutorEffort(`${sheet}-executor-effort`, value(`${sheet}-executor`));
   }
   // The mode the sheet shows, for the fields whose defaults follow it.
@@ -2866,6 +2867,8 @@ const S = {
   // a level keeps it, a model that lists efforts takes the launch level only when it accepts it,
   // a role takes the level omp's config gives it, and anything else runs at high.
   function executorEffortDefault(data, selector, engine = 'omp') {
+    // jcode names no effort of its own for a model. Its daemon decides.
+    if (engine === 'jcode') return 'jcode default';
     const executor = selector || data?.default_executor || '@smol',
       named = executor.includes(':') ? executor.slice(executor.lastIndexOf(':') + 1) : null;
     if (named && data?.thinking?.includes(named)) return named;
@@ -2980,9 +2983,9 @@ const S = {
 
   function sheetMode(mode) {
     const engine = $('#compose-engine').value || PICKERS['compose-engine'].fallback;
-    // jcode runs one mode, whatever was picked on another engine. dsh runs goal and plan into,
-    // and an unpicked or unsupported mode becomes plan into.
-    if (engine === 'jcode') return 'goal';
+    // jcode runs goal and plan into, and an unpicked or unsupported mode becomes goal. dsh runs
+    // goal and plan into, and an unpicked or unsupported mode becomes plan into.
+    if (engine === 'jcode') return mode === 'plan-into' ? 'plan-into' : 'goal';
     if (engine === 'dsh') return mode === 'goal' ? 'goal' : 'plan-into';
     return mode || PICKERS['compose-model'].data?.default_mode || 'plan-into';
   }
@@ -3125,9 +3128,9 @@ const S = {
       dsh = engine === 'dsh';
     $('#compose-cwd-pair').hidden = Boolean(c);
     $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk' || jcode || dsh;
-    // jcode runs one mode, goal. dsh runs goal and plan into.
+    // jcode and dsh run goal and plan into.
     for (const b of $('#compose-mode').children)
-      b.hidden = (jcode && b.dataset.value !== 'goal') || (dsh && !DSH_MODES.includes(b.dataset.value));
+      b.hidden = (jcode || dsh) && !DSH_MODES.includes(b.dataset.value);
   }
   // The tasks the sheet offers. A finding's answers already decide, question by question, what to
   // investigate. Its sheet drops Investigate.

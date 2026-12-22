@@ -178,11 +178,9 @@ Point on the option rows stays there."
 
 (defun triage-launch--offered-modes ()
   "Return the mode rows available for the sheet's engine.
-jcode speaks one mode, goal, and dsh runs Goal or Plan into."
+jcode and dsh run Goal or Plan into."
   (let ((engine (triage-launch--effective-engine)))
-    (cond ((equal engine "jcode")
-           (list (assoc "goal" triage-card-modes)))
-          ((equal engine "dsh")
+    (cond ((member engine '("jcode" "dsh"))
            (seq-filter (lambda (row) (member (car row) '("goal" "plan-into")))
                        triage-card-modes))
           (t triage-card-modes))))
@@ -190,7 +188,7 @@ jcode speaks one mode, goal, and dsh runs Goal or Plan into."
 (defun triage-launch--effective-mode ()
   "Return the mode shown by the sheet.
 An unpicked mode is the default mode of the sheet engine's catalog.  Before a
-catalog loads it is Plan into, or Goal on jcode, which offers Goal only."
+catalog loads it is Plan into, or Goal on jcode."
   (or (triage-launch--valid triage-launch--mode (triage-launch--offered-modes))
       (let ((default (alist-get 'default_mode
                                 (triage-launch--cached-catalog triage-launch--engine))))
@@ -305,6 +303,7 @@ It names the daemon's execution model, or omp's smol role when it has none."
     (triage-launch--default-label
      (cond (model (alist-get 'name model))
            (default default)
+           ((equal (triage-launch--effective-engine) "jcode") "jcode default")
            (t "omp smol role")))))
 
 (defun triage-launch--engine-text ()
@@ -353,7 +352,10 @@ a role takes the level omp's config gives it, and any other model runs at high."
          (named (and (string-search ":" executor)
                      (car (last (split-string executor ":"))))))
     (triage-launch--default-label
-     (cond ((assq 'efforts row)
+     (cond ((equal (triage-launch--effective-engine) "jcode")
+            ;; jcode's daemon decides the effort of a route.
+            "jcode default")
+           ((assq 'efforts row)
             (let ((level (or (alist-get 'default_executor_thinking catalog)
                              (alist-get 'level row)
                              "high")))

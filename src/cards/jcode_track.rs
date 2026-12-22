@@ -82,6 +82,32 @@ struct Entry {
     revived_ms: i64,
     /// Whether the session was created read-only for an investigation.
     read_only: bool,
+    /// What the session's turn is for. A planner hands its plan to a new executor session.
+    stage: Stage,
+    /// The executor's model and effort, for a planner that hands off.
+    executor: Option<String>,
+    executor_effort: Option<String>,
+    /// The session id the launch was recorded under, when a handoff moved the work to a new
+    /// session. Its trail says whether the launch asked for an investigation.
+    origin: String,
+}
+
+/// What a tracked session's turn is for.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Stage {
+    /// The session carries out the brief and reports.
+    #[default]
+    Work,
+    /// A read-only session plans the brief. Its reply starts an executor session and makes no card.
+    Plan,
+}
+
+impl Entry {
+    /// The launch key the trail reads, which a handoff keeps at the planner's session.
+    fn launch_key(&self) -> String {
+        format!("jcode:{}", if self.origin.is_empty() { &self.sid } else { &self.origin })
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -213,6 +239,9 @@ fn brief_at(entry: &Entry) -> String {
     }
 }
 
+/// What a planner is told after the brief. The executor session gets the plan and the brief.
+const PLAN_PROMPT: &str = "\n\nPlan only. This session can read files and cannot change anything. Study what the task needs, then reply with the plan alone: the steps, the files each step touches and the checks that prove it. Do not write the final report or an ENVOY_STATUS line. A second session carries the plan out.";
+
 /// The first prompt of a session. It names the brief and asks for all of it.
 fn first_prompt(brief: &Path) -> Result<String, String> {
     Ok(format!(
@@ -230,15 +259,25 @@ pub(super) fn launch_new(
     launch: &Launch,
     cwd: &str,
     brief: &Path,
-    _start: Start,
+    start: Start,
     image: Option<&Upload>,
     title: &str,
     read_only: bool,
 ) -> Result<String, String> {
     let socket = socket(launch)?;
-    let prompt = first_prompt(brief)?;
+    let mut prompt = first_prompt(brief)?;
+    // Plan into plans in a session that can only read, so no tool call changes anything before
+    // the plan is handed to the executor.
+    let planning = matches!(start, Start::PlanInto(..));
+    let (executor, executor_effort) = match start {
+        Start::PlanInto(executor, effort) => (executor.map(str::to_owned), effort.map(str::to_owned)),
+        _ => (None, None),
+    };
+    if planning {
+        prompt.push_str(PLAN_PROMPT);
+    }
     let images = images_of(image);
-    let (client, sid) = create_connection(&socket, cwd, read_only)?;
+    let (client, sid) = create_connection(&socket, cwd, read_only || planning)?;
     let entry = Entry {
         sid: sid.clone(),
         cwd: cwd.to_owned(),
@@ -251,6 +290,9 @@ pub(super) fn launch_new(
         prompt,
         has_images: !images.is_empty(),
         read_only,
+        stage: if planning { Stage::Plan } else { Stage::Work },
+        executor,
+        executor_effort,
         ..Entry::default()
     };
     edit(db, |state| state.sessions.push(entry.clone()))?;
@@ -360,7 +402,7 @@ fn step(memo: &mut Memo, db: &Db, launch: &Launch, entry: &Entry, now: i64) -> u
             }
             0
         }
-        turn @ crate::jcode::Turn::Ended { .. } => settle(memo, db, &client, entry, now, &turn),
+        turn @ crate::jcode::Turn::Ended { .. } => settle(memo, db, launch, &client, entry, now, &turn),
         crate::jcode::Turn::Idle => {
             let history = match client.history(&entry.sid) {
                 Ok(history) => history,
@@ -370,7 +412,7 @@ fn step(memo: &mut Memo, db: &Db, launch: &Launch, entry: &Entry, now: i64) -> u
             let prompts = jcode::user_turns(&history);
             if prompts > entry.prompts {
                 if jcode::last_reply(&history).is_some() && !client.busy() {
-                    return settle(memo, db, &client, entry, now, &crate::jcode::Turn::Ended {
+                    return settle(memo, db, launch, &client, entry, now, &crate::jcode::Turn::Ended {
                         success: true,
                         stop_reason: String::new(),
                         error: None,
@@ -431,7 +473,15 @@ fn revive(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64, pr
 }
 
 /// Act on how a turn ended.
-fn settle(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64, turn: &crate::jcode::Turn) -> usize {
+fn settle(
+    memo: &mut Memo,
+    db: &Db,
+    launch: &Launch,
+    client: &Client,
+    entry: &Entry,
+    now: i64,
+    turn: &crate::jcode::Turn,
+) -> usize {
     let (success, stop_reason, error) = match turn {
         crate::jcode::Turn::Ended { success, stop_reason, error } => (*success, stop_reason.as_str(), error.as_deref()),
         _ => (true, "", None),
@@ -457,25 +507,94 @@ fn settle(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64, tu
         };
         return publish(db, entry, &text);
     }
+    // A planner's reply is the plan. It needs no status line and makes no card. A new executor
+    // session carries it out.
+    if entry.stage == Stage::Plan
+        && let Some(plan) = reply
+    {
+        return hand_off(db, launch, entry, &plan);
+    }
     let Some(text) = reply else {
         if entry.continues < MAX_CONTINUES {
             return continue_turn(db, client, entry, &history);
         }
         return publish(db, entry, "The session ended its turn with no reply.");
     };
-    let (_, investigation) = trail(db, &format!("jcode:{}", entry.sid), 0);
+    let (_, investigation) = trail(db, &entry.launch_key(), 0);
     if reply_turn(text.clone(), None, investigation, true).report_due && entry.continues < MAX_CONTINUES {
         return continue_turn(db, client, entry, &history);
     }
     publish(db, entry, &text)
 }
 
+/// Start the executor session for a finished plan. The planner is released first, so a restart
+/// between the two steps never starts a second executor. A failed start reports the plan.
+fn hand_off(db: &Db, launch: &Launch, planner: &Entry, plan: &str) -> usize {
+    let _ = update(db, &planner.sid, |entry| entry.phase = Phase::Released);
+    match start_executor(db, launch, planner, plan) {
+        Ok(()) => 0,
+        Err(error) => {
+            let text = format!("The plan is ready. The executor session did not start: {error}\n\n{plan}");
+            let _ = update(db, &planner.sid, |entry| entry.stage = Stage::Work);
+            report_stop(&mut Memo::default(), db, planner, &text)
+        }
+    }
+}
+
+fn start_executor(db: &Db, launch: &Launch, planner: &Entry, plan: &str) -> Result<(), String> {
+    let socket = socket(launch)?;
+    let brief = Path::new(&planner.brief);
+    let prompt = format!("{}{}", first_prompt(brief)?, executor_prompt(plan));
+    // An executor the launch names runs at its own effort. Without one, the executor keeps the
+    // planner's model and takes only an effort the launch gave it.
+    let (model, effort) = match planner.executor.as_deref() {
+        Some(executor) => (Some(executor.to_owned()), planner.executor_effort.clone()),
+        None => (planner.model.clone(), planner.executor_effort.clone().or_else(|| planner.effort.clone())),
+    };
+    let (client, sid) = create_connection(&socket, &planner.cwd, planner.read_only)?;
+    let entry = Entry {
+        sid: sid.clone(),
+        cwd: planner.cwd.clone(),
+        brief: planner.brief.clone(),
+        title: planner.title.clone(),
+        model,
+        effort,
+        turn: 1,
+        phase: Phase::Sending,
+        prompt,
+        read_only: planner.read_only,
+        origin: if planner.origin.is_empty() { planner.sid.clone() } else { planner.origin.clone() },
+        ..Entry::default()
+    };
+    edit(db, |state| state.sessions.push(entry.clone()))?;
+    let begun = configure(&client, &sid, entry.model.as_deref(), entry.effort.as_deref()).and_then(|()| {
+        client.expect_turn();
+        client.send(&sid, &entry.prompt, &[], false)
+    });
+    if let Err(error) = begun {
+        let _ = edit(db, |state| state.sessions.retain(|known| known.sid != sid));
+        let _ = client.archive(&sid);
+        return Err(error);
+    }
+    release(&socket, &planner.sid);
+    Ok(())
+}
+
+/// What the executor is told after the brief.
+fn executor_prompt(plan: &str) -> String {
+    format!("\n\nA planner read the code and wrote this plan. The brief asks for planning first, and that is done. Carry the plan out, check it against the brief, and finish with the report the brief describes.\n\n{plan}")
+}
+
 /// Ask a session with an unfinished reply to finish and report, keeping the turn's card.
 fn continue_turn(db: &Db, client: &Client, entry: &Entry, history: &[jcode::Message]) -> usize {
-    let prompt = format!(
-        "Continue the triage brief{}. Finish every open part, then reply with the final report its format describes, starting with the ENVOY_STATUS line.",
-        brief_at(entry)
-    );
+    let prompt = if entry.stage == Stage::Plan {
+        format!("Continue the triage brief{}. Reply with the plan alone.", brief_at(entry))
+    } else {
+        format!(
+            "Continue the triage brief{}. Finish every open part, then reply with the final report its format describes, starting with the ENVOY_STATUS line.",
+            brief_at(entry)
+        )
+    };
     let _ = update(db, &entry.sid, |entry| {
         entry.continues += 1;
         entry.phase = Phase::Sending;
@@ -495,7 +614,7 @@ fn continue_turn(db: &Db, client: &Client, entry: &Entry, history: &[jcode::Mess
 
 /// Write a turn's card, supersede the session's older info cards, and park the session.
 fn publish(db: &Db, entry: &Entry, text: &str) -> usize {
-    let (star, investigation) = trail(db, &format!("jcode:{}", entry.sid), 0);
+    let (star, investigation) = trail(db, &entry.launch_key(), 0);
     let source = Source {
         uri: format!("{}{}", jcode::SESSION_URI_PREFIX, entry.sid),
         label: if entry.title.is_empty() { entry.sid.chars().take(8).collect() } else { entry.title.clone() },
@@ -678,9 +797,18 @@ pub(super) struct CatalogModel {
     pub name: String,
 }
 
+/// What jcode's daemon offers. `default` is the selector of the route a new session starts on,
+/// and `effort` its starting effort.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Catalog {
+    pub models: Vec<CatalogModel>,
+    pub default: Option<String>,
+    pub effort: Option<String>,
+}
+
 struct Cached {
     at_ms: i64,
-    models: Vec<CatalogModel>,
+    catalog: Catalog,
 }
 
 /// Catalog cache by socket. A failed refresh keeps the stale list.
@@ -688,9 +816,9 @@ static CATALOG: Mutex<Option<HashMap<PathBuf, Cached>>> = Mutex::new(None);
 
 /// The jcode model choices for `launch`, fetched once per socket per minute. A failed fetch
 /// keeps the last list and never blocks another engine's catalog.
-pub(super) fn models(launch: &Launch) -> Vec<CatalogModel> {
+pub(super) fn catalog(launch: &Launch) -> Catalog {
     let Ok(socket) = socket(launch) else {
-        return Vec::new();
+        return Catalog::default();
     };
     let mut slot = CATALOG.lock().unwrap_or_else(|poison| poison.into_inner());
     let catalog = slot.get_or_insert_with(HashMap::new);
@@ -698,26 +826,44 @@ pub(super) fn models(launch: &Launch) -> Vec<CatalogModel> {
     if let Some(cached) = catalog.get(&socket)
         && now - cached.at_ms < CATALOG_TTL_MS
     {
-        return cached.models.clone();
+        return cached.catalog.clone();
     }
-    let models = match fetch_models(&socket) {
-        Ok(models) => models,
+    let fetched = match fetch_catalog(&socket) {
+        Ok(fetched) => fetched,
         Err(error) => {
             eprintln!("triage: jcode models: {error}");
-            catalog.get(&socket).map(|cached| cached.models.clone()).unwrap_or_default()
+            catalog.get(&socket).map(|cached| cached.catalog.clone()).unwrap_or_default()
         }
     };
-    catalog.insert(socket, Cached { at_ms: now, models: models.clone() });
-    models
+    catalog.insert(socket, Cached { at_ms: now, catalog: fetched.clone() });
+    fetched
 }
 
-fn fetch_models(socket: &Path) -> Result<Vec<CatalogModel>, String> {
+fn fetch_catalog(socket: &Path) -> Result<Catalog, String> {
     let client = Client::connect(socket)?;
     let cwd = std::env::temp_dir().display().to_string();
     let sid = client.create(&cwd, false)?;
     let info = client.runtime_info(&sid);
     let _ = client.archive(&sid);
-    Ok(selectors(&info?.routes))
+    Ok(catalog_of(&info?))
+}
+
+/// The picker choices and the session default from a daemon's runtime info.
+fn catalog_of(info: &jcode::RuntimeInfo) -> Catalog {
+    let models = selectors(&info.routes);
+    // The daemon names its default by model and provider. The picker's selector for that route
+    // is the one a launch must send, and only a listed route can be sent.
+    let default = info
+        .routes
+        .iter()
+        .find(|route| {
+            route.available
+                && Some(route.model.as_str()) == info.model.as_deref()
+                && Some(route.provider.as_str()) == info.provider.as_deref()
+        })
+        .map(selector)
+        .filter(|selector| models.iter().any(|model| model.selector == *selector));
+    Catalog { models, default, effort: info.effort.clone() }
 }
 
 /// The picker choices for a route list. A configured OpenAI-compatible profile is preferred,
@@ -735,7 +881,8 @@ fn selectors(routes: &[Route]) -> Vec<CatalogModel> {
     {
         let selector = selector(route);
         if seen.insert(selector.clone()) {
-            models.push(CatalogModel { selector, name: route.model.clone() });
+            // The provider tells apart a model that several routes offer.
+            models.push(CatalogModel { selector, name: format!("{} ({})", route.model, route.provider) });
         }
     }
     models
@@ -937,5 +1084,159 @@ mod tests {
         assert!(sent.lock().unwrap().is_empty(), "a busy session takes no prompt");
         std::fs::remove_dir_all(&root).unwrap();
     }
-}
 
+    #[test]
+    fn the_default_route_is_listed_under_the_selector_a_launch_sends() {
+        let routes = vec![
+            route("group/planner-top", "magpie", "openai-compatible:magpie", true),
+            route("group/planner-ok", "magpie", "openai-compatible:magpie", true),
+        ];
+        let info = jcode::RuntimeInfo {
+            model: Some("group/planner-top".to_owned()),
+            provider: Some("magpie".to_owned()),
+            effort: Some("low".to_owned()),
+            routes,
+        };
+        let catalog = catalog_of(&info);
+        assert_eq!(catalog.default.as_deref(), Some("magpie:group/planner-top"));
+        assert_eq!(catalog.effort.as_deref(), Some("low"));
+        assert_eq!(catalog.models[0].name, "group/planner-top (magpie)");
+    }
+
+    #[test]
+    fn a_default_route_the_picker_does_not_list_names_no_default() {
+        let info = jcode::RuntimeInfo {
+            model: Some("gone".to_owned()),
+            provider: Some("magpie".to_owned()),
+            routes: vec![route("group/planner-top", "magpie", "openai-compatible:magpie", true)],
+            ..Default::default()
+        };
+        assert_eq!(catalog_of(&info).default, None);
+    }
+
+    // A bridge that numbers its sessions and records every request after the hello.
+    fn numbering_bridge(socket: &Path) -> Arc<Mutex<Vec<serde_json::Value>>> {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+        let _ = std::fs::remove_file(socket);
+        let listener = UnixListener::bind(socket).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let count = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { break };
+                let mut writer = stream.try_clone().unwrap();
+                let (log, count) = (Arc::clone(&log), Arc::clone(&count));
+                std::thread::spawn(move || {
+                    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                        let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+                        let id = request["id"].as_u64().unwrap_or_default();
+                        let sid = if request["req"] == "create_session" {
+                            format!("sid-{}", count.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+                        } else {
+                            request["session_id"].as_str().unwrap_or_default().to_owned()
+                        };
+                        log.lock().unwrap().push(request.clone());
+                        let reply = serde_json::json!({"reply_to": id, "ev": "done", "session": {"session_id": sid, "status": "idle"}});
+                        let mut out = reply.to_string();
+                        out.push('\n');
+                        let _ = writer.write_all(out.as_bytes());
+                        if request["req"] == "send_message" {
+                            let mut out = serde_json::json!({"ev": "message_accepted", "session_id": sid, "reply_to": id}).to_string();
+                            out.push('\n');
+                            let _ = writer.write_all(out.as_bytes());
+                        }
+                    }
+                });
+            }
+        });
+        seen
+    }
+
+    fn scratch(name: &str) -> (PathBuf, PathBuf, Db) {
+        let root = std::env::temp_dir().join(format!("triage-jcode-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let brief = root.join("brief.md");
+        std::fs::write(&brief, "# Fix the thing\n\nMake it work.\n").unwrap();
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        (root, brief, db)
+    }
+
+    // Plan into on jcode plans in a session that can only read. The executor starts after the plan.
+    #[test]
+    fn plan_into_starts_a_read_only_planner_that_waits_for_its_plan() {
+        let (root, brief, db) = scratch("planner");
+        let socket = root.join("jcode.sock");
+        let seen = numbering_bridge(&socket);
+        let launch = Launch { jcode_socket: Some(socket), ..Default::default() };
+        let pane = launch_new(&db, &launch, root.to_str().unwrap(), &brief, Start::PlanInto(Some("openai-api:gpt-5"), Some("high")), None, "Fix", false).unwrap();
+        assert_eq!(pane, "jcode:sid-0");
+        let seen = seen.lock().unwrap();
+        let create = seen.iter().find(|request| request["req"] == "create_session").unwrap();
+        assert_eq!(create["read_only"], true, "the planner cannot change anything");
+        let send = seen.iter().find(|request| request["req"] == "send_message").unwrap();
+        assert!(send["content"].as_str().unwrap().contains("Plan only"), "the planner is told to plan");
+        let entry = lookup(&db, "sid-0").unwrap();
+        assert_eq!(entry.stage, Stage::Plan);
+        assert_eq!(entry.executor.as_deref(), Some("openai-api:gpt-5"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_finished_plan_starts_the_executor_on_its_own_model_and_releases_the_planner() {
+        let (root, brief, db) = scratch("handoff");
+        let socket = root.join("jcode.sock");
+        let seen = numbering_bridge(&socket);
+        let launch = Launch { jcode_socket: Some(socket), ..Default::default() };
+        let planner = Entry {
+            sid: "sid-plan".to_owned(),
+            cwd: root.display().to_string(),
+            brief: brief.display().to_string(),
+            title: "Fix".to_owned(),
+            model: Some("magpie:group/planner-top".to_owned()),
+            effort: Some("low".to_owned()),
+            phase: Phase::Running,
+            stage: Stage::Plan,
+            executor: Some("openai-api:gpt-5".to_owned()),
+            executor_effort: Some("high".to_owned()),
+            ..Entry::default()
+        };
+        edit(&db, |state| state.sessions.push(planner.clone())).unwrap();
+        assert_eq!(hand_off(&db, &launch, &planner, "1. Edit a.rs"), 0);
+        let seen = seen.lock().unwrap();
+        let set_model = seen.iter().find(|request| request["req"] == "set_model").unwrap();
+        assert_eq!(set_model["model"], "openai-api:gpt-5");
+        let effort = seen.iter().find(|request| request["req"] == "set_reasoning_effort").unwrap();
+        assert_eq!(effort["effort"], "high");
+        let prompt = seen.iter().find(|request| request["req"] == "send_message").unwrap()["content"].as_str().unwrap().to_owned();
+        assert!(prompt.contains("1. Edit a.rs") && prompt.contains("the report the brief describes"));
+        assert!(!prompt.contains("Plan only"));
+        assert_eq!(lookup(&db, "sid-plan").unwrap().phase, Phase::Released, "a restart never revives the planner");
+        let executor = lookup(&db, "sid-0").unwrap();
+        assert_eq!(executor.stage, Stage::Work);
+        assert_eq!(executor.origin, "sid-plan", "the report reads the launch's trail");
+        assert_eq!(executor.model.as_deref(), Some("openai-api:gpt-5"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_executor_that_cannot_start_reports_the_plan_instead_of_losing_it() {
+        let (root, brief, db) = scratch("nohandoff");
+        let launch = Launch { jcode_socket: Some(root.join("missing.sock")), ..Default::default() };
+        let planner = Entry {
+            sid: "sid-plan".to_owned(),
+            cwd: root.display().to_string(),
+            brief: brief.display().to_string(),
+            phase: Phase::Running,
+            stage: Stage::Plan,
+            ..Entry::default()
+        };
+        edit(&db, |state| state.sessions.push(planner.clone())).unwrap();
+        assert_eq!(hand_off(&db, &launch, &planner, "1. Edit a.rs"), 1);
+        let card = db.card("done:jcode:sid-plan:0").unwrap().expect("the plan is reported").0;
+        assert!(card.body.unwrap_or_default().contains("1. Edit a.rs"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

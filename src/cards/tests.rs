@@ -6471,6 +6471,17 @@ fn dsh_start_runs_goal_and_plan_into_but_refuses_a_standalone_plan() {
         engine: Engine::Dsh,
         ..Launch::default()
     };
+    // jcode runs Goal and Plan into. A standalone plan has no jcode form.
+    let jcode = Launch { engine: Engine::Jcode, ..Launch::default() };
+    assert_eq!(Start::parse(None, &jcode, None, None), Ok(Start::Goal));
+    assert_eq!(
+        Start::parse(Some("plan-into"), &jcode, Some("openai-api:gpt-5"), Some("high")),
+        Ok(Start::PlanInto(Some("openai-api:gpt-5"), Some("high")))
+    );
+    assert_eq!(
+        Start::parse(Some("plan"), &jcode, None, None),
+        Err("jcode has no plan start, use plan-into".to_owned())
+    );
     assert_eq!(Start::parse(Some("goal"), &dsh, None, None), Ok(Start::Goal));
     assert_eq!(
         Start::parse(Some("plan-into"), &dsh, Some("@smol"), None),

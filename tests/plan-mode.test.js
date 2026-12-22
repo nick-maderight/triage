@@ -856,3 +856,27 @@ test('a dsh catalog labels and levels follow the mode the sheet shows', () => {
   assert.deepEqual(values('compose-executor-effort'), ['low', 'max']);
   assert.equal(pickers['compose-executor-effort'].fallback, 'dsh default');
 });
+
+test('a jcode sheet offers Goal and Plan into and keeps a picked Plan into', () => {
+  const engine = { value: 'jcode' },
+    modeButtons = ['goal', 'plan', 'plan-into'].map((value) => ({ dataset: { value }, hidden: false })),
+    context = vm.createContext({
+      $: (selector) =>
+        ({
+          '#compose-engine': engine,
+          '#compose-mode': { children: modeButtons },
+          '#compose-cwd-pair': {},
+          '#compose-session-pair': {},
+        })[selector] || null,
+      PICKERS: { 'compose-engine': { fallback: 'ompsdk' }, 'compose-model': { data: { default_mode: 'goal' } } },
+    });
+  vm.runInContext(
+    `${app.slice(app.indexOf('  const DSH_MODES'), app.indexOf('  // What a session is asked'))}\n${functionSource('sheetMode')}\n${functionSource('showSheetTarget')}\nObject.assign(globalThis, { sheetMode, showSheetTarget });`,
+    context,
+  );
+  context.showSheetTarget(null, 'jcode');
+  assert.deepEqual(modeButtons.filter((b) => !b.hidden).map((b) => b.dataset.value), ['goal', 'plan-into']);
+  assert.equal(context.sheetMode('plan-into'), 'plan-into');
+  assert.equal(context.sheetMode('plan'), 'goal', 'a standalone plan has no jcode form');
+  assert.equal(context.sheetMode(null), 'goal');
+});
