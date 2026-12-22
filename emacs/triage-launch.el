@@ -188,7 +188,7 @@ jcode and dsh run Goal or Plan into."
 (defun triage-launch--effective-mode ()
   "Return the mode shown by the sheet.
 An unpicked mode is the default mode of the sheet engine's catalog.  Before a
-catalog loads it is Plan into, or Goal on jcode."
+catalog loads it is Plan into."
   (or (triage-launch--valid triage-launch--mode (triage-launch--offered-modes))
       (let ((default (alist-get 'default_mode
                                 (triage-launch--cached-catalog triage-launch--engine))))

@@ -1191,6 +1191,12 @@ fn top_models(pinned: &[String], used: Vec<String>, listed: impl Fn(&str) -> boo
     top
 }
 
+/// The omp catalog name of a magpie routing group. jcode's `magpie:group/<id>` is omp's `magpie/group/<id>`.
+fn omp_name(selector: &str, models: &[Model]) -> Option<String> {
+    let omp = format!("magpie/group/{}", selector.strip_prefix(crate::jcode::ROUTE_PREFIX)?);
+    models.iter().find(|model| model.selector == omp).map(|model| model.name.clone())
+}
+
 /// Count the model a launch request names toward those buttons. A failed write loses one count.
 fn note_model_use(db: &Db, launch: &crate::cards::Launch, model: Option<&str>) {
     if let Ok(Some(model)) = crate::cards::model_selector(model) {
@@ -1262,7 +1268,7 @@ async fn models(
             "models": rows.iter().map(row).collect::<Vec<_>>(),
             "execution_models": rows.iter().map(row).collect::<Vec<_>>(),
             "thinking": thinking,
-            "default_mode": engine.default_mode(),
+            "default_mode": crate::cards::DEFAULT_MODE,
             "default": planner,
             "default_thinking": level_of(&planner, flag, crate::cards::PLANNER_EFFORT),
             "goal_default": executor,
@@ -1279,10 +1285,14 @@ async fn models(
         let catalog = tokio::task::spawn_blocking(move || crate::cards::jcode_catalog(&launch))
             .await
             .unwrap_or_else(|_| crate::cards::JcodeCatalog { models: Vec::new(), default: None, effort: None });
+        let omp = MODELS.read().ok();
         let models = catalog
             .models
             .into_iter()
-            .map(|(selector, name)| Model { selector, name, level: None, efforts: None })
+            .map(|(selector, name)| {
+                let name = omp.as_ref().and_then(|slot| omp_name(&selector, &slot.models)).unwrap_or(name);
+                Model { selector, name, level: None, efforts: None }
+            })
             .collect::<Vec<_>>();
         // A jcode daemon under jcode flags starts on them. Otherwise a new session starts on the
         // route and effort the jcode daemon reports, and that route heads the buttons.
@@ -1295,7 +1305,7 @@ async fn models(
             // Plan into runs its plan on a second session, which can be on any route.
             "execution_models": models,
             "thinking": [],
-            "default_mode": engine.default_mode(),
+            "default_mode": crate::cards::DEFAULT_MODE,
             "default": default,
             "default_thinking": default_thinking,
             "default_executor": default,
@@ -1308,7 +1318,7 @@ async fn models(
             "models": catalog.models,
             "execution_models": catalog.execution_models,
             "thinking": crate::cards::THINKING_LEVELS,
-            "default_mode": engine.default_mode(),
+            "default_mode": crate::cards::DEFAULT_MODE,
             "default": default,
             "default_thinking": default_thinking,
             "default_executor": state.launch.omp_executor(),

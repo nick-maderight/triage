@@ -860,16 +860,16 @@ pub enum Start<'a> {
 pub const DEFAULT_MODE: &str = "plan-into";
 
 impl<'a> Start<'a> {
-    /// Read the `mode` of every launch route. A missing mode is the engine's default, Goal on
-    /// jcode and `DEFAULT_MODE` elsewhere. jcode accepts Goal and Plan into. A plan-into start that names
-    /// no execution model takes the launch's `executor`.
+    /// Read the `mode` of a launch route. A missing mode is `DEFAULT_MODE`, Plan into on every
+    /// engine. jcode accepts Goal and Plan into. A plan-into start that names no execution model
+    /// takes the launch's `executor`.
     pub fn parse(
         mode: Option<&str>,
         launch: &'a Launch,
         executor: Option<&'a str>,
         executor_thinking: Option<&'a str>,
     ) -> Result<Self, String> {
-        let mode = mode.unwrap_or(launch.engine.default_mode());
+        let mode = mode.unwrap_or(DEFAULT_MODE);
         // jcode has no plan approval handshake, so a standalone plan has no jcode form.
         // Plan into plans in a read-only session and hands the plan to a new executor session.
         if launch.engine == Engine::Jcode && mode == "plan" {
@@ -4330,14 +4330,6 @@ impl Engine {
     /// True when two engines use the same model selector space.
     pub fn shares_selectors(self, other: Self) -> bool {
         self.selector_space() == other.selector_space()
-    }
-    /// The default start mode for this engine.
-    pub fn default_mode(self) -> &'static str {
-        if self == Self::Jcode {
-            "goal"
-        } else {
-            DEFAULT_MODE
-        }
     }
 }
 

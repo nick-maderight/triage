@@ -128,7 +128,7 @@ async fn run() -> Result<(), String> {
                     .as_deref()
                     .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
                 let rows = cards::dsh_catalog(route_dir)?;
-                cards::dsh_choices(&rows, engine.default_mode(), model.as_deref(), thinking.as_deref(), None, None)?;
+                cards::dsh_choices(&rows, cards::DEFAULT_MODE, model.as_deref(), thinking.as_deref(), None, None)?;
             } else if engine != cards::Engine::Jcode {
                 cards::launch_flags(model.as_deref(), thinking.as_deref())?;
             } else {

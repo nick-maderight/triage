@@ -2983,9 +2983,8 @@ const S = {
 
   function sheetMode(mode) {
     const engine = $('#compose-engine').value || PICKERS['compose-engine'].fallback;
-    // jcode runs goal and plan into, and an unpicked or unsupported mode becomes goal. dsh runs
-    // goal and plan into, and an unpicked or unsupported mode becomes plan into.
-    if (engine === 'jcode') return mode === 'plan-into' ? 'plan-into' : 'goal';
+    // jcode and dsh run goal and plan into, and an unpicked or unsupported mode becomes plan into.
+    if (engine === 'jcode') return mode === 'goal' ? 'goal' : 'plan-into';
     if (engine === 'dsh') return mode === 'goal' ? 'goal' : 'plan-into';
     return mode || PICKERS['compose-model'].data?.default_mode || 'plan-into';
   }

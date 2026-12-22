@@ -4025,6 +4025,23 @@ fn engine_switch_from_jcode_refuses_an_effort_it_cannot_name() {
     assert_ne!(launch.thinking.as_deref(), Some("HIGH"));
 }
 
+#[test]
+fn jcode_models_take_the_omp_names_of_their_routing_groups() {
+    let row = |selector: &str, name: &str| super::Model {
+        selector: selector.to_owned(),
+        name: name.to_owned(),
+        level: None,
+        efforts: None,
+    };
+    let models = vec![row("magpie/group/planner-top", "Planner top (magpie)")];
+    assert_eq!(
+        super::omp_name("magpie:group/planner-top", &models).as_deref(),
+        Some("Planner top (magpie)")
+    );
+    assert_eq!(super::omp_name("magpie:group/unlisted", &models), None);
+    assert_eq!(super::omp_name("bedrock-claude:global.anthropic.claude-sonnet-5-5", &models), None);
+}
+
 
 
 
