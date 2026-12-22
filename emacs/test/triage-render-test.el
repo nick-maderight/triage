@@ -131,9 +131,9 @@
     (should (equal (funcall engine '((engine . "ompsdk")
                                      (source . ((uri . "ompsdk://session/s1") (cwd . "/srv/p")))))
                    "ompsdk"))
-    (should (equal (funcall engine '((engine . "jcode")
-                                     (source . ((uri . "jcode://session/s1") (cwd . "/srv/p")))))
-                   "jcode"))
+    (should (equal (funcall engine '((engine . "dsh")
+                                     (source . ((uri . "dsh://session/s1") (cwd . "/srv/p")))))
+                   "dsh"))
     ;; A pane card stores no engine and runs on omp.
     (should (equal (funcall engine '((source . ((uri . "tmux://pane/%1") (pane . "%1")
                                                 (target . "work:1.0") (cwd . "/srv/p")))))

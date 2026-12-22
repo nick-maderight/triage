@@ -6,7 +6,6 @@ mod client;
 mod dsh;
 mod db;
 mod events;
-mod jcode;
 mod omp;
 mod ompsdk;
 mod server;
@@ -58,10 +57,6 @@ enum Commands {
         /// ompsdk socket the ompsdk engine's sessions run through [default: $XDG_RUNTIME_DIR/ompsdk/sock]
         #[arg(long)]
         ompsdk_socket: Option<PathBuf>,
-        /// jcode bridge socket the jcode engine's sessions run through
-        /// [default: $XDG_RUNTIME_DIR/triage-jcode-api.sock]
-        #[arg(long)]
-        jcode_socket: Option<PathBuf>,
         /// The dsh launcher the dsh engine runs for each phase. It defaults to dsh on PATH.
         #[arg(long, default_value = "dsh")]
         dsh_bin: PathBuf,
@@ -119,9 +114,9 @@ fn main() {
 async fn run() -> Result<(), String> {
     match Cli::parse().command {
         Commands::Draft(args) => cards::draft::run(args),
-        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, top_models, ompsdk_socket, jcode_socket, dsh_bin, dsh_route_dir } => {
+        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, top_models, ompsdk_socket, dsh_bin, dsh_route_dir } => {
             // Validate before opening the DB so a bad flag exits 1 before anything is created.
-            // omp's flags and thinking levels do not apply to jcode, which discovers its own.
+            // omp's flags and thinking levels are checked by the omp selector family.
             // dsh's selectors are checked against its catalog, the same way a launch checks them.
             if engine == cards::Engine::Dsh {
                 let route_dir = dsh_route_dir
@@ -129,16 +124,10 @@ async fn run() -> Result<(), String> {
                     .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
                 let rows = cards::dsh_catalog(route_dir)?;
                 cards::dsh_choices(&rows, cards::DEFAULT_MODE, model.as_deref(), thinking.as_deref(), None, None)?;
-            } else if engine != cards::Engine::Jcode {
+            } else {
                 cards::launch_flags(model.as_deref(), thinking.as_deref())?;
-            } else {
-                cards::jcode_route(model.as_deref())?;
             }
-            if engine == cards::Engine::Jcode {
-                cards::jcode_route(executor.as_deref())?;
-            } else {
-                cards::model_selector(executor.as_deref())?;
-            }
+            cards::model_selector(executor.as_deref())?;
             let path = match db {
                 Some(path) => path,
                 None => default_db_path()?,
@@ -157,7 +146,6 @@ async fn run() -> Result<(), String> {
                 bus,
                 tracker: std::sync::Mutex::new(tracker),
                 ompsdk: std::sync::Mutex::default(),
-                jcode: std::sync::Mutex::default(),
                 launch: cards::Launch {
                     session,
                     model,
@@ -165,7 +153,6 @@ async fn run() -> Result<(), String> {
                     executor: cards::model_selector(executor.as_deref())?.map(str::to_owned),
                     engine,
                     ompsdk_socket: Some(ompsdk_socket.unwrap_or_else(ompsdk::default_socket)),
-                    jcode_socket,
                     dsh_bin: Some(dsh_bin),
                     dsh_route_dir,
                 },

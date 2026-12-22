@@ -3,7 +3,6 @@
 
 use crate::db::Db;
 use crate::events::{self, AnswerReq, Card, CardOption, CardQuestion, Kind, Source, Star, Swipe};
-use crate::jcode;
 use crate::omp::{self, PaneState};
 use crate::ompsdk;
 use crate::tmux;
@@ -16,13 +15,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub(crate) mod draft;
-mod jcode_track;
 mod ompsdk_track;
 mod dsh_track;
 pub use dsh_track::{catalog as dsh_catalog, choices as dsh_choices, recover as dsh_recover, DshModel, EXECUTION_EFFORT, EXECUTION_ROUTE, PLANNER_EFFORT, PLANNER_ROUTE};
 pub(crate) use ompsdk_track::run_audit;
 
-pub use jcode_track::Memo as JcodeMemo;
 pub use ompsdk_track::Memo as OmpsdkMemo;
 
 /// Remembers each pane's last state so only transitions produce cards.
@@ -763,9 +760,6 @@ fn target_lock(db: &Db, card: &Card) -> Option<std::sync::Arc<std::sync::Mutex<(
     if let Some(sid) = ompsdk::session_id(card) {
         return Some(db.answer_lock(&format!("ompsdk:{sid}")));
     }
-    if let Some(sid) = jcode::session_id(card) {
-        return Some(db.answer_lock(&format!("jcode:{sid}")));
-    }
     card.source.pane.as_deref().map(|pane| pane_lock(db, pane))
 }
 
@@ -861,8 +855,7 @@ pub const DEFAULT_MODE: &str = "plan-into";
 
 impl<'a> Start<'a> {
     /// Read the `mode` of a launch route. A missing mode is `DEFAULT_MODE`, Plan into on every
-    /// engine. jcode accepts Goal and Plan into. A plan-into start that names no execution model
-    /// takes the launch's `executor`.
+    /// engine. A plan-into start that names no execution model takes the launch's `executor`.
     pub fn parse(
         mode: Option<&str>,
         launch: &'a Launch,
@@ -870,11 +863,6 @@ impl<'a> Start<'a> {
         executor_thinking: Option<&'a str>,
     ) -> Result<Self, String> {
         let mode = mode.unwrap_or(DEFAULT_MODE);
-        // jcode has no plan approval handshake, so a standalone plan has no jcode form.
-        // Plan into plans in a read-only session and hands the plan to a new executor session.
-        if launch.engine == Engine::Jcode && mode == "plan" {
-            return Err("jcode has no plan start, use plan-into".to_owned());
-        }
         // dsh runs goal and plan-into. A standalone plan has no dsh form, because the planner
         // phase exists only inside plan-into.
         if launch.engine == Engine::Dsh && mode == "plan" {
@@ -1047,7 +1035,7 @@ pub fn dispatch(
 }
 
 /// Send `text` to the card's own session as its next prompt. The text goes out unchanged. Triage
-/// adds no brief file and no report format. An omp pane that is waiting takes it, and so do jcode,
+/// adds no brief file and no report format. An omp pane that is waiting takes it, and so do
 /// ompsdk and dsh sessions.
 pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str) -> Result<(), String> {
     if text.trim().is_empty() {
@@ -1063,9 +1051,6 @@ pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str) -> Result<
     let swipe = db.card(&card.id).map_err(|error| error.to_string())?.and_then(|(_, swipe)| swipe);
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
-    }
-    if let Some(sid) = jcode::session_id(card) {
-        return jcode_track::prompt(db, card, sid, launch, text);
     }
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::prompt(db, card, sid, launch, text);
@@ -1105,7 +1090,7 @@ pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str) -> Result<
 /// leaves the card queued. Reason `closed %N`. A card with no pane, whose pane tmux no longer
 /// finds, or whose pane no longer runs the card's session is acknowledged exactly like a plain
 /// ack, because nothing of the card's is left to close.
-pub fn close(db: &Db, card: &Card, launch: &Launch, note: Option<&str>) -> Result<(), String> {
+pub fn close(db: &Db, card: &Card, note: Option<&str>) -> Result<(), String> {
     let target_mutex = target_lock(db, card);
     let _target_guard = target_mutex.as_ref().map(|mutex| mutex.lock().unwrap());
     let answer_lock = db.answer_lock(&card.id);
@@ -1119,9 +1104,6 @@ pub fn close(db: &Db, card: &Card, launch: &Launch, note: Option<&str>) -> Resul
     }
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::close(db, card, sid, note);
-    }
-    if let Some(sid) = jcode::session_id(card) {
-        return jcode_track::close(db, card, sid, launch, note);
     }
     let reason = match card.source.pane.as_deref() {
         Some(pane) if pane_runs_session(card, pane)? => match tmux::kill_pane(pane) {
@@ -1194,7 +1176,7 @@ fn report_request(db: &Db) -> Result<String, String> {
 
 /// Type the request for the final report into the card's waiting pane and resolve the card.
 pub fn request_report(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
-    if ompsdk::session_id(card).is_none() && jcode::session_id(card).is_none() && card.source.pane.is_none() {
+    if ompsdk::session_id(card).is_none() && card.source.pane.is_none() {
         return Err("card has no pane".to_owned());
     }
     let target_mutex = target_lock(db, card);
@@ -1210,9 +1192,6 @@ pub fn request_report(db: &Db, card: &Card, launch: &Launch) -> Result<(), Strin
     }
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::request_report(db, card, sid, launch);
-    }
-    if let Some(sid) = jcode::session_id(card) {
-        return jcode_track::request_report(db, card, sid, launch);
     }
     ask_for_report(db, card)?;
     let pane = card.source.pane.as_deref().unwrap_or_default();
@@ -1232,9 +1211,6 @@ pub fn open_cli(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
     let swipe = db.card(&card.id).map_err(|error| error.to_string())?.and_then(|(_, swipe)| swipe);
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
-    }
-    if let Some(sid) = jcode::session_id(card) {
-        return jcode_track::open_cli(db, card, sid, launch);
     }
     let sid = ompsdk::session_id(card).ok_or_else(|| "card has no ompsdk session".to_owned())?;
     ompsdk_track::open_cli(db, card, sid, launch)
@@ -1355,14 +1331,6 @@ fn launch_text(
         let title = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
         return ompsdk_track::launch_new(db, launch, cwd, &path, start, image, title);
     }
-    // jcode takes its model and effort from its own catalog. omp's flags and plan roles do not
-    // apply to it.
-    if launch.engine == Engine::Jcode {
-        jcode_route(launch.model.as_deref())?;
-        let path = write_brief(db, brief())?;
-        let title = text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
-        return jcode_track::launch_new(db, launch, cwd, &path, start, image, title, false);
-    }
     // dsh runs a goal child on the execution group, or a read-only planner and then an executor.
     if launch.engine == Engine::Dsh {
         return launch_dsh(db, launch, cwd, start, image, false, || write_brief(db, brief()));
@@ -1475,15 +1443,7 @@ fn launch_brief(
     if launch.engine == Engine::Dsh {
         return launch_dsh(db, launch, &workdir(&card.source.cwd)?, start, image, read_only, || Ok(brief.to_owned()));
     }
-    // `new_window` opens a session of its own. A card's own ompsdk or jcode session is never resumed.
-    if launch.engine == Engine::Jcode {
-        mark_image_handoff(image, &mut image_may_be_handed_off);
-        // Plan into opens sessions of its own, a planner and then an executor.
-        if new_window || matches!(start, Start::PlanInto(..)) {
-            return jcode_track::launch_new(db, launch, &workdir(&card.source.cwd)?, brief, start, image, &card.title, read_only);
-        }
-        return jcode_track::launch_brief(db, card, launch, brief, start, image, read_only);
-    }
+    // `new_window` opens a session of its own. A card's own ompsdk session is never resumed.
     if launch.engine == Engine::Ompsdk {
         mark_image_handoff(image, &mut image_may_be_handed_off);
         if new_window {
@@ -3286,17 +3246,7 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
     if !card.answerable {
         return Err("plan card is not answerable".to_owned());
     }
-    let engine = if jcode::session_id(card).is_some() {
-        Engine::Jcode
-    } else if ompsdk::session_id(card).is_some() {
-        Engine::Ompsdk
-    } else {
-        Engine::Omp
-    };
-    // jcode's v1 API has no plan approval handshake. Its cards hide the plan shortcuts.
-    if engine == Engine::Jcode {
-        return Err("jcode has no plan approval".to_owned());
-    }
+    let engine = if ompsdk::session_id(card).is_some() { Engine::Ompsdk } else { Engine::Omp };
     // omp's Plan Review slider lists roles only, so its execution model keeps the role's level.
     if engine == Engine::Omp && req.executor_thinking.is_some() {
         return Err("an omp plan review keeps the role's own thinking level".to_owned());
@@ -4243,60 +4193,16 @@ pub const THINKING_LEVELS: &[&str] = &["auto", "off", "minimal", "low", "medium"
 /// tmux session new windows open in when neither the request nor `serve --session` names one.
 pub const DEFAULT_SESSION: &str = "triage";
 
-/// The harness a launched session runs in. It is omp in a tmux window, ompsdk through its
-/// daemon, or jcode through its harness API socket.
+/// The harness a launched session runs in. It is omp in a tmux window or ompsdk through its
+/// daemon, or dsh through one `dsh` child per phase.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Engine {
     #[default]
     Omp,
     /// An omp session the ompsdk daemon runs, driven over ACP.
     Ompsdk,
-    /// A jcode session the jcode daemon runs, driven over its harness API.
-    Jcode,
     /// A dsh session, one `dsh --profile acp` child per phase, driven over stdio ACP.
     Dsh,
-}
-
-/// Model choices jcode's daemon exposes for the launch's socket, as selector and display name
-/// pairs for the shared pickers.
-pub struct JcodeCatalog {
-    pub models: Vec<(String, String)>,
-    /// The selector a new session starts on, when the daemon's default route is listed.
-    pub default: Option<String>,
-    /// The effort a new session starts at.
-    pub effort: Option<String>,
-}
-
-pub fn jcode_catalog(launch: &Launch) -> JcodeCatalog {
-    let catalog = jcode_track::catalog(launch);
-    JcodeCatalog {
-        models: catalog.models.into_iter().map(|model| (model.selector, model.name)).collect(),
-        default: catalog.default,
-        effort: catalog.effort,
-    }
-}
-
-/// Check a jcode model. jcode runs magpie routing groups only, so any other selector is
-/// refused for every caller, clients and direct API alike.
-pub fn jcode_route(model: Option<&str>) -> Result<Option<&str>, String> {
-    match model_selector(model)? {
-        Some(model) if !jcode::is_route(model) => {
-            Err(format!("jcode runs magpie routing groups only, not {model}"))
-        }
-        model => Ok(model),
-    }
-}
-
-/// Check a jcode effort. The daemon refuses an effort its model lacks, so only the shape is
-/// checked here.
-pub fn jcode_effort(effort: Option<&str>) -> Result<Option<&str>, String> {
-    let Some(effort) = effort.map(str::trim).filter(|effort| !effort.is_empty()) else {
-        return Ok(None);
-    };
-    if effort.len() > 32 || !effort.chars().all(|c| c.is_ascii_lowercase() || c == '-' || c.is_ascii_digit()) {
-        return Err(format!("invalid jcode effort {effort}"));
-    }
-    Ok(Some(effort))
 }
 
 impl Engine {
@@ -4304,7 +4210,6 @@ impl Engine {
         match name {
             "omp" => Some(Self::Omp),
             "ompsdk" => Some(Self::Ompsdk),
-            "jcode" => Some(Self::Jcode),
             "dsh" => Some(Self::Dsh),
             _ => None,
         }
@@ -4314,16 +4219,13 @@ impl Engine {
         match self {
             Self::Omp => "omp",
             Self::Ompsdk => "ompsdk",
-            Self::Jcode => "jcode",
             Self::Dsh => "dsh",
         }
     }
-    /// The selector space an engine's models belong to. omp and ompsdk share one. jcode and
-    /// dsh each name their own routes and efforts.
+    /// The selector space an engine's models belong to. omp and ompsdk share one. dsh names its own.
     pub fn selector_space(self) -> &'static str {
         match self {
             Self::Omp | Self::Ompsdk => "omp",
-            Self::Jcode => "jcode",
             Self::Dsh => "dsh",
         }
     }
@@ -4346,8 +4248,6 @@ pub struct Launch {
     /// An approved plan card runs on it too when its answer names none.
     pub executor: Option<String>,
     pub ompsdk_socket: Option<PathBuf>,
-    /// The jcode bridge's socket, which the jcode engine's sessions run through.
-    pub jcode_socket: Option<PathBuf>,
     /// The dsh launcher the dsh engine runs for each phase.
     pub dsh_bin: Option<PathBuf>,
     /// Directory holding `models.patch.json`, the route overlay each dsh phase starts with.
@@ -4356,8 +4256,8 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// The daemon's `--executor` as an omp selector. A jcode or dsh daemon names its own
-    /// routes there, which an omp session cannot run.
+    /// The daemon's `--executor` as an omp selector. A dsh daemon names its own routes there,
+    /// which an omp session cannot run.
     pub(crate) fn omp_executor(&self) -> Option<&str> {
         self.executor.as_deref().filter(|_| self.engine.shares_selectors(Engine::Omp))
     }

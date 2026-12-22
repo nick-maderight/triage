@@ -236,7 +236,6 @@ fn state_with(db: Db, launch: crate::cards::Launch) -> Arc<AppState> {
         bus: tokio::sync::broadcast::channel(32).0,
         tracker: Mutex::new(crate::cards::Tracker::default()),
         ompsdk: Mutex::default(),
-        jcode: Mutex::default(),
         launch,
         allowed_hosts: Vec::new(),
         pinned_models: Vec::new(),
@@ -3374,7 +3373,6 @@ async fn poll_broadcasts_when_deferred_card_becomes_due() {
         bus,
         tracker: Mutex::new(crate::cards::Tracker::default()),
         ompsdk: Mutex::default(),
-        jcode: Mutex::default(),
         launch: crate::cards::Launch::default(),
         allowed_hosts: Vec::new(),
         pinned_models: Vec::new(),
@@ -3411,7 +3409,6 @@ async fn poll_broadcasts_a_card_written_outside_a_request() {
         bus,
         tracker: Mutex::new(crate::cards::Tracker::default()),
         ompsdk: Mutex::default(),
-        jcode: Mutex::default(),
         launch: crate::cards::Launch::default(),
         allowed_hosts: Vec::new(),
         pinned_models: Vec::new(),
@@ -4007,47 +4004,6 @@ fn engine_switch_refuses_an_unknown_engine() {
     assert_eq!(launch.engine, crate::cards::Engine::Omp);
 }
 
-#[test]
-fn engine_switch_to_jcode_keeps_the_daemon_model_and_takes_an_effort() {
-    let mut launch = crate::cards::Launch::default();
-    super::apply_launch_choices(&mut launch, Some("jcode"), None, Some("xhigh")).unwrap();
-    assert_eq!(launch.engine, crate::cards::Engine::Jcode);
-    assert_eq!(launch.thinking.as_deref(), Some("xhigh"));
-}
-
-#[test]
-fn engine_switch_from_jcode_refuses_an_effort_it_cannot_name() {
-    let mut launch = crate::cards::Launch {
-        thinking: Some("xhigh".to_owned()),
-        ..crate::cards::Launch::default()
-    };
-    assert!(super::apply_launch_choices(&mut launch, Some("jcode"), None, Some("HIGH")).is_err());
-    assert_ne!(launch.thinking.as_deref(), Some("HIGH"));
-}
-
-#[test]
-fn jcode_models_take_the_omp_names_of_their_routing_groups() {
-    let row = |selector: &str, name: &str| super::Model {
-        selector: selector.to_owned(),
-        name: name.to_owned(),
-        level: None,
-        efforts: None,
-    };
-    let models = vec![row("magpie/group/planner-top", "Planner top (magpie)")];
-    assert_eq!(
-        super::omp_name("magpie:group/planner-top", &models).as_deref(),
-        Some("Planner top (magpie)")
-    );
-    assert_eq!(super::omp_name("magpie:group/unlisted", &models), None);
-    assert_eq!(super::omp_name("bedrock-claude:global.anthropic.claude-sonnet-5-5", &models), None);
-}
-
-
-
-
-
-
-
 #[tokio::test]
 async fn new_session_refuses_a_bad_mode_before_it_waits_for_the_launch() {
     let db = Db::open(
@@ -4134,40 +4090,6 @@ async fn models_serve_the_omp_catalog_for_the_ompsdk_engine() {
     );
 }
 
-#[test]
-fn a_jcode_plan_into_checks_its_executor_as_a_jcode_route() {
-    let launch = crate::cards::Launch { engine: crate::cards::Engine::Jcode, ..Default::default() };
-    // omp's levels do not apply. A jcode executor names a magpie group at a jcode effort.
-    let start = crate::cards::Start::PlanInto(Some("magpie:group/execution"), Some("ultra-high"));
-    assert_eq!(super::check_start(&launch, start), Ok(()));
-    let bad = crate::cards::Start::PlanInto(Some("magpie:group execution"), None);
-    assert!(super::check_start(&launch, bad).is_err());
-}
-
-#[test]
-fn a_jcode_plan_into_refuses_an_executor_outside_the_magpie_groups() {
-    let launch = crate::cards::Launch { engine: crate::cards::Engine::Jcode, ..Default::default() };
-    for executor in ["openai-api:gpt-5", "bedrock-claude:global.anthropic.claude-sonnet-5-5", "magpie:raw-model", "group/execution"] {
-        let start = crate::cards::Start::PlanInto(Some(executor), None);
-        assert!(super::check_start(&launch, start).is_err(), "{executor} is not a magpie routing group");
-    }
-}
-
-#[test]
-fn a_jcode_launch_takes_only_a_magpie_routing_group_as_its_model() {
-    for model in ["bedrock-claude:global.anthropic.claude-sonnet-5-5", "opencode:big-pickle", "deepseek-api:deepseek-v4-flash", "magpie:raw-model"] {
-        let mut launch = crate::cards::Launch::default();
-        assert!(
-            super::apply_launch_choices(&mut launch, Some("jcode"), Some(model), None).is_err(),
-            "{model} is not a magpie routing group"
-        );
-    }
-    let mut launch = crate::cards::Launch::default();
-    super::apply_launch_choices(&mut launch, Some("jcode"), Some("magpie:group/planner-top"), None).unwrap();
-    assert_eq!(launch.model.as_deref(), Some("magpie:group/planner-top"));
-}
-
-// The rule is jcode's. omp and ompsdk keep their own selectors, Bedrock ones included.
 #[test]
 fn other_engines_keep_their_own_model_selectors() {
     let mut launch = crate::cards::Launch::default();
