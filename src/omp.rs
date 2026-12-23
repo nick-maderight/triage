@@ -1263,8 +1263,10 @@ pub fn last_assistant_text(transcript: &std::path::Path) -> std::io::Result<Opti
 pub enum TurnEnd {
     /// `stopReason` `stop` or `length` with non-blank text. `report` is the latest
     /// earlier assistant text since the last user message whose first line is a
-    /// status line, set only when `text` has none. `owed` means the latest brief
-    /// has not received a report with a body.
+    /// status line, set only when `text` has none. A `text` that has one but only
+    /// points back to a fuller report, with the same status and no `R:` line, is
+    /// replaced by that report, and `entry_id` still names the last message.
+    /// `owed` means the latest brief has not received a report with a body.
     Reply { entry_id: String, text: String, report: Option<String>, owed: bool },
     /// `stopReason` `error`. `message` is `errorMessage`, empty when absent.
     Error { entry_id: String, message: String },
@@ -1315,9 +1317,15 @@ pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
                 };
                 let text = text_blocks(message).filter(|text| !text.trim().is_empty());
                 if let Some(text) = text.as_deref()
-                    && let Some((_, body)) = final_report(text)
+                    && let Some((status, body)) = final_report(text)
                 {
-                    report = Some(text.to_owned());
+                    // A todo reminder after the report draws a bare status reply that points back to it.
+                    let has_result = |body: &str| body.lines().any(|line| line.trim_start_matches(['*', ' ']).starts_with("R:"));
+                    let points_back = !has_result(body)
+                        && report.as_deref().and_then(final_report).is_some_and(|(kept, body)| kept == status && has_result(body));
+                    if !points_back {
+                        report = Some(text.to_owned());
+                    }
                     if !body.is_empty() {
                         owed = false;
                     }
@@ -1337,12 +1345,13 @@ pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
         TurnEnd::Running
     } else {
         match (stop.as_deref(), text) {
-            (Some("stop" | "length"), Some(text)) => TurnEnd::Reply {
-                report: report.filter(|_| final_report(&text).is_none()),
-                entry_id,
-                text,
-                owed,
-            },
+            (Some("stop" | "length"), Some(text)) => {
+                let (text, report) = match report {
+                    Some(report) if final_report(&text).is_some() => (report, None),
+                    report => (text, report),
+                };
+                TurnEnd::Reply { report, entry_id, text, owed }
+            }
             (Some("error"), _) => TurnEnd::Error {
                 entry_id,
                 message: error.unwrap_or_default(),
@@ -2367,6 +2376,28 @@ mod tests {
             Some(TurnEnd::Reply {
                 entry_id: "a2".into(),
                 text: "Background job finished.".into(),
+                report: None,
+                owed: false,
+            })
+        );
+        let full = r#"{"type":"message","id":"f1","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ENVOY_STATUS: complete\nS: Asked.\nR: Shipped."}]}}"#;
+        let todo = r#"{"type":"message","id":"d1","message":{"role":"developer","content":[{"type":"text","text":"You stopped with 1 incomplete todo item(s)"}]}}"#;
+        let stub = r#"{"type":"message","id":"a3","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ENVOY_STATUS: complete\n\nThe full report in my previous message stands unchanged."}]}}"#;
+        let failed = r#"{"type":"message","id":"a4","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ENVOY_STATUS: incomplete\n\nThe push failed."}]}}"#;
+        assert_eq!(
+            turn_end_of(&[user, full, todo, stub]),
+            Some(TurnEnd::Reply {
+                entry_id: "a3".into(),
+                text: "ENVOY_STATUS: complete\nS: Asked.\nR: Shipped.".into(),
+                report: None,
+                owed: false,
+            })
+        );
+        assert_eq!(
+            turn_end_of(&[user, full, todo, failed]),
+            Some(TurnEnd::Reply {
+                entry_id: "a4".into(),
+                text: "ENVOY_STATUS: incomplete\n\nThe push failed.".into(),
                 report: None,
                 owed: false,
             })
