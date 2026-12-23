@@ -237,3 +237,28 @@ test('a deep link to a deferred card announces its defer', () => {
     `This request is deferred until ${new Date(deferred.until_ms).toLocaleString()}.`,
   ]);
 });
+
+test('a deep link to a card the status filter holds back shows it and clears the filter', () => {
+  const card = { id: 'urn:test:hidden', kind: 'finding' };
+  const state = { cards: [], hidden: [card], status: 'Notice', deferred: [], initialized: true };
+  const context = vm.createContext({
+    S: state,
+    location: { hash: `#card=${encodeURIComponent(card.id)}` },
+    byPriority: () => 0,
+    cardStatus: () => ({ label: 'Waiting on you' }),
+    snapshot: () => ({}),
+    render() {},
+    announce() {},
+  });
+  vm.runInContext(
+    `${functionSource('filterDeck')}\n${functionSource('selectHashCard')}\n` +
+      'Object.assign(globalThis, { filterDeck, selectHashCard });',
+    context,
+  );
+
+  context.selectHashCard();
+
+  assert.equal(state.status, '');
+  assert.deepEqual(Array.from(state.cards, (c) => c.id), [card.id]);
+  assert.equal(state.idx, 0);
+});

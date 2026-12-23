@@ -171,6 +171,45 @@
              ,@body)
          (kill-buffer buffer)))))
 
+(ert-deftest triage-inbox-test-filter-hiding-the-shown-card-says-nothing ()
+  "A filter change that hides the shown card shows the first card without a message."
+  (triage-inbox-test--with-deck
+      (list (triage-inbox-test--report "r1" "Plan into + Fix: a" "complete")
+            '((id . "s1") (kind . "info") (priority . 3) (status . "step-open") (title . "Step")))
+    (setq triage-inbox--idx 1
+          triage-inbox--shown-card (nth 1 triage-queue-cards)
+          triage-inbox--shown-id "s1"
+          triage-queue-shown-id "s1")
+    (let (messages)
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format-string &rest args)
+                   (push (apply #'format format-string args) messages))))
+        (triage-queue--filter "Complete")
+        (triage-inbox--apply))
+      (should (equal triage-inbox--shown-id "r1"))
+      (should (equal triage-inbox--idx 0))
+      (should (= triage-queue--remote-until 0.0))
+      (should-not (cl-find-if (lambda (message) (string-prefix-p "Handled elsewhere" message))
+                              messages)))))
+
+(ert-deftest triage-inbox-test-close-finished-closes-only-the-finished-on-show ()
+  "Close finished acknowledges a Reading list card and closes a report."
+  (triage-inbox-test--with-deck
+      (list '((id . "wait") (kind . "finding") (priority . 2) (title . "Wait"))
+            (triage-inbox-test--report "r1" "Plan into + Fix: a" "complete")
+            '((id . "rl") (kind . "info") (priority . 5) (title . "Read")))
+    (let ((sent nil) bodies)
+      (cl-letf (((symbol-function 'triage-queue-refresh) (lambda () (push "refresh" sent)))
+                ((symbol-function 'triage-api-request)
+                 (lambda (_method path &rest args)
+                   (push path sent)
+                   (push (plist-get args :body) bodies)
+                   (funcall (plist-get args :then) nil))))
+        (triage-queue-close-finished))
+      (should (equal (reverse sent) '("/v1/cards/r1/close" "/v1/cards/rl/answer" "refresh")))
+      (should (equal (reverse bodies) '(nil ((option . :null) (text . :null))))))
+    (should (equal (mapcar (lambda (card) (alist-get 'id card)) triage-queue-cards) '("wait")))))
+
 (ert-deftest triage-inbox-test-skip-right-after-close-leaves-the-next-card ()
   "A Skip within half a second of Close leaves the card that moved in."
   (triage-inbox-test--with-deck
