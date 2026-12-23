@@ -106,13 +106,30 @@ applies its direction text.")
     (or (nth 3 (assoc task triage-card-tasks)) "Launching")))
 
 (defun triage-card--answer-label (card answer index)
-  "Return the text shown for ANSWER to question INDEX of CARD."
-  (or (triage-card--first-text
-       (alist-get 'text answer)
-       (triage-card--option-label
-        (alist-get 'options (nth index (alist-get 'questions card)))
-        (alist-get 'option answer)))
-      "answer"))
+  "Return the text shown for ANSWER to question INDEX of CARD.
+A multi-select answer joins its ticked labels and its text."
+  (let ((options (alist-get 'options (nth index (alist-get 'questions card))))
+        (text (alist-get 'text answer))
+        (rows (assq 'options answer)))
+    (if rows
+        (or (triage-card--first-text
+             (string-join
+              (delq nil (append (mapcar (lambda (row)
+                                          (triage-card--option-label options row))
+                                        (cdr rows))
+                                (list text)))
+              ", "))
+            "Nothing checked")
+      (or (triage-card--first-text
+           text (triage-card--option-label options (alist-get 'option answer)))
+          "answer"))))
+
+(defun triage-card--answer-labels (card answers)
+  "Return the text shown for ANSWERS, one per question of CARD."
+  (string-join (seq-map-indexed (lambda (answer index)
+                                  (triage-card--answer-label card answer index))
+                                answers)
+               ", "))
 
 (defun triage-card-heading (text)
   "Return the heading text of TEXT, or the empty string.
@@ -185,13 +202,6 @@ An ompsdk or dsh session runs inside the daemon, so it has no pane to show."
   (and (not (or (triage-card-ompsdk-id card) (triage-card-dsh-id card)))
        (triage-card-pane card)))
 
-(defun triage-card-answerable-p (card)
-  "Return non-nil when CARD can be answered in this client.
-Ask and plan cards carry an explicit answerable flag."
-  (if (member (alist-get 'kind card) '("ask" "plan"))
-      (alist-get 'answerable card t)
-    t))
-
 (defun triage-card-record-only-p (card)
   "Return non-nil when CARD is a record-only finding."
   (and (equal (alist-get 'kind card) "finding")
@@ -226,8 +236,7 @@ Port of otherAllowed in ui/app.js."
   (let* ((kind (alist-get 'kind card))
          (questions (alist-get 'questions card))
          (question (and questions (nth step questions))))
-    (cond ((not (triage-card-answerable-p card)) nil)
-          ((and (triage-card-record-only-p card) (null questions)) t)
+    (cond ((and (triage-card-record-only-p card) (null questions)) t)
           ((and (equal kind "finding") (null questions)) nil)
           ((and questions (null question)) nil)
           ((and question
@@ -242,6 +251,13 @@ Port of otherAllowed in ui/app.js."
   "Return the index of the first recommended option in OPTIONS, or 0."
   (or (cl-position-if (lambda (option) (alist-get 'recommended option)) options)
       0))
+
+(defun triage-card-recommended-rows (options)
+  "Return the indexes of the recommended options in OPTIONS.
+A multi-select question opens with these rows ticked."
+  (cl-loop for option in options
+           for index from 0
+           when (alist-get 'recommended option) collect index))
 
 (defun triage-card-option-task (option)
   "Return the task selected by OPTION's label.
@@ -442,11 +458,7 @@ Port resultMessage from ui/app.js."
      ((equal kind "info") (format "Acknowledged · %s" title))
      (answers
       (format "Sent %s · %s"
-              (string-join (seq-map-indexed
-                            (lambda (answer index)
-                              (triage-card--answer-label card answer index))
-                            answers)
-                           ", ")
+              (triage-card--answer-labels card answers)
               title))
      (t
       (format "%s %s · %s"
@@ -468,15 +480,16 @@ Port resultMessage from ui/app.js."
 
 (defun triage-card--quick-answers (card)
   "Return one answer per question of CARD, or nil where none is known.
-A question with no stored answer takes its recommended option."
+A question with no stored answer takes its recommended option, and a
+multi-select question takes every recommended one."
   (let ((stored (triage-draft-answers (triage-queue-draft card))))
     (seq-map-indexed
      (lambda (q i)
        (or (and stored (< i (length stored)) (aref stored i))
-           (let ((option (cl-position-if (lambda (o) (alist-get 'recommended o))
-                                         (alist-get 'options q))))
-             (when option
-               (list (cons 'option option))))))
+           (let ((rows (triage-card-recommended-rows (alist-get 'options q))))
+             (cond ((null rows) nil)
+                   ((alist-get 'multi q) (list (cons 'options (vconcat rows))))
+                   (t (list (cons 'option (car rows))))))))
      (alist-get 'questions card))))
 
 (defun triage-card-quick (card)
@@ -509,24 +522,10 @@ Port of quickOf in ui/app.js."
             (funcall launch
                      (if (and notice (not (triage-card-has-step-p card))) "fix" "act")
                      nil ""))))
-       ((not (triage-card-answerable-p card)) nil)
        ((alist-get 'questions card)
         (let ((answers (triage-card--quick-answers card)))
           (when (not (seq-contains-p answers nil))
-            (let* ((questions (alist-get 'questions card))
-                   (picks (concat
-                           "Answers "
-                           (mapconcat
-                            #'identity
-                            (seq-map-indexed
-                             (lambda (a i)
-                               (or (alist-get 'text a)
-                                   (alist-get 'label
-                                              (nth (alist-get 'option a)
-                                                   (alist-get 'options (nth i questions))))))
-                             answers)
-                            ", ")
-                           ". ")))
+            (let ((picks (format "Answers %s. " (triage-card--answer-labels card answers))))
               (if (equal (alist-get 'kind card) "finding")
                   (funcall launch "act" (list (cons 'answers answers)) picks)
                 (list :label "Answer as recommended"
@@ -618,9 +617,7 @@ Port of quickOf in ui/app.js."
                          (triage-card--nonempty-p (alist-get 'body card))))
          :command 'triage-inbox-copy)
    (list 'executor :key "e"
-         :offered (lambda (card _step)
-                    (and (equal (alist-get 'kind card) "plan")
-                         (triage-card-answerable-p card)))
+         :offered (lambda (card _step) (equal (alist-get 'kind card) "plan"))
          :command 'triage-inbox-executor))
   "Every card action in dock order, one row per action.
 
@@ -647,14 +644,10 @@ The result is nil when the action is not offered or has no label."
 (defun triage-card-lead (card step)
   "Return the action that the dock of CARD leads with at STEP, or nil.
 An info card leads with its first labeled action among plan, close and
-ack.  An answer that waits in the pane leads with peek.  Otherwise there
-is no lead."
-  (cond ((equal (alist-get 'kind card) "info")
-         (cl-find-if (lambda (id) (triage-card-label card id step))
-                     '(plan close ack)))
-        ((and (not (triage-card-answerable-p card))
-              (triage-card-offers-p card 'peek step))
-         'peek)))
+ack.  Every other card leads with an option, so it has no lead."
+  (when (equal (alist-get 'kind card) "info")
+    (cl-find-if (lambda (id) (triage-card-label card id step))
+                '(plan close ack))))
 
 (provide 'triage-card)
 ;;; triage-card.el ends here

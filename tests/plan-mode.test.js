@@ -17,7 +17,7 @@ const keydownStart = app.indexOf("  document.addEventListener('keydown', (e) => 
 assert.ok(keydownStart >= 0 && keydownEnd > keydownStart, 'app.js defines the global key handler');
 const keydownSource = app.slice(keydownStart, keydownEnd + '\n  });'.length);
 // The handler routes every card key through the action table, which runs beside it here.
-const tableStart = app.indexOf('  const answerable ='),
+const tableStart = app.indexOf('  const ompsdkUri ='),
   tableEnd = app.indexOf('  const current =', tableStart);
 assert.ok(tableStart >= 0 && tableEnd > tableStart, 'app.js defines the action table');
 const tableSources = app.slice(tableStart, tableEnd);
@@ -424,7 +424,6 @@ test('finding options open the session sheet and answer with its choices', async
         });
         return state.drafts.get(current.id);
       },
-      answerable: () => true,
       showDialog: (current) => { current.open = true; },
       loadModels() {},
       loadComposeSessions() {},
@@ -745,7 +744,6 @@ test('plan approval sends chosen role while Default and Refine keep their reques
     context = vm.createContext({
       S: { remoteSwapUntil: 0 },
       Date: { now: () => 1000 },
-      answerable: () => true,
       draft: (card) => drafts.get(card.id),
       noteValue: () => null,
       act: (...args) => actions.push(args),

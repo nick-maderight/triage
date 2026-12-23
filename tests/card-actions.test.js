@@ -65,12 +65,12 @@ const calls = [],
     recIndex: () => 0,
   });
 vm.runInContext(
-  `${slice('  const answerable =', '  const current =')}\n` +
+  `${slice('  const ompsdkUri =', '  const current =')}\n` +
     `const node = (tag, props, ...children) => ({ tag, props: props || {}, children });\n` +
     `const h = (tag, props, ...children) => node(tag, props || {}, ...children);\n` +
     `const el = (tag, props, ...children) => h(tag, props || {}, ...children);\n` +
     `const labelHelp = (help, c) => (typeof help === 'function' ? help(c) : help);\n` +
-    `${['otherAllowed', 'dock', 'primary', 'resultMessage', 'optionTask', 'quickOf'].map(functionSource).join('\n')}\n` +
+    `${['otherAllowed', 'dock', 'primary', 'answerLabel', 'resultMessage', 'optionTask', 'quickOf'].map(functionSource).join('\n')}\n` +
     'Object.assign(globalThis, { ACTIONS, actionOf, dock, primary, resultMessage });',
   context,
 );
@@ -102,12 +102,11 @@ const tmux = (pane) => ({ uri: `tmux://pane/${pane}`, pane }),
   ],
   step = { action: 'Grant read access.' };
 
-// One card per shape the daemon queues. The shapes vary kind, harness, session, answerable,
+// One card per shape the daemon queues. The shapes vary kind, harness, session,
 // questions, an open step, a missing final report and an ended session.
 const SHAPES = {
   ask: { id: 'ask', kind: 'ask', source: tmux('%1'), allow_other: true, options },
   'ask with questions': { id: 'ask-questions', kind: 'ask', source: tmux('%2'), allow_other: true, options, questions },
-  'read-only ask': { id: 'ask-read-only', kind: 'ask', source: tmux('%3'), allow_other: true, answerable: false, options },
   plan: { id: 'plan', kind: 'plan', source: tmux('%4'), allow_other: true, options },
   finding: { id: 'finding', kind: 'finding', source: { uri: 'urn:rule' }, options },
   'finding with questions': { id: 'finding-questions', kind: 'finding', source: { uri: 'urn:rule' }, allow_other: true, options, questions },
@@ -131,7 +130,6 @@ const REST = ['Skip s', 'Context t', 'Later l'],
 const DOCKS = {
   ask: ['Yes x', ...PROMPT, 'Peek v', 'Jump J'],
   'ask with questions': ['Answer as recommended x', ...PROMPT, 'Peek v', 'Jump J'],
-  'read-only ask': ['*Peek v', ...PROMPT, 'Jump J'],
   plan: ['Yes x', ...PROMPT, 'Peek v', 'Jump J'],
   finding: ['Plan into + Act x', 'Dispatch new session d', ...REST],
   'finding with questions': ['Plan into + Act x', 'Dispatch new session d', ...REST],

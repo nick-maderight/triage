@@ -21,7 +21,7 @@ const slice = (start, end) => {
 };
 
 // The page's three key sources are the action table, the choice mnemonic and the sheet options.
-const table = slice('  const answerable =', '  const current ='),
+const table = slice('  const ompsdkUri =', '  const current ='),
   choices = app.match(/^  function choiceKeys\([^\n]*\) \{[\s\S]*?^  \}/m)?.[0],
   sheet = slice('  const SHEET_KEYS =', "  $('#compose').addEventListener('keydown'");
 assert.ok(choices, 'app.js defines choiceKeys');

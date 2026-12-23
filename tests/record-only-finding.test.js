@@ -33,7 +33,6 @@ function harness(state, hash = '') {
       if (!state.drafts.has(card.id)) state.drafts.set(card.id, { other: '', note: '', open: false });
       return state.drafts.get(card.id);
     },
-    answerable: () => true,
     act: (...args) => calls.act.push(args),
     openSheet: (...args) => calls.sheets.push(args),
     optionTask: () => 'act',
@@ -187,7 +186,7 @@ const sliceBetween = (from, to) => {
   return app.slice(start, end);
 };
 // The action table, Enter and the key handler load from app.js as the page runs them.
-const ACTION_SOURCE = sliceBetween('  const answerable =', '  function optionTask(');
+const ACTION_SOURCE = sliceBetween('  const ompsdkUri =', '  function optionTask(');
 const KEY_SOURCE = sliceBetween('  const textField =', "  document.addEventListener('click'");
 function loadActions(context) {
   vm.runInContext(
@@ -283,7 +282,7 @@ test('a malformed card hash is treated as an unknown link and startup continues'
 
 test('history and context rows call a recorded record-only answer Recorded', () => {
   const { context } = harness({});
-  const source = sliceBetween('  const heading =', '  const answerable =');
+  const source = sliceBetween('  const heading =', '  const ompsdkUri =');
   vm.runInContext(`${source}\nglobalThis.ui = { rowStatus };`, context);
   const recorded = context.ui.rowStatus({
     card: { id: 'f1', kind: 'finding', record_only: true, status: 'waiting' },

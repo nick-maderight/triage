@@ -50,7 +50,6 @@ test('finding question review allows per-question Other and opens Act dispatch',
         if (!state.drafts.has(current.id)) state.drafts.set(current.id, { step: 0, answers: [], other: '', note: '' });
         return state.drafts.get(current.id);
       },
-      answerable: () => true,
       ident: (name, current) => `${name}-${current.id}`,
       h: node,
       el: (tag, props, ...children) => node(tag, props || {}, ...children),
@@ -62,7 +61,7 @@ test('finding question review allows per-question Other and opens Act dispatch',
       goStep() {},
     });
   vm.runInContext(
-    `${functionSource('otherAllowed')}\n${functionSource('otherRow')}\n${functionSource('questionView')}\n${functionSource('reviewView')}\n${functionSource('sendAnswers')}\nglobalThis.ui = { otherAllowed, questionView, reviewView, sendAnswers };`,
+    `${['otherAllowed', 'otherRow', 'questionView', 'answerLabel', 'reviewView', 'sendAnswers'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { otherAllowed, questionView, reviewView, sendAnswers };`,
     context,
   );
 
@@ -92,7 +91,6 @@ test('finding question without Other hides custom text', () => {
     context = vm.createContext({
       S: state,
       draft: (current) => state.drafts.get(current.id),
-      answerable: () => true,
       ident: (name, current) => `${name}-${current.id}`,
       h: node,
       el: (tag, props, ...children) => node(tag, props || {}, ...children),
@@ -125,7 +123,6 @@ test('Other on a finding question records typed text and moves to the next quest
         if (!state.drafts.has(current.id)) state.drafts.set(current.id, { step: 0, answers: [], other: '', note: '', open: false });
         return state.drafts.get(current.id);
       },
-      answerable: () => true,
       ident: (name, current) => `${name}-${current.id}`,
       h: node,
       el: (tag, props, ...children) => node(tag, props || {}, ...children),
@@ -175,7 +172,6 @@ test('an empty Other submit keeps the field open and says what it wants', () => 
         if (!state.drafts.has(current.id)) state.drafts.set(current.id, { step: 0, answers: [], other: '  ', note: '', open: true });
         return state.drafts.get(current.id);
       },
-      answerable: () => true,
       ident: (name, current) => `${name}-${current.id}`,
       h: node,
       el: (tag, props, ...children) => node(tag, props || {}, ...children),
@@ -218,7 +214,6 @@ test('the review step offers no Other for a question card', () => {
     context = vm.createContext({
       S: state,
       draft: (current) => state.drafts.get(current.id),
-      answerable: () => true,
       announce() {},
       render() {},
       $: () => ({ focus() {} }),
@@ -311,7 +306,7 @@ test('a finding question with its own star is titled by its label and opens at t
       sendAnswers() {},
     });
   vm.runInContext(
-    `${['stepTitle', 'reviewView', 'goStep'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { stepTitle, reviewView, goStep };`,
+    `${['stepTitle', 'answerLabel', 'reviewView', 'goStep'].map((name) => functionSource(name)).join('\n')}\nglobalThis.ui = { stepTitle, reviewView, goStep };`,
     context,
   );
   const title = (step) => {
@@ -348,7 +343,6 @@ test('Other opens when an action is in flight and brings its field into view', (
     context = vm.createContext({
       S: state,
       draft: (current) => state.drafts.get(current.id),
-      answerable: () => true,
       ident: (name, current) => `${name}-${current.id}`,
       h: node,
       el: (tag, props, ...children) => node(tag, props || {}, ...children),
@@ -383,7 +377,6 @@ test('the digit after the last option opens Other', () => {
     context = vm.createContext({
       S: state,
       draft: (current) => state.drafts.get(current.id),
-      answerable: () => true,
       ident: (name, current) => `${name}-${current.id}`,
       h: node,
       el: (tag, props, ...children) => node(tag, props || {}, ...children),

@@ -148,12 +148,6 @@ Signal a `user-error' when CARD is no longer in the queue."
       (user-error "This card is no longer in the queue"))
     sent))
 
-(defun triage-inbox--read-only-notice (card)
-  "Return the notice that explains how to answer CARD outside the deck."
-  (cond ((triage-card-ompsdk-id card)
-         "Answer in the CLI. This prompt is read only here.")
-        (t "Answer in the pane. This prompt is read only here.")))
-
 (defun triage-inbox--set-history (&rest args)
   "Merge the key and value pairs in ARGS into the history summary."
   (let ((summary (copy-sequence triage-inbox--history)))
@@ -246,12 +240,13 @@ Signal a `user-error' when CARD is no longer in the queue."
 
 (defun triage-inbox--action-fn (card)
   "Return a callback for CARD's buttons in `triage-render-card'.
-Map action ids to command thunks.  Option picks arrive as `(pick . INDEX)'
-and review rows as `(step . INDEX)'."
+Map action ids to command thunks.  Option picks arrive as `(pick . INDEX)',
+review rows as `(step . INDEX)' and a multi-select step's Next as `next'."
   (lambda (id)
     (pcase id
       (`(pick . ,i) (lambda () (triage-inbox--pick card i)))
       (`(step . ,k) (lambda () (triage-inbox--go-step card k)))
+      ('next (lambda () (triage-inbox--primary-step card)))
       ('send-answers (lambda () (triage-inbox--send-answers card)))
       ('edit-draft (lambda () (triage-inbox--edit-draft card (triage-card-draft-index card))))
       (_ (let ((command (triage-inbox--command id)))
@@ -576,7 +571,8 @@ goes next and the age goes last."
 
 (defun triage-inbox--answer-step (card answer)
   "Store ANSWER for the current question of CARD and advance.
-ANSWER is `((option . I))' or `((text . S))'.  The next unanswered
+ANSWER is `((option . I))', `((text . S))', or `((options . VECTOR))' with
+an optional text for a multi-select question.  The next unanswered
 question comes next, else the review step, as answerStep does."
   (let* ((draft (triage-queue-draft card))
          (count (length (alist-get 'questions card)))
@@ -589,6 +585,15 @@ question comes next, else the review step, as answerStep does."
      (or (cl-loop for i from (1+ step) below count
                   when (null (aref answers i)) return i)
          count))))
+
+(defun triage-inbox--answer-checked (card)
+  "Answer CARD's multi-select question with its ticked rows and Other text."
+  (let* ((draft (triage-queue-draft card))
+         (text (string-trim (triage-draft-other draft))))
+    (triage-inbox--answer-step
+     card
+     `((options . ,(vconcat (triage-queue-checked card (triage-draft-step draft))))
+       ,@(unless (string-empty-p text) `((text . ,text)))))))
 
 (defun triage-inbox--record-text (draft option)
   "Return the Your text of DRAFT for the record-only OPTION, or :null when empty.
@@ -611,23 +616,29 @@ Signal a `user-error' when the text stays blank."
 
 (defun triage-inbox--other (card)
   "Ask for Other text on CARD and answer with it.
-Signal a `user-error' when the text is blank."
+A multi-select question adds the text to its ticked rows, and blank text
+removes it.  Elsewhere signal a `user-error' when the text is blank."
   (let* ((draft (triage-queue-draft card))
+         (questions (alist-get 'questions card))
+         (multi (alist-get 'multi (nth (triage-draft-step draft) questions)))
          (typed (read-string "Your answer: " (triage-draft-other draft)))
          (text (string-trim typed)))
-    (when (string-empty-p text)
+    (when (and (string-empty-p text) (not multi))
       (user-error "Type an answer first"))
     (setf (triage-draft-other draft) typed)
-    (if (alist-get 'questions card)
-        (triage-inbox--answer-step card `((text . ,text)))
+    (cond
+     (multi (triage-inbox--answer-checked card))
+     (questions (triage-inbox--answer-step card `((text . ,text))))
+     (t
       (triage-inbox--act
        card "answer"
        `((option . :null)
          (text . ,(if (triage-card-record-only-p card) typed text))
-         (note . ,(triage-inbox--note-value draft)))))))
+         (note . ,(triage-inbox--note-value draft))))))))
 
 (defun triage-inbox--pick-step (card i)
   "Handle digit index I on a question step of CARD.
+On a multi-select question a digit ticks or unticks its row.
 Signal a `user-error' when I names no option and not Other."
   (let* ((draft (triage-queue-draft card))
          (step (triage-draft-step draft))
@@ -639,6 +650,9 @@ Signal a `user-error' when I names no option and not Other."
           (user-error "No option %d" (1+ i)))
       (let ((options (alist-get 'options question)))
         (cond
+         ((and (alist-get 'multi question) (< i (length options)))
+          (triage-queue-toggle-checked card step i)
+          (triage-inbox--render))
          ((< i (length options))
           (triage-inbox--answer-step card (list (cons 'option i))))
          ((and (= i (length options)) (triage-card-other-allowed-p card step))
@@ -698,12 +712,10 @@ does nothing."
     (let ((step (triage-inbox--step card))
           (options (alist-get 'options card)))
       (cond
-       ((and (alist-get 'questions card) (triage-card-answerable-p card))
+       ((alist-get 'questions card)
         (triage-inbox--pick-step card i))
        ((and (= i (length options)) (triage-card-other-allowed-p card step))
         (triage-inbox--other card))
-       ((not (triage-card-answerable-p card))
-        (message "%s" (triage-inbox--read-only-notice card)))
        ((equal (alist-get 'kind card) "info") nil)
        ((null (nth i options)) (user-error "No option %d" (1+ i)))
        (t (triage-inbox--answer-option card (nth i options) i))))))
@@ -723,20 +735,20 @@ A finding opens the dispatch sheet with the answers instead."
 
 (defun triage-inbox--primary-step (card)
   "Run the primary action of CARD's current question step, as app.js does."
-  (let ((questions (alist-get 'questions card))
-        (step (triage-inbox--step card)))
-    (if (>= step (length questions))
-        (triage-inbox--send-answers card)
-      (triage-inbox--pick card
-                          (triage-card-rec-index
-                           (alist-get 'options (nth step questions)))))))
+  (let* ((step (triage-inbox--step card))
+         (question (nth step (alist-get 'questions card))))
+    (cond
+     ((null question) (triage-inbox--send-answers card))
+     ((not (alist-get 'multi question))
+      (triage-inbox--pick card (triage-card-rec-index (alist-get 'options question))))
+     ((not (triage-inbox--guarded-p)) (triage-inbox--answer-checked card)))))
 
 (defun triage-inbox--primary (card)
   "Run CARD's lead, else the step action or recommended option."
   (let ((lead (triage-card-lead card (triage-inbox--step card))))
     (cond
      (lead (funcall (triage-inbox--command lead)))
-     ((and (alist-get 'questions card) (triage-card-answerable-p card))
+     ((alist-get 'questions card)
       (triage-inbox--primary-step card))
      (t (triage-inbox--pick card (triage-card-rec-index (alist-get 'options card)))))))
 

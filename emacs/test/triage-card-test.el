@@ -132,13 +132,6 @@
                  (source . ((uri . "u") (label . "L") (pane . "%5"))))
                'request 0)))
 
-(ert-deftest triage-card-test-unanswerable-ask-leads-with-peek ()
-  "An ask that is not answerable and has a pane leads with peek."
-  (let ((card '((id . "a1") (kind . "ask") (title . "Q") (answerable . nil)
-                (source . ((uri . "u") (label . "L") (pane . "%5")))
-                (options . (((label . "Yes")))))))
-    (should (eq (triage-card-lead card 0) 'peek))))
-
 (ert-deftest triage-card-test-ompsdk-session-id ()
   "An ompsdk card offers Close, Request report and Open in CLI, not Peek or Jump."
   (let ((card '((id . "a1") (kind . "info") (title . "Plain") (engine . "ompsdk")
@@ -160,13 +153,6 @@
   (should (triage-card-restorable-p '((id . "reload:exited:%3:x") (kind . "info"))))
   (should-not (triage-card-restorable-p '((id . "exited:%3:x") (kind . "ask")))))
 
-(ert-deftest triage-card-test-answerable ()
-  "Ask and plan cards are answerable only when the daemon says so."
-  (should-not (triage-card-answerable-p '((kind . "ask") (answerable . nil))))
-  (should (triage-card-answerable-p '((kind . "ask") (answerable . t))))
-  (should (triage-card-answerable-p '((kind . "finding"))))
-  (should (triage-card-answerable-p '((kind . "info")))))
-
 (ert-deftest triage-card-test-has-step ()
   "A step needs an info card with a non-empty action."
   (should (triage-card-has-step-p '((kind . "info") (star . ((action . "Do X"))))))
@@ -184,14 +170,10 @@
     (should-not (triage-card-other-allowed-p card 1))))
 
 (ert-deftest triage-card-test-other-question-opt-out ()
-  "A question with allow_other nil, or an unanswerable card, refuses Other."
+  "A question with allow_other nil refuses Other."
   (should-not (triage-card-other-allowed-p
-               '((id . "a2") (kind . "ask") (allow_other . t) (answerable . t)
+               '((id . "a2") (kind . "ask") (allow_other . t)
                  (questions . (((label . "Q1") (question . "?") (allow_other . nil)))))
-               0))
-  (should-not (triage-card-other-allowed-p
-               '((id . "a3") (kind . "ask") (allow_other . t) (answerable . nil)
-                 (questions . (((label . "Q1") (question . "?") (allow_other . t)))))
                0)))
 
 (ert-deftest triage-card-test-option-task ()

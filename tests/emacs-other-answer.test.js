@@ -9,7 +9,7 @@ const harness = `
 (progn
   (require 'cl-lib)
   (require 'subr-x)
-  (cl-defstruct triage-draft other)
+  (cl-defstruct triage-draft other (step 0))
   (defvar triage-test-draft nil)
   (defvar triage-test-result nil)
   (defvar triage-test-typed nil)

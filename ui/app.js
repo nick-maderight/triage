@@ -162,8 +162,7 @@ const S = {
           : cardStatus(c);
     return h('span', { class: 'row-status', 'data-tone': status.tone }, status.label);
   };
-  const answerable = (c) => (c.kind !== 'ask' && c.kind !== 'plan') || c.answerable !== false,
-    ompsdkUri = 'ompsdk://session/',
+  const ompsdkUri = 'ompsdk://session/',
     dshUri = 'dsh://session/',
     ompsdkOf = (c) => (c.engine === 'ompsdk' && c.source?.uri?.startsWith(ompsdkUri) ? c.source.uri.slice(ompsdkUri.length) : null),
     dshOf = (c) => (c.engine === 'dsh' && c.source?.uri?.startsWith(dshUri) ? c.source.uri.slice(dshUri.length) : null),
@@ -175,7 +174,7 @@ const S = {
     // The step a report left open, named by its `Recommended action:` line.
     hasStep = (c) => c.kind === 'info' && Boolean(c.star?.action),
     // A plan card shows its execution fields beside its options, never on a question step.
-    planFields = (c) => c.kind === 'plan' && answerable(c) && !c.questions?.length;
+    planFields = (c) => c.kind === 'plan' && !c.questions?.length;
   // The three ways a session starts, each with the help line the sheet shows under Mode.
   const MODES = {
     goal: 'The session works on it until it reports done.',
@@ -299,14 +298,16 @@ const S = {
       return (offers(c, id) && (typeof label === 'function' ? label(c) : label)) || null;
     },
     // The action a card's dock leads with, which Enter runs as well. A report leads with its
-    // open step, else with closing its session, else with a plain acknowledge. A prompt that
-    // takes its answer in the pane leads with Peek. Every other card's primary is an option.
-    leadOf = (c) =>
-      c.kind === 'info'
-        ? ['plan', 'close', 'ack'].find((id) => labelOf(c, id))
-        : !answerable(c) && offers(c, 'peek')
-          ? 'peek'
-          : null;
+    // open step, else with closing its session, else with a plain acknowledge. Every other
+    // card's primary is an option.
+    leadOf = (c) => (c.kind === 'info' ? ['plan', 'close', 'ack'].find((id) => labelOf(c, id)) : null),
+    // The rows a question recommends. On a multi-select they are the rows it opens with ticked.
+    recommendedRows = (question) => question.options.flatMap((o, i) => (o.recommended ? [i] : []));
+  // What an answer says. A multi-select answer joins its ticked labels and its custom text.
+  function answerLabel(question, answer) {
+    if (!answer.options) return answer.text || question?.options?.[answer.option]?.label || 'answer';
+    return [...answer.options.map((i) => question?.options?.[i]?.label), answer.text].filter(Boolean).join(', ') || 'Nothing checked';
+  }
   const current = () => S.cards[S.idx] || null;
   const recIndex = (c) => {
     const i = (c.options || []).findIndex((o) => o.recommended);
@@ -341,14 +342,13 @@ const S = {
       if (!hasStep(c) && !note && !broken) return null;
       return launch(notice && !hasStep(c) ? 'fix' : 'act');
     }
-    if (!answerable(c)) return null;
     if (c.questions?.length) {
       const answers = c.questions.map((q, i) => {
-        const option = q.options.findIndex((o) => o.recommended);
-        return draft(c).answers?.[i] ?? (option < 0 ? null : { option });
+        const rows = recommendedRows(q);
+        return draft(c).answers?.[i] ?? (!rows.length ? null : q.multi ? { options: rows } : { option: rows[0] });
       });
       if (answers.includes(null)) return null;
-      const picks = `Answers ${answers.map((a, i) => a.text || c.questions[i].options[a.option].label).join(', ')}. `;
+      const picks = `Answers ${answers.map((a, i) => answerLabel(c.questions[i], a)).join(', ')}. `;
       return c.kind === 'finding'
         ? launch('act', { answers }, picks)
         : { label: 'Answer as recommended', help: picks.trim(), run: () => act(c, 'answer', { answers, note }, 'quick') };
@@ -398,6 +398,7 @@ const S = {
         dispatchAnswers: null,
         step: 0,
         answers: [],
+        checked: [],
         executor: '',
         executorThinking: '',
       });
@@ -1105,7 +1106,7 @@ const S = {
       h(
         'h2',
         { id: 'card-title', class: `title${open ? ' open' : ''}`, 'data-od-id': ident('title', c) },
-        mdInline(c.questions?.length && answerable(c) ? stepTitle(c) : (status?.title ?? titleOf(c))),
+        mdInline(c.questions?.length ? stepTitle(c) : (status?.title ?? titleOf(c))),
       ),
       h(
         'button',
@@ -1264,19 +1265,17 @@ const S = {
   function otherAllowed(c) {
     const questions = c.questions?.length ? c.questions : null,
       question = questions ? questions[draft(c).step] : null;
-    // Other requires a prompt the inbox can answer. A plain finding takes only its listed
-    // options. Past the last question the review step takes over.
-    if (!answerable(c) || (c.kind === 'finding' && !questions)) return false;
+    // A plain finding takes only its listed options. Past the last question the review step
+    // takes over.
+    if (c.kind === 'finding' && !questions) return false;
     if (questions && !question) return false;
     return Boolean(c.allow_other && question?.allow_other !== false && (c.kind === 'ask' || c.kind === 'plan' || c.kind === 'finding'));
   }
   function optionsView(c) {
     if (c.kind === 'info') return null;
-    const live = answerable(c),
-      step = live && c.questions?.length ? draft(c).step : null;
-    if (step != null) {
-      if (step >= c.questions.length) return reviewView(c);
-      return questionView(c, step);
+    if (c.questions?.length) {
+      const { step } = draft(c);
+      return step >= c.questions.length ? reviewView(c) : questionView(c, step);
     }
     const opts = (c.options || [])
       .map((option, i) => ({ option, i }))
@@ -1301,42 +1300,28 @@ const S = {
       return h(
         'li',
         { 'data-od-id': ident(`option-${i}`, c) },
-        live
-          ? button(
-              c,
-              `option-${i}`,
-              cls,
-              { id: `opt-${i}`, 'data-primary': i === recIndex(c) ? 'true' : null },
-              () => pick(c, i),
-              ...kids,
-            )
-          : el('div', `${cls} readonly`, ...kids),
+        button(
+          c,
+          `option-${i}`,
+          cls,
+          { id: `opt-${i}`, 'data-primary': i === recIndex(c) ? 'true' : null },
+          () => pick(c, i),
+          ...kids,
+        ),
       );
     });
     if (otherAllowed(c)) rows.push(otherRow(c));
-    const out = [
+    return [
       planFields(c) && planExecutorView(c),
-      h('ol', { class: 'options', 'aria-label': live ? 'Options' : 'Options, read only' }, ...rows),
-      live && c.record_only && recordForm(c),
+      h('ol', { class: 'options', 'aria-label': 'Options' }, ...rows),
+      c.record_only && recordForm(c),
     ];
-    if (!live)
-      out.push(
-        el(
-          'div',
-          'notice',
-          el(
-            'p',
-            null,
-            el('strong', null, c.engine === 'ompsdk' ? 'Answer in the CLI. ' : 'Answer in the pane. '),
-            'This prompt is read only here.',
-          ),
-        ),
-      );
-    return out;
   }
   // A multi-question ask is answered one question per step, then confirmed on a review step.
+  // A multi-select question ticks its rows and moves on with Next.
   function questionView(c, step) {
     const question = c.questions[step],
+      checked = question.multi ? checkedRows(c, step) : null,
       found = question.options.findIndex((option) => option.recommended),
       rec = found < 0 ? 0 : found,
       rows = (question.options || [])
@@ -1355,7 +1340,9 @@ const S = {
               el('span', 'opt-label', mdInline(o.label)),
               o.description && el('span', 'opt-desc', mdInline(o.description)),
             ),
-            o.recommended && el('span', 'tag', 'Recommended'),
+            checked
+              ? h('span', { class: 'box', 'aria-hidden': 'true' }, checked.includes(i) && '✓')
+              : o.recommended && el('span', 'tag', 'Recommended'),
           ];
           return h(
             'li',
@@ -1363,8 +1350,12 @@ const S = {
             button(
               c,
               `option-${i}`,
-              `option${o.recommended || i === rec ? ' rec' : ''}`,
-              { id: `opt-${i}`, 'data-primary': i === rec ? 'true' : null },
+              `option${(checked ? checked.includes(i) : o.recommended || i === rec) ? ' rec' : ''}`,
+              {
+                id: `opt-${i}`,
+                'data-primary': !checked && i === rec ? 'true' : null,
+                'aria-pressed': checked && String(checked.includes(i)),
+              },
               () => pickStep(c, i),
               ...kids,
             ),
@@ -1374,6 +1365,20 @@ const S = {
     return [
       el('p', 'question-step', `Question ${step + 1} of ${c.questions.length}`),
       h('ol', { class: 'options', 'aria-label': 'Options' }, ...rows),
+      checked &&
+        el(
+          'div',
+          'pane-actions',
+          button(
+            c,
+            'next-question',
+            'btn primary',
+            { id: 'next-question', 'data-primary': 'true' },
+            () => answerChecked(c),
+            'Next',
+            h('kbd', { class: 'hint', 'aria-hidden': 'true' }, '⏎'),
+          ),
+        ),
     ];
   }
   function reviewView(c) {
@@ -1384,9 +1389,9 @@ const S = {
           label =
             answer == null
               ? 'Unanswered'
-              : answer.text != null
+              : answer.text != null && !answer.options
                 ? `“${answer.text}”`
-                : mdInline(question.options[answer.option]?.label || 'Unanswered');
+                : mdInline(answerLabel(question, answer));
         return h(
           'li',
           { 'data-od-id': ident(`answer-${k}`, c) },
@@ -1430,6 +1435,23 @@ const S = {
     // A question with its own STAR shows its text in the blocks, so its label is the title.
     return question.star ? question.label : question.question;
   }
+  // The ticked rows of a multi-select step. They start from the rows the prompt preselects.
+  function checkedRows(c, step) {
+    return (draft(c).checked[step] ??= recommendedRows(c.questions[step]));
+  }
+  function toggleRow(c, i) {
+    const { checked, step } = draft(c),
+      rows = checkedRows(c, step),
+      on = !rows.includes(i);
+    checked[step] = on ? [...rows, i].sort((a, b) => a - b) : rows.filter((row) => row !== i);
+    render();
+    announce(`${c.questions[step].options[i].label} ${on ? 'checked' : 'unchecked'}`);
+  }
+  function answerChecked(c) {
+    const d = draft(c),
+      text = d.open ? d.other.trim() : '';
+    answerStep(c, { options: checkedRows(c, d.step), ...(text && { text }) });
+  }
   function pickStep(c, i) {
     if (S.pending) return;
     const d = draft(c),
@@ -1439,7 +1461,7 @@ const S = {
       return;
     }
     const options = question.options || [];
-    if (options[i] != null) return answerStep(c, { option: i });
+    if (options[i] != null) return question.multi ? toggleRow(c, i) : answerStep(c, { option: i });
     // The Other row is the next button after the last option, so its digit opens it too.
     if (i === options.length && otherAllowed(c)) toggleOther(c);
   }
@@ -1454,8 +1476,9 @@ const S = {
     const v = snapshot(),
       d = draft(c);
     d.step = step;
-    d.open = false;
     d.other = d.answers[step]?.text || '';
+    // Next sends the custom text only while its field shows.
+    d.open = Boolean(c.questions[step]?.multi && d.other);
     // A question with its own STAR brings new text, so it opens at the top.
     render(c.questions[step]?.star ? { ...v, scroll: 0 } : v);
     focusPrimary();
@@ -1477,6 +1500,7 @@ const S = {
       sendAnswers(c);
       return;
     }
+    if (c.questions[d.step].multi) return answerChecked(c);
     const found = c.questions[d.step].options.findIndex((option) => option.recommended);
     pickStep(c, found < 0 ? 0 : found);
   }
@@ -1898,9 +1922,7 @@ const S = {
     if (verb === 'later') return `Later 1 hour · ${c.title}`;
     if (verb === 'answer' && c.record_only) {
       const recorded = body.answers
-        ? body.answers
-            .map((answer, i) => answer.text || c.questions?.[i]?.options?.[answer.option]?.label || 'answer')
-            .join(', ')
+        ? body.answers.map((answer, i) => answerLabel(c.questions?.[i], answer)).join(', ')
         : body.text || c.options?.[body.option]?.label || 'answer';
       return `Recorded ${recorded} · ${c.title}`;
     }
@@ -1914,9 +1936,7 @@ const S = {
     if (verb === 'cli') return `Opened in CLI · ${c.title}`;
     if (c.kind === 'info') return `Acknowledged · ${c.title}`;
     if (body.answers)
-      return `Sent ${body.answers
-        .map((answer, i) => answer.text || c.questions?.[i]?.options?.[answer.option]?.label || 'answer')
-        .join(', ')} · ${c.title}`;
+      return `Sent ${body.answers.map((answer, i) => answerLabel(c.questions?.[i], answer)).join(', ')} · ${c.title}`;
     return `${c.kind === 'finding' ? 'Launched' : 'Sent'} ${body.text || c.options?.[body.option]?.label || 'Custom answer'} · ${c.title}`;
   }
   async function act(c, verb, body, control) {
@@ -2014,12 +2034,12 @@ const S = {
   }
   function pick(c, i) {
     if (actionBlocked(c, 'option')) return;
-    if (c.questions?.length && answerable(c)) return pickStep(c, i);
+    if (c.questions?.length) return pickStep(c, i);
     const options = c.options || [];
     // The Other row follows the last option; its digit opens it for an ask or plan card.
     if (i === options.length && otherAllowed(c)) return toggleOther(c);
     const option = options[i];
-    if (!option || !answerable(c) || c.kind === 'info') return;
+    if (!option || c.kind === 'info') return;
     if (c.kind === 'finding' && c.record_only) {
       // A choice that reads typed words waits for them. Without them the producer can only ask again.
       const missing =
@@ -2079,7 +2099,8 @@ const S = {
       announce(`Error: ${message}`);
       return;
     }
-    if (c.questions?.length) answerStep(c, { text });
+    if (c.questions?.[draft(c).step]?.multi) answerChecked(c);
+    else if (c.questions?.length) answerStep(c, { text });
     else act(c, 'answer', { option: null, text, note: noteValue(c) }, 'other');
   }
   // Enter runs the card's primary. That is the action its dock leads with, else the recommended
@@ -2088,7 +2109,7 @@ const S = {
     const lead = leadOf(c);
     if (actionBlocked(c, lead || 'primary')) return;
     if (lead) ACTIONS[lead].run(c);
-    else if (c.questions?.length && answerable(c)) primaryStep(c);
+    else if (c.questions?.length) primaryStep(c);
     else pick(c, recIndex(c));
   }
   async function jump(c) {

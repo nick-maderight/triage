@@ -249,7 +249,6 @@ fn open_card(db: &Db, sid: &str, kind: Kind, id: &str, status: CardStatus) {
         title: "Proceed?".to_owned(),
         star: Star::default(),
         options: Vec::new(),
-        answerable: true,
         allow_other: false,
         questions: vec![],
         body: None,

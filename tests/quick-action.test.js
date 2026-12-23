@@ -30,7 +30,7 @@ const context = vm.createContext({
 });
 vm.runInContext(
   [
-    slice('  const answerable =', '  const current ='),
+    slice('  const ompsdkUri =', '  const current ='),
     'const noteValue = (c) => draft(c).note.trim() || null;',
     ['optionTask', 'quickOf'].map(functionSource).join('\n'),
     'Object.assign(globalThis, { quickOf, optionTask });',
@@ -116,12 +116,7 @@ test('a finding with no recommended option offers no suggestion', () => {
   assert.equal(quickOf(card), null);
 });
 
-test('a read-only ask offers no suggestion', () => {
-  const card = { id: 'readonly', kind: 'ask', answerable: false, source: { pane: '%1' }, options: [opt('Yes')] };
-  assert.equal(quickOf(card), null);
-});
-
-test('an answerable ask runs its recommended option through pick', () => {
+test('an ask runs its recommended option through pick', () => {
   const card = { id: 'ask', kind: 'ask', source: { pane: '%2' }, options: [{ label: 'No' }, opt('Yes')] };
   const quick = quickOf(card);
   assert.equal(quick.label, 'Yes');

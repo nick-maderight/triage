@@ -48,7 +48,6 @@ test('custom answers are hidden from findings and available on ask and plan card
       .replace(/^planFields =/, 'const planFields ='),
     context = vm.createContext({
       S: state,
-      answerable: (card) => card.answerable !== false,
       draft(card) {
         if (!state.drafts.has(card.id)) state.drafts.set(card.id, { step: 0, answers: [], note: '', other: '', open: false });
         return state.drafts.get(card.id);
@@ -148,16 +147,6 @@ test('custom answers are hidden from findings and available on ask and plan card
   assert.equal(requests[1][2].option, null);
   assert.equal(requests[1][2].text, 'Plan answer');
   assert.equal(requests[1][2].note, 'Plan note');
-  // A prompt answered in its pane takes no answer here. Its custom answer never leaves the inbox.
-  const readOnly = { ...ask, id: 'read-only', answerable: false };
-  state.drafts.set(readOnly.id, { note: '', other: 'typed anyway', open: false });
-  assert.equal(
-    findNodes(context.optionsView(readOnly), (item) => item.props?.id === 'other-btn').length,
-    0,
-    'a read-only ask exposes no Other button',
-  );
-  context.sendOther(readOnly);
-  assert.equal(requests.length, 2, 'a read-only ask never submits a custom answer');
 });
 test('plan cards from the queue render and answer through the answer route', async () => {
   const card = {
@@ -165,7 +154,6 @@ test('plan cards from the queue render and answer through the answer route', asy
       kind: 'plan',
       title: 'Plan ready: Split parser helpers',
       body: 'Move parsing into small helpers.',
-      answerable: true,
       allow_other: true,
       options: [{ label: 'Approve', recommended: true }, { label: 'Refine' }],
     },

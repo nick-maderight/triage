@@ -142,7 +142,7 @@ function sheet(cards, daemon = 'omp', touch = false) {
   const sheetMode = (mode) => mode || PICKERS['compose-model'].data?.default_mode || 'plan-into';
   vm.runInContext(
     `${functionSource('actionBlocked')}\n` +
-    `${slice('  const answerable =', '  const current =')}\n${functionSource('draft')}\n${functionSource('oneLine')}\n` +
+    `${slice('  const ompsdkUri =', '  const current =')}\n${functionSource('draft')}\n${functionSource('oneLine')}\n` +
       `${slice('  const noteValue =', '  function pick')}\n` +
       `${['selectSegment', 'sheetMode', 'sheetCard', 'shownSheetMode', 'showSheetTarget', 'sheetTasks', 'setSheetMode', 'setSheetTask', 'openSheet', 'focusSheet', 'clearSheetCard', 'refreshEfforts', 'effortRow', 'effortLevels', 'rowLabel', 'executorEffortDefault'].map((name) => functionSource(name)).join('\n')}\n` +
       `${['api', 'startSession', 'dispatchCard', 'submitSheet'].map((name) => functionSource(name, true)).join('\n')}\n` +

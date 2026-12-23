@@ -104,7 +104,6 @@ test('pick ignores input during the remote swap guard', () => {
   const context = vm.createContext({
     S: state,
     Date: { now: () => 1000 },
-    answerable: () => true,
     act: () => actions++,
     noteValue: () => null,
   });

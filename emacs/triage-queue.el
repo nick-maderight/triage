@@ -61,6 +61,9 @@ These close together with `triage-queue-close-done'.")
 (defvar triage-queue--drafts (make-hash-table :test #'equal)
   "Hash of card id to the `triage-draft' typed into that card.")
 
+(defvar triage-queue--checked (make-hash-table :test #'equal)
+  "Hash of card id to an alist of question step to that step's ticked rows.")
+
 (defvar triage-queue--refreshing nil
   "Non-nil while a queue request is in flight.")
 
@@ -112,8 +115,26 @@ queue update."
     (or (gethash id triage-queue--drafts)
         (puthash id (triage-draft--make) triage-queue--drafts))))
 
+(defun triage-queue-checked (card step)
+  "Return the ticked rows of CARD's multi-select question STEP, in order.
+They start from the rows the prompt preselects."
+  (let ((ticked (assq step (gethash (alist-get 'id card) triage-queue--checked))))
+    (if ticked
+        (cdr ticked)
+      (triage-card-recommended-rows
+       (alist-get 'options (nth step (alist-get 'questions card)))))))
+
+(defun triage-queue-toggle-checked (card step row)
+  "Tick or untick ROW of CARD's multi-select question STEP."
+  (let ((rows (triage-queue-checked card step)))
+    (setf (alist-get step (gethash (alist-get 'id card) triage-queue--checked))
+          (if (memq row rows)
+              (remq row rows)
+            (sort (cons row (copy-sequence rows)) #'<)))))
+
 (defun triage-queue-drop-draft (id)
   "Forget the draft for the card with ID."
+  (remhash id triage-queue--checked)
   (remhash id triage-queue--drafts))
 
 (defun triage-queue--forget-draft (id)
@@ -123,7 +144,7 @@ A saved edit of its option draft goes to the kill ring, so the words survive."
               (edit (triage-draft-edit draft)))
     (kill-new edit)
     (message "Your edit went to the kill ring, because its card left the queue"))
-  (remhash id triage-queue--drafts))
+  (triage-queue-drop-draft id))
 
 (defun triage-queue-find (id)
   "Return the queue card whose id is ID, or nil."
