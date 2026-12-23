@@ -160,3 +160,10 @@ test('the home shows no snoozed line without deferred cards', () => {
   const { context } = harness();
   assert.equal(text(context.emptyView()).includes('snoozed'), false);
 });
+
+test('the handled line stays while a known history reloads', () => {
+  const { context } = harness();
+  context.idleBoardView = () => null;
+  Object.assign(context.S.history, { loading: true, loaded: false, hours: [], today: 3 });
+  assert.match(text(context.emptyView()), /3 handled today/);
+});

@@ -1019,7 +1019,7 @@
         pressIn('q', form);
         assert(!dialog.open, 'q closes the session sheet');
         assert(cardNote().value === 'fixture instruction second line', 'the card shows the instruction as its note');
-        document.querySelector('#dispatch-btn').click();
+        document.querySelector('#dispatchNew-btn').click();
         await waitFor(() => dialog.open, 'session sheet reopened from the dock');
         assert(note.value === 'fixture instruction\nsecond line', 'the instruction persists');
         assert(task('investigate').getAttribute('aria-checked') === 'true', 'Dispatch reopens on Investigate');
@@ -1108,10 +1108,10 @@
         top(card.querySelector('.option')) <= innerHeight * 1.5,
         'the first option starts within one and a half screens',
       );
-      // The dock is one row whatever the card offers. Actions past the edge scroll sideways.
+      // The dock is one row under the quick action. Actions past the edge scroll sideways.
       const group = card.querySelector('.dock-group'),
         tops = new Set(
-          [...card.querySelectorAll('.dock .btn')].map((b) => Math.round(b.getBoundingClientRect().top)),
+          [...card.querySelectorAll('.dock .btn:not(.quick-btn)')].map((b) => Math.round(b.getBoundingClientRect().top)),
         );
       assert(tops.size <= 1, `the dock holds one row of buttons (${[...tops]})`);
       assert(
@@ -1214,6 +1214,12 @@
     );
     assert(!rendered.length, `closed dialogs take no room (${rendered.map((d) => d.id)})`);
     assert(frame.getBoundingClientRect().bottom <= innerHeight + 1, 'the card ends inside the window');
+    // A full day of hour cells must narrow to fit the empty inbox.
+    if (frame.matches('.empty'))
+      assert(
+        frame.scrollWidth <= frame.clientWidth,
+        `the empty inbox does not scroll sideways (${frame.scrollWidth} in ${frame.clientWidth})`,
+      );
     if (scroll) {
       // The split card's evidence column is its first child. It must scroll with the card body.
       const evidence = scroll.classList.contains('split') && scroll.firstElementChild;
@@ -1432,7 +1438,7 @@
       showAdvanced(false);
       mode.click();
       dialog.close();
-      const dispatch = document.querySelector('main > .card #dispatch-btn');
+      const dispatch = document.querySelector('main > .card #dispatchNew-btn');
       if (dispatch) {
         dispatch.click();
         await measure('dispatch');
