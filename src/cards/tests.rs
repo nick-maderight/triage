@@ -202,7 +202,9 @@ capture-pane)
     fi
     ;;
 display-message)
-    printf '0\n'
+    count=0
+    if [ -f "$HOME/tmux-keys.log" ]; then count=$(/bin/wc -l < "$HOME/tmux-keys.log"); fi
+    if [ -f "$HOME/tmux-cursors/$count" ]; then /bin/cat "$HOME/tmux-cursors/$count"; else printf '0\n'; fi
     ;;
 send-keys)
     printf '%s\n' "$*" >> "$HOME/tmux-keys.log"
@@ -1503,10 +1505,31 @@ fn stale_ask_answer_rejects_replaced_call_before_tracker_tick() {
     );
 }
 
+/// omp's checkbox ask with the focus in the composer, whose placeholder row is `COMPOSER_ROW`.
+const CHECKBOX_DIALOG: &str = include_str!("../../tests/fixtures/ask_dialog_checkboxes.txt");
+const COMPOSER_ROW: usize = 16;
+
+/// Script the pane by the lines of its key log. `focus` lists the screen and cursor row at each
+/// count, and the pane shows no dialog once `sent` lines are in.
+fn write_composer_screens(root: &Path, focus: &[(usize, &str, usize)], sent: usize) {
+    let cursors = root.join("tmux-cursors");
+    fs::create_dir_all(&cursors).unwrap();
+    for (count, screen, cursor) in focus {
+        write_html_screens(root, &[(&count.to_string(), screen)]);
+        fs::write(cursors.join(count.to_string()), format!("{cursor}\n")).unwrap();
+    }
+    write_html_screens(root, &[(&sent.to_string(), "π > session\n")]);
+}
+
+/// The checkbox ask while its dialog has the focus and the composer is blank.
+fn focused_checkbox_dialog() -> String {
+    CHECKBOX_DIALOG.replace("↑ answer the questions above, or type here to skip them", "")
+}
+
 #[cfg(unix)]
 #[test]
-fn multi_select_ask_is_answered_in_words_without_tmux_input() {
-    if let Some(root) = child_root("multi_select_ask_is_answered_in_words_without_tmux_input") {
+fn multi_select_ask_is_answered_in_words() {
+    if let Some(root) = child_root("multi_select_ask_is_answered_in_words") {
         let transcript = root.join("transcript.jsonl");
         let multi_call = serde_json::json!({
             "type": "message",
@@ -1528,28 +1551,32 @@ fn multi_select_ask_is_answered_in_words_without_tmux_input() {
         })
         .to_string();
         write_transcript(&root, "/dev/pts/12", &transcript, &[multi_call]);
+        write_composer_screens(&root, &[(0, &focused_checkbox_dialog(), 3), (1, CHECKBOX_DIALOG, COMPOSER_ROW)], 3);
         let db = Db::open(&root.join("triage.db")).unwrap();
-        let mut tracker = Tracker::default();
-        let written = tracker.tick(&db).written;
-        let card = db.queue(events::now_ms()).unwrap().into_iter().next();
-        let has_multi = card.as_ref().is_some_and(|card| {
-            card.questions.iter().any(|q| q.multi)
-        });
-        let answer_result = card
-            .as_ref()
-            .map(|card| answer(&db, card, &answer_req(0, None), &Launch::default(), None));
-        let not_rejected_as_unanswerable = answer_result.as_ref().is_some_and(|result| {
-            result.as_ref().err().map(String::as_str) != Some("ask card is not answerable")
-        });
-        let no_key_sent = !root.join("tmux-keys.log").exists();
-        assert!(written == 1 && has_multi && not_rejected_as_unanswerable && no_key_sent);
+        let written = Tracker::default().tick(&db).written;
+        let card = db.queue(events::now_ms()).unwrap().remove(0);
+        let request = AnswerReq {
+            answers: vec![events::Answer { options: vec![0, 1], ..events::Answer::default() }],
+            ..AnswerReq::default()
+        };
+        let result = answer(&db, &card, &request, &Launch::default(), None);
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
+        assert!(written == 1 && card.questions[0].multi && result.is_ok(), "result: {result:?}\nkeys:\n{keys}");
+        assert_eq!(
+            keys,
+            concat!(
+                "send-keys -t %12 Escape\n",
+                "send-keys -t %12 -l -- \x1b[200~\"Choose all that apply\" was answered with: Red, Blue\x1b[201~\n",
+                "send-keys -t %12 Enter\n",
+            )
+        );
         return;
     }
 
     let scratch = Scratch::new();
     let bin = fake_tmux(scratch.path());
     run_child(
-        "multi_select_ask_is_answered_in_words_without_tmux_input",
+        "multi_select_ask_is_answered_in_words",
         scratch.path(),
         Some(scratch.path()),
         Some(&bin),
@@ -1559,7 +1586,7 @@ fn multi_select_ask_is_answered_in_words_without_tmux_input() {
 const HTML_RADIO_FORM: &str = "<form><fieldset id='finding-001'><legend>Rotate the deploy key</legend><p>Task: Decide whether to rotate it now.</p><label><input type='radio' name='finding-001' value='do' checked> Do as recommended</label><label><input type='radio' name='finding-001' value='investigate'> Investigate first</label></fieldset></form>";
 const HTML_TWO_FIELD_FORM: &str = "<form><fieldset><legend>Rotate the deploy key</legend><label><input type='radio' name='finding-001' value='do' checked> Do as recommended</label><label><input type='radio' name='finding-001' value='investigate'> Investigate first</label></fieldset><fieldset><legend>Reason</legend><label>Reason <input type='text' name='reason' value=''></label></fieldset></form>";
 const HTML_SELECT_FORM: &str = "<form><fieldset><legend>Pick a tier</legend><label>Tier <select name='tier'><option>Basic</option><option>Pro</option></select></label></fieldset></form>";
-const HTML_CHECKBOX_FORM: &str = "<form><fieldset><legend>Pick features</legend><label><input type='checkbox' name='f' value='a'> A</label><label><input type='checkbox' name='f' value='b'> B</label></fieldset></form>";
+const HTML_CHECKBOX_FORM: &str = "<form><fieldset><legend>Extras</legend><label><input type='checkbox' name='extra' value='Renata' checked> Renata</label><label><input type='checkbox' name='extra' value='Megan'> Megan</label></fieldset><fieldset><legend>Price</legend><label><input type='radio' name='price' value='950'> 950</label><label><input type='radio' name='price' value='1200' checked> 1200</label></fieldset></form>";
 const HTML_FINDINGS_FORM: &str = "<form><p>Two README edits wait.</p><fieldset><legend>Finding 1: Rename the key</legend><p>Target: README.md</p><pre>OLD: deploy_key_host1\nNEW: deploy_key</pre><label><input type='radio' name='f1' value='approve' checked> Approve</label><label><input type='radio' name='f1' value='reject'> Reject</label></fieldset><fieldset><legend>Finding 2: Add a deploy note</legend><p>Target: docs/deploy.md</p><label><input type='radio' name='f2' value='approve' checked> Approve</label><label><input type='radio' name='f2' value='reject'> Reject</label></fieldset></form>";
 
 fn html_ask_call(html: &str) -> String {
@@ -1749,33 +1776,40 @@ fn html_select_rejects_custom_text_before_any_key() {
 
 #[cfg(unix)]
 #[test]
-fn html_checkbox_group_is_answered_in_words_without_tmux_input() {
-    if let Some(root) = child_root("html_checkbox_group_is_answered_in_words_without_tmux_input") {
+fn html_checkbox_group_is_answered_in_words() {
+    if let Some(root) = child_root("html_checkbox_group_is_answered_in_words") {
+        write_composer_screens(&root, &[(0, &focused_checkbox_dialog(), 3), (1, CHECKBOX_DIALOG, COMPOSER_ROW)], 3);
         let (db, written, card) = queue_html_ask(&root, HTML_CHECKBOX_FORM);
-        let has_multi = card.questions.iter().any(|q| q.multi);
-        let answers = AnswerReq {
-            answers: vec![events::Answer {
-                option: None,
-                text: None,
-                options: vec![0, 1],
-            }],
+        let request = AnswerReq {
+            answers: vec![
+                events::Answer { options: vec![1], ..events::Answer::default() },
+                events::Answer { option: Some(0), ..events::Answer::default() },
+            ],
             ..AnswerReq::default()
         };
-        let result = answer(&db, &card, &answers, &Launch::default(), None);
-        let not_rejected_as_unanswerable =
-            result.as_ref().err().map(String::as_str) != Some("ask card is not answerable");
-        let succeeded = result.as_ref().is_ok();
-        assert!(
-            written == 1 && has_multi && not_rejected_as_unanswerable && succeeded,
-            "result: {result:?}"
+        let result = answer(&db, &card, &request, &Launch::default(), None);
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
+        assert!(written == 1 && result.is_ok(), "result: {result:?}\nkeys:\n{keys}");
+        assert_eq!(card.questions.iter().map(|question| question.multi).collect::<Vec<_>>(), [true, false]);
+        assert!(card.questions[0].options[0].recommended && !card.questions[0].options[1].recommended);
+        let words = "\"Extras\" was answered with: Megan\n\"Price\" was answered with: 950";
+        assert_eq!(
+            keys,
+            format!(
+                "send-keys -t %12 Escape\nsend-keys -t %12 -l -- \x1b[200~{}\x1b[201~\nsend-keys -t %12 Enter\n",
+                words.replace('\n', "\r")
+            )
         );
+        let swipe = db.card(&card.id).unwrap().unwrap().1.unwrap();
+        assert_eq!((swipe.action.as_str(), swipe.reason.as_deref()), ("done", Some("typed")));
+        assert_eq!(swipe.text.as_deref(), Some(words));
         return;
     }
 
     let scratch = Scratch::new();
     let bin = fake_tmux(scratch.path());
     run_child(
-        "html_checkbox_group_is_answered_in_words_without_tmux_input",
+        "html_checkbox_group_is_answered_in_words",
         scratch.path(),
         Some(scratch.path()),
         Some(&bin),

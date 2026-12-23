@@ -797,18 +797,21 @@ main {
   font-size: 12px;
   white-space: nowrap;
 }
-/* Read-only options stay legible but lose the key, the hover and the ink on the recommendation. */
-.readonly {
-  cursor: default;
+/* The tick box of a multi-select row. */
+.box {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--control);
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1;
 }
-.readonly.rec {
-  border-color: var(--control);
-}
-.readonly .num,
-.readonly.rec .num {
-  border-color: var(--border);
-  background: var(--clear);
-  color: var(--muted);
+.option.rec .box {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
 }
 .other-form,
 .field-row {

@@ -41,7 +41,6 @@ test('multi-question asks are answered step by step and sent from the review', a
       kind: 'ask',
       title: 'Landing copy',
       star: { situation: 'Landing copy situation' },
-      answerable: true,
       allow_other: true,
       options: [{ label: 'Approve', recommended: true }, { label: 'Reject' }],
       questions: [

@@ -183,30 +183,27 @@ pub struct HtmlAskForm {
     pub controls: Vec<HtmlControl>,
 }
 
-/// How a question's control takes an answer. Radio and select options are picked by row.
+/// How a question's control takes an answer. Every control takes one, by keys or in words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HtmlControl {
-    /// `enabled` counts the pickable authored options; the Other row, when `other`, follows them.
-    /// `start` is the index of the checked option among enabled options, or 0 if none checked.
+    /// `enabled` counts the pickable authored options. The Other row, when `other`, follows them.
+    /// omp opens the group on enabled option `start`, the checked one or else the first.
     Radio { enabled: usize, leave_unselected: bool, other: bool, start: usize },
-    /// A single select; `enabled` counts its pickable authored options.
+    /// A single select. `enabled` counts its pickable authored options.
     Select { enabled: usize, leave_unselected: bool },
-    /// A lone checkbox: option 0 is its current state, option 1 the other state.
+    /// A lone checkbox. Option 0 is its current state and option 1 the other state.
     Checkbox,
     /// A text input or textarea holding `initial_lines` lines.
     Text { multiline: bool, initial_lines: usize },
-    /// A checkbox group or a multi-select. The pane cannot press its toggles, so triage answers it in words.
-    Multi,
-    /// A `<booldeck>` card: a yes or no verdict, answered in words.
-    Card,
-    /// Read-only: triage cannot answer it in words.
-    Unsupported,
+    /// A control that keys cannot set, such as a checkbox group, a multi-select, a `<booldeck>`
+    /// card or a field omp shows but never submits. Its answer goes to the agent as a message.
+    Words { other: bool },
 }
 
 impl HtmlControl {
     /// Whether the card may take custom text for this control.
     pub fn allows_other(&self) -> bool {
-        matches!(self, Self::Radio { other: true, .. } | Self::Text { .. })
+        matches!(self, Self::Radio { other: true, .. } | Self::Text { .. } | Self::Words { other: true })
     }
 }
 
@@ -327,57 +324,76 @@ pub fn parse_html_ask(html: &str) -> Option<(Vec<Question>, HtmlAskForm)> {
             _ => {}
         }
     }
-    let mut deck_cards: Vec<(Question, HtmlControl)> = Vec::new();
-    for deck in root.descendent_elements().filter(|element| element.value().name() == "booldeck") {
-        for card in deck.children().filter_map(ElementRef::wrap).filter(|card| card.value().name() == "card") {
-            let Some(name) = card.value().attr("name").filter(|name| !name.is_empty()) else {
-                continue;
-            };
+    let mut deck = deck_questions(root);
+    let named = |field: &HtmlField| field.members[0].value().attr("name").is_some_and(|name| !name.is_empty());
+    if !fields.iter().any(named) && deck.is_empty() {
+        return None;
+    }
+    let shape = form_shape(root, &fields, &labels);
+    // omp shows the form's text over the deck, and the first card is the first thing answered.
+    if let Some((first, _)) = deck.first_mut() {
+        let mut context = shape.intro.clone();
+        if !first.context.is_empty() {
+            append_block(&mut context, &first.context);
+        }
+        first.context = context;
+    }
+    let (questions, controls) = fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| html_question(index, field, &labels, &shape))
+        .chain(deck)
+        .unzip();
+    Some((questions, HtmlAskForm { intro: shape.intro, controls }))
+}
+
+/// The form's `<booldeck>` cards, each a question with a yes option, a no option and `Skip`. A
+/// card asks its first text block, then its first picture's alt text, then its name. The rest of
+/// the card is context.
+fn deck_questions(root: ElementRef) -> Vec<(Question, HtmlControl)> {
+    let cards = root.descendent_elements().filter(|element| element.value().name() == "card");
+    cards
+        .filter_map(|card| {
+            let deck = nearest(card, "booldeck")?;
+            let name = card.value().attr("name").filter(|name| !name.is_empty())?;
             let side = |attr: &str, fallback: &str| {
-                let text = card
-                    .value()
-                    .attr(attr)
-                    .or_else(|| deck.value().attr(attr))
+                [card, deck]
+                    .iter()
+                    .filter_map(|element| element.value().attr(attr))
                     .map(squash_str)
-                    .filter(|text| !text.is_empty());
-                text.unwrap_or_else(|| fallback.to_owned())
+                    .find(|label| !label.is_empty())
+                    .unwrap_or_else(|| fallback.to_owned())
             };
-            let options = [side("yes", "Yes"), side("no", "No"), "Skip".to_owned()]
-                .into_iter()
-                .map(|label| AskOption {
-                    label,
-                    description: None,
-                })
-                .collect();
+            let mut question: Option<String> = None;
+            let mut context = String::new();
+            for block in read_sections(card, &[], Vec::new()).into_iter().flat_map(|section| section.blocks) {
+                match block {
+                    Block::Text { plain, .. } if question.is_none() => question = Some(squash_str(&plain)),
+                    Block::Text { markdown, .. } | Block::Rich(markdown) => append_block(&mut context, &markdown),
+                    Block::Field { .. } => {}
+                }
+            }
+            let question = question.unwrap_or_else(|| {
+                let mut pictures = card.descendent_elements().filter_map(|element| element.value().attr("alt"));
+                pictures.find(|alt| !alt.trim().is_empty()).map_or_else(|| name.to_owned(), squash_str)
+            });
+            if same_text(&context, &question) {
+                context.clear();
+            }
+            let options = [side("yes", "Yes"), side("no", "No"), "Skip".to_owned()];
             let question = Question {
                 id: name.to_owned(),
-                question: squash(card.text()),
-                context: String::new(),
-                options,
+                question,
+                context,
+                options: options.into_iter().map(|label| AskOption { label, description: None }).collect(),
                 recommended: None,
                 multi: false,
                 checked: Vec::new(),
                 header: None,
             };
-            deck_cards.push((question, HtmlControl::Card));
-        }
-    }
-    if !fields.iter().any(|field| field.members[0].value().attr("name").is_some_and(|name| !name.is_empty()))
-        && deck_cards.is_empty()
-    {
-        return None;
-    }
-    let shape = form_shape(root, &fields, &labels);
-    let (mut questions, mut controls): (Vec<Question>, Vec<HtmlControl>) = fields
-        .iter()
-        .enumerate()
-        .map(|(index, field)| html_question(index, field, &labels, &shape))
-        .unzip();
-    for (question, control) in deck_cards {
-        questions.push(question);
-        controls.push(control);
-    }
-    Some((questions, HtmlAskForm { intro: shape.intro, controls }))
+            Some((question, HtmlControl::Words { other: false }))
+        })
+        .collect()
 }
 
 /// A control, or a radio/checkbox group, in document order.
@@ -437,21 +453,15 @@ fn option_label(option: ElementRef, labels: &HashMap<String, String>) -> String 
         .unwrap_or_default()
 }
 
-/// Labels, recommended index, enabled count, and leave flag of a radio group or select. An optional
-/// choice with nothing selected leads with `Leave unselected`. None when no option is enabled.
-fn choice_options(
-    authored: &[(String, bool, bool)],
-    required: bool,
-) -> Option<(Vec<String>, Option<usize>, usize, bool)> {
+/// Labels, recommended index, enabled count, and leave flag of a radio group or select with an
+/// enabled option. An optional choice with nothing selected leads with `Leave unselected`.
+fn choice_options(authored: &[(String, bool, bool)], required: bool) -> (Vec<String>, Option<usize>, usize, bool) {
     let enabled: Vec<&(String, bool, bool)> = authored.iter().filter(|(_, _, disabled)| !disabled).collect();
-    if enabled.is_empty() {
-        return None;
-    }
-    let leave_unselected = !required && !authored.iter().any(|(_, checked, disabled)| *checked && !disabled);
+    let leave_unselected = !required && !enabled.iter().any(|(_, checked, _)| *checked);
     let mut options = Vec::new();
     let mut recommended: Option<usize> = None;
     if leave_unselected {
-        options.push("Leave unselected".to_owned());
+        options.push(LEAVE_UNSELECTED.to_owned());
         recommended = Some(0);
     }
     for (label, checked, _) in &enabled {
@@ -460,58 +470,65 @@ fn choice_options(
             recommended = Some(options.len() - 1);
         }
     }
-    Some((options, recommended, enabled.len(), leave_unselected))
+    (options, recommended, enabled.len(), leave_unselected)
 }
 
-/// Options, recommended index, multi flag, and control of one field. A field that cannot be
-/// answered in place is `Unsupported` with no options.
-/// Options, recommended index, multi flag, control, and checked indices of one field. A field that cannot be
-/// answered in place is `Unsupported` with no options.
-fn html_control(
-    kind: &str,
-    members: &[ElementRef],
-    labels: &HashMap<String, String>,
-) -> (Vec<String>, Option<usize>, bool, HtmlControl, Vec<usize>) {
+const LEAVE_UNSELECTED: &str = "Leave unselected";
+
+/// Options, recommended index, multi flag, control, and checked indices of one field.
+type Answering = (Vec<String>, Option<usize>, bool, HtmlControl, Vec<usize>);
+
+/// The options of a field omp shows but never submits. Such a field has no name, or is a choice
+/// with every option disabled.
+fn unsubmitted() -> Answering {
+    (vec![LEAVE_UNSELECTED.to_owned()], Some(0), false, HtmlControl::Words { other: true }, Vec::new())
+}
+
+fn html_control(kind: &str, members: &[ElementRef], labels: &HashMap<String, String>) -> Answering {
     let control = members[0];
-    let required = members.iter().any(|member| member.value().attr("required").is_some());
+    let has = |element: ElementRef, attr: &str| element.value().attr(attr).is_some();
+    let required = members.iter().any(|member| has(*member, "required"));
+    // Each authored option's label, and whether it is checked and disabled.
+    let mut authored: Vec<(String, bool, bool)> = match kind {
+        "radio" | "checkbox" => members
+            .iter()
+            .map(|member| (option_label(*member, labels), has(*member, "checked"), has(*member, "disabled")))
+            .collect(),
+        "select" => control
+            .select(&selector("option"))
+            .map(|option| {
+                let text = squash(option.text());
+                let label = if text.is_empty() {
+                    option.value().attr("value").unwrap_or_default().to_owned()
+                } else {
+                    text
+                };
+                (label, has(option, "selected"), has(option, "disabled"))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let choice = matches!(kind, "radio" | "checkbox" | "select");
+    if choice && authored.iter().all(|(_, _, disabled)| *disabled) {
+        return unsubmitted();
+    }
+    let other = kind != "select"
+        && authored.len() >= 2
+        && !authored.iter().any(|(label, _, _)| label.trim().to_ascii_lowercase().starts_with("other"));
+    if (kind == "checkbox" && members.len() > 1) || (kind == "select" && has(control, "multiple")) {
+        authored.retain(|(_, _, disabled)| !disabled);
+        let checked = authored.iter().enumerate().filter(|(_, (_, checked, _))| *checked).map(|(index, _)| index).collect();
+        let options = authored.into_iter().map(|(label, _, _)| label).collect();
+        return (options, None, true, HtmlControl::Words { other }, checked);
+    }
     match kind {
         "radio" => {
-            let authored: Vec<(String, bool, bool)> = members
-                .iter()
-                .map(|member| {
-                    (
-                        option_label(*member, labels),
-                        member.value().attr("checked").is_some(),
-                        member.value().attr("disabled").is_some(),
-                    )
-                })
-                .collect();
-            match choice_options(&authored, required) {
-                Some((options, recommended, enabled, leave_unselected)) => {
-                    let other = authored.len() >= 2
-                        && !authored
-                            .iter()
-                            .any(|(label, _, _)| label.trim().to_ascii_lowercase().starts_with("other"));
-                    let start = recommended.unwrap_or(0);
-                    (options, recommended, false, HtmlControl::Radio { enabled, leave_unselected, other, start }, Vec::new())
-                }
-                None => (Vec::new(), None, false, HtmlControl::Unsupported, Vec::new()),
-            }
+            let (options, recommended, enabled, leave_unselected) = choice_options(&authored, required);
+            let start = recommended.unwrap_or(0);
+            (options, recommended, false, HtmlControl::Radio { enabled, leave_unselected, other, start }, Vec::new())
         }
         "checkbox" => {
-            if control.value().attr("disabled").is_some() {
-                return (Vec::new(), None, true, HtmlControl::Unsupported, Vec::new());
-            }
-            if members.len() > 1 {
-                let options = members.iter().map(|member| option_label(*member, labels)).collect::<Vec<_>>();
-                let checked: Vec<usize> = members
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, member)| member.value().attr("checked").is_some().then_some(i))
-                    .collect();
-                return (options, None, true, HtmlControl::Multi, checked);
-            }
-            let options = if control.value().attr("checked").is_some() {
+            let options = if has(control, "checked") {
                 vec!["Checked".to_owned(), "Unchecked".to_owned()]
             } else {
                 vec!["Unchecked".to_owned(), "Checked".to_owned()]
@@ -519,37 +536,14 @@ fn html_control(
             (options, Some(0), false, HtmlControl::Checkbox, Vec::new())
         }
         "select" => {
-            if control.value().attr("multiple").is_some() {
-                let options: Vec<String> = control.select(&selector("option")).map(|option| squash(option.text())).collect();
-                let checked: Vec<usize> = control
-                    .select(&selector("option"))
-                    .enumerate()
-                    .filter_map(|(i, option)| option.value().attr("selected").is_some().then_some(i))
-                    .collect();
-                return (options, None, true, HtmlControl::Multi, checked);
+            // omp selects the first enabled option when the form selects none, as a browser does.
+            if !authored.iter().any(|(_, selected, _)| *selected)
+                && let Some(first) = authored.iter_mut().find(|(_, _, disabled)| !disabled)
+            {
+                first.1 = true;
             }
-            let authored: Vec<(String, bool, bool)> = control
-                .select(&selector("option"))
-                .map(|option| {
-                    let text = squash(option.text());
-                    let label = if text.is_empty() {
-                        option.value().attr("value").unwrap_or_default().to_owned()
-                    } else {
-                        text
-                    };
-                    (
-                        label,
-                        option.value().attr("selected").is_some(),
-                        option.value().attr("disabled").is_some(),
-                    )
-                })
-                .collect();
-            match choice_options(&authored, required) {
-                Some((options, recommended, enabled, leave_unselected)) => {
-                    (options, recommended, false, HtmlControl::Select { enabled, leave_unselected }, Vec::new())
-                }
-                None => (Vec::new(), None, false, HtmlControl::Unsupported, Vec::new()),
-            }
+            let (options, recommended, enabled, leave_unselected) = choice_options(&authored, required);
+            (options, recommended, false, HtmlControl::Select { enabled, leave_unselected }, Vec::new())
         }
         _ => {
             let multiline = kind == "textarea";
@@ -584,7 +578,7 @@ fn html_question(
     let name = control.value().attr("name").unwrap_or_default().to_owned();
     let id = if name.is_empty() { format!("field-{}", index + 1) } else { name.clone() };
     let (options, recommended, multi, answering, checked) = if name.is_empty() {
-        (Vec::new(), None, false, HtmlControl::Unsupported, Vec::new())
+        unsubmitted()
     } else {
         html_control(&kind, &field.members, labels)
     };
@@ -697,7 +691,14 @@ impl<'a> FormReader<'a, '_> {
         match name {
             "br" => self.push("\n"),
             "hr" => self.flush(),
-            "img" => self.push(element.value().attr("alt").unwrap_or_default()),
+            "img" => {
+                self.flush();
+                let alt = normalize(element.value().attr("alt").unwrap_or_default());
+                if !alt.is_empty() {
+                    self.rich(alt);
+                }
+            }
+            "booldeck" => self.flush(),
             "input" | "select" | "textarea" => self.control(element),
             "label" => self.label(element),
             "fieldset" => self.fieldset(element),
@@ -1024,10 +1025,30 @@ struct FormShape {
     intro: String,
 }
 
+/// The sections of `root`, split the way omp's form reader splits them.
+fn read_sections<'a>(root: ElementRef<'a>, fields: &[HtmlField<'a>], naming: Vec<ElementRef<'a>>) -> Vec<Section> {
+    let mut reader = FormReader {
+        fields,
+        naming,
+        sections: vec![Section {
+            title: String::new(),
+            fieldset: false,
+            blocks: Vec::new(),
+        }],
+        placed: vec![None; fields.len()],
+        plain: String::new(),
+        markdown: String::new(),
+        depth: 0,
+    };
+    reader.walk(root, None);
+    reader.flush();
+    reader.sections
+}
+
 /// Read `root` the way omp's form dialog does. A field's question is its own label, then the last
 /// text before it, then its fieldset legend, then its only option's label, then its name. Its
 /// context is everything written since the question before it. The intro is the form's text
-/// before the first field outside any fieldset.
+/// before the first field outside any fieldset, or all of its text when it holds no field.
 fn form_shape(root: ElementRef, fields: &[HtmlField], labels: &HashMap<String, String>) -> FormShape {
     let ids: Vec<Option<&str>> = fields
         .iter()
@@ -1044,21 +1065,7 @@ fn form_shape(root: ElementRef, fields: &[HtmlField], labels: &HashMap<String, S
             naming.push(label);
         }
     }
-    let mut reader = FormReader {
-        fields,
-        naming,
-        sections: vec![Section {
-            title: String::new(),
-            fieldset: false,
-            blocks: Vec::new(),
-        }],
-        placed: vec![None; fields.len()],
-        plain: String::new(),
-        markdown: String::new(),
-        depth: 0,
-    };
-    reader.walk(root, None);
-    reader.flush();
+    let sections = read_sections(root, fields, naming);
     let names: Vec<String> = fields
         .iter()
         .map(|field| field.members[0].value().attr("name").unwrap_or_default().to_owned())
@@ -1089,7 +1096,7 @@ fn form_shape(root: ElementRef, fields: &[HtmlField], labels: &HashMap<String, S
         None => String::new(),
     };
     let mut questions = vec![String::new(); fields.len()];
-    for section in &reader.sections {
+    for section in &sections {
         let mut previous = String::new();
         let mut until = 0;
         for (at, block) in section.blocks.iter().enumerate() {
@@ -1118,7 +1125,7 @@ fn form_shape(root: ElementRef, fields: &[HtmlField], labels: &HashMap<String, S
     let mut pending: Vec<(String, String)> = Vec::new();
     let mut intro: Vec<(String, String)> = Vec::new();
     let mut last: Option<usize> = None;
-    for section in &reader.sections {
+    for section in &sections {
         if !section.title.trim().is_empty() {
             pending.push((section.title.clone(), section.title.clone()));
         }
@@ -1190,7 +1197,6 @@ fn append_block(context: &mut String, markdown: &str) {
     }
     context.push_str(markdown);
 }
-
 
 /// The title and plan file path a proposal's `inner` data names.
 fn proposal_fields(inner: Option<&Value>) -> (Option<String>, Option<String>) {
@@ -1798,6 +1804,28 @@ pub fn editor_empty(screen: &str) -> bool {
         .skip(start + 1)
         .take(end.saturating_sub(start + 1))
         .all(|line| line.split("←←").all(|part| part.trim().is_empty()))
+}
+
+/// What omp's editor shows while an ask waits above it.
+const ASK_PLACEHOLDER: &str = "↑ answer the questions above, or type here to skip them";
+
+/// Whether `screen` shows omp's ask folded to one row, as alt+h leaves it. The row takes no keys.
+pub fn ask_folded(screen: &str) -> bool {
+    screen.lines().any(|line| line.starts_with("Ask") && line.contains(" hidden:"))
+}
+
+/// Whether the cursor sits in omp's editor. `row` is the cursor's row on the visible `screen`.
+pub fn editor_focused(screen: &str, row: usize) -> bool {
+    editor_rules(screen).is_some_and(|(start, end)| start < row && row < end)
+}
+
+/// Whether omp's editor under an open ask holds no draft. It is then blank or shows its
+/// placeholder, which a narrow pane cuts to `…`.
+pub fn ask_editor_empty(screen: &str) -> bool {
+    editor_rules(screen).is_some_and(|(start, end)| {
+        let rows = screen.lines().take(end).skip(start + 1);
+        ASK_PLACEHOLDER.starts_with(&squash(rows.flat_map(|row| row.split(['…', '←']))))
+    })
 }
 
 /// True when omp's working row, the last non-blank line above the editor's top
@@ -2745,9 +2773,9 @@ mod tests {
             <fieldset><legend>Ticket</legend><input name='ticket' required></fieldset>\
             </form>";
         let (questions, form) = parse_html_ask(html).unwrap();
-        assert_eq!(option_labels(&questions[0]), ["Leave unselected", "Basic", "Pro"]);
+        assert_eq!(option_labels(&questions[0]), ["Basic", "Pro"]);
         assert_eq!(questions[0].recommended, Some(0));
-        assert_eq!(form.controls[0], HtmlControl::Select { enabled: 2, leave_unselected: true });
+        assert_eq!(form.controls[0], HtmlControl::Select { enabled: 2, leave_unselected: false });
         assert_eq!(option_labels(&questions[1]), ["Keep current value"]);
         assert_eq!(form.controls[1], HtmlControl::Text { multiline: true, initial_lines: 2 });
         assert_eq!(option_labels(&questions[2]), ["Keep current value"]);
@@ -2783,9 +2811,9 @@ mod tests {
             </form>";
         let (questions, form) = parse_html_ask(html).unwrap();
         assert_eq!(questions.len(), 3);
-        assert_eq!(form.controls[0], HtmlControl::Multi);
-        assert_eq!(form.controls[1], HtmlControl::Unsupported);
-        assert_eq!(form.controls[2], HtmlControl::Multi);
+        assert_eq!(form.controls[0], HtmlControl::Words { other: true });
+        assert_eq!(form.controls[1], HtmlControl::Words { other: true });
+        assert_eq!(form.controls[2], HtmlControl::Words { other: false });
     }
 
     #[test]

@@ -259,6 +259,7 @@ pub fn cursor_row(pane: &str) -> io::Result<usize> {
         io::Error::new(io::ErrorKind::InvalidData, format!("cursor_row: not a number: {output}"))
     })
 }
+
 /// `tmux send-keys -t pane KEY...` with named keys such as `Down`, `Enter`.
 pub fn send_keys(pane: &str, keys: &[&str]) -> io::Result<()> {
     let mut args = Vec::with_capacity(keys.len() + 3);
@@ -268,16 +269,29 @@ pub fn send_keys(pane: &str, keys: &[&str]) -> io::Result<()> {
     Ok(())
 }
 
-/// `tmux send-keys -t pane -l -- text` followed by `Enter`.
+/// Type `text`, then press `Enter`. Text of several lines goes as a paste, which keeps its line
+/// breaks and does not submit at the first one.
 pub fn send_text(pane: &str, text: &str) -> io::Result<()> {
-    send_literal(pane, text)?;
+    if text.contains('\n') {
+        paste_text(pane, text)?;
+    } else {
+        send_literal(pane, text)?;
+    }
     tmux_run(&["send-keys", "-t", pane, "Enter"])?;
     Ok(())
 }
 
-/// Paste `text` as one bracketed paste with no `Enter`, so the focused form field keeps it verbatim.
+/// Paste `text` with no `Enter`. The focused form field keeps it verbatim. Line breaks go as
+/// carriage returns, the way a terminal pastes them. A tmux pane with `extended-keys` on drops the
+/// line feeds of `send-keys -l`. omp opens a menu on a paste of 100 lines, and the next `Enter`
+/// would answer that menu. Longer text goes as several pastes, which omp joins with a space.
 pub fn paste_text(pane: &str, text: &str) -> io::Result<()> {
-    send_literal(pane, &format!("\x1b[200~{text}\x1b[201~"))
+    const PASTE_LINES: usize = 90;
+    let text = text.replace("\r\n", "\r").replace('\n', "\r");
+    for lines in text.split_inclusive('\r').collect::<Vec<_>>().chunks(PASTE_LINES) {
+        send_literal(pane, &format!("\x1b[200~{}\x1b[201~", lines.concat()))?;
+    }
+    Ok(())
 }
 
 /// `send-keys -l` in UTF-8-safe 8 KiB chunks.

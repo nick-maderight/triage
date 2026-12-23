@@ -1798,16 +1798,17 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
     } else {
         false
     };
-    // Malformed finding questions reject the event. A record-only finding answers
-    // with an option, text or note. Questions on one are malformed too.
+    // Malformed finding questions reject the event. A finding decision takes one option, and a
+    // multi-select question is malformed. A record-only finding answers with an option, text or
+    // note. Questions on one are malformed too.
     let questions = match data.get("questions") {
         Some(value) if ev.r#type == crate::events::T_FINDING => {
             serde_json::from_value::<Vec<crate::events::CardQuestion>>(value.clone())
                 .ok()
                 .filter(|questions| {
-                    questions
-                        .iter()
-                        .all(|question| question.allow_other || !question.options.is_empty())
+                    questions.iter().all(|question| {
+                        !question.multi && (question.allow_other || !question.options.is_empty())
+                    })
                 })?
         }
         _ => Vec::new(),

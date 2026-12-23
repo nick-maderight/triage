@@ -139,7 +139,8 @@ pub struct Card {
     pub options: Vec<CardOption>,
     /// Ask cards whose dialog offers "Other (type your own)".
     pub allow_other: bool,
-    /// Ask cards with more than one question: every question, first included.
+    /// Ask cards with more than one question, or with one multi-select question. Holds every
+    /// question, first included.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<CardQuestion>,
     /// Info cards: the final reply text of an agent turn, or a report body.
@@ -168,7 +169,7 @@ pub struct Card {
     pub record_only: bool,
 }
 
-/// One question of a multi-question ask card.
+/// One question of a card that asks several, or that asks one multi-select question.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CardQuestion {
     pub label: String,
@@ -221,7 +222,8 @@ pub struct Swipe {
     pub at_ms: i64,
 }
 
-/// One answer of a multi-question ask: the chosen option index, or custom text.
+/// One answer of a card with `questions`. It holds the chosen option index or custom text. A
+/// multi-select question takes every picked index in `options`, and any custom text beside them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Answer {
     pub option: Option<usize>,

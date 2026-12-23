@@ -259,13 +259,13 @@ ACTION takes no arguments."
       (alist-get 'label question)
     (alist-get 'question question)))
 
-(defun triage-render--title (card asking step question status)
+(defun triage-render--title (card step question status)
   "Return the title line for CARD.
-ASKING is non-nil when the card walks its questions, STEP is the draft step,
-QUESTION is the current question and STATUS is the `triage-card-status' plist."
+STEP is the draft step, QUESTION is the current question and STATUS is the
+`triage-card-status' plist."
   (let ((count (length (alist-get 'questions card))))
     (cond
-     ((not asking) (plist-get status :title))
+     ((zerop count) (plist-get status :title))
      ((>= step count) "Review answers")
      (t (triage-render--question-text question)))))
 
@@ -347,23 +347,25 @@ body of an info card is its reply, which follows a rule with no label."
   (let ((answers (triage-draft-answers draft)))
     (and (vectorp answers) (< k (length answers)) (aref answers k))))
 
-(defun triage-render--answer-label (question slot)
-  "Return the label for answer SLOT to QUESTION, or \"Unanswered\"."
+(defun triage-render--answer-label (card k slot)
+  "Return the label for answer SLOT to question K of CARD, or \"Unanswered\"."
   (cond ((null slot) "Unanswered")
-        ((alist-get 'text slot) (format "“%s”" (alist-get 'text slot)))
-        (t (or (alist-get 'label
-                          (nth (alist-get 'option slot) (alist-get 'options question)))
-               "Unanswered"))))
+        ((and (alist-get 'text slot) (not (assq 'options slot)))
+         (format "“%s”" (alist-get 'text slot)))
+        (t (triage-card--answer-label card slot k))))
 
 (defun triage-render--option-rows (card options step with-direction actions-fn &optional edit)
   "Insert OPTIONS as buttons, recommended options first.
 CARD is the card, STEP the question step or 0, and WITH-DIRECTION adds each
 option's direction line.  ACTIONS-FN is called with (pick . INDEX).  The row
-that RET picks ends with a RET hint when the card has no lead.  EDIT is the
-saved edit that the option carrying a draft sends, shown under it.  A blank
-line separates the options when any of them has a line under it."
+that RET picks ends with a RET hint when the card has no lead.  The rows of
+a multi-select question show a tick box instead.  EDIT is the saved edit
+that the option carrying a draft sends, shown under it.  A blank line
+separates the options when any of them has a line under it."
   (let* ((rec (triage-card-rec-index options))
-         (hint (not (triage-card-lead card step)))
+         (multi (alist-get 'multi (nth step (alist-get 'questions card))))
+         (checked (and multi (triage-queue-checked card step)))
+         (hint (not (or multi (triage-card-lead card step))))
          (lines (lambda (option)
                   (delq nil (list (alist-get 'description option)
                                   (and with-direction (alist-get 'direction option))))))
@@ -374,9 +376,11 @@ line separates the options when any of them has a line under it."
              (key (triage-render--digit index))
              (under (concat triage-render--indent (make-string (1+ (length key)) ?\s))))
         (insert triage-render--indent)
-        (triage-render-button (or (alist-get 'label option) "") key nil
+        (triage-render-button (concat (and multi (if (memq index checked) "[x] " "[ ] "))
+                                      (alist-get 'label option))
+                              key nil
                               (funcall actions-fn (cons 'pick index)))
-        (when (alist-get 'recommended option)
+        (when (and (alist-get 'recommended option) (not multi))
           (insert "  " (triage-render--face "Recommended" 'triage-recommended)))
         (when (and hint (= index rec))
           (insert "  " (triage-render--face "RET" 'triage-key)))
@@ -403,22 +407,6 @@ DRAFT supplies the text and ACTIONS-FN supplies the `other' action."
                  'triage-muted)
                 "\n")))))
 
-(defun triage-render--readonly-options (card)
-  "Insert the options of CARD as muted text, with the note that they are read only."
-  (dolist (entry (triage-card-sorted-options (alist-get 'options card)))
-    (insert (triage-render--face
-             (format "%s%s %s" triage-render--indent (triage-render--digit (car entry))
-                     (or (alist-get 'label (cdr entry)) ""))
-             'triage-muted)
-            "\n"))
-  (triage-render--gap)
-  (insert triage-render--indent
-          (pcase (alist-get 'engine card)
-            ("ompsdk" "Answer in the CLI. This prompt is read only here.")
-            (_ "Answer in the pane. This prompt is read only here."))
-          "\n")
-  (triage-render--gap))
-
 (defun triage-render--plain-options (card draft actions-fn)
   "Insert option buttons for CARD without questions.
 Add Other when allowed, and the draft editor when an option carries a
@@ -435,10 +423,12 @@ draft.  DRAFT and ACTIONS-FN follow the card renderer API."
 
 (defun triage-render--question-step (card draft actions-fn)
   "Insert the options of the current question of CARD, then Other when allowed.
-DRAFT supplies the step and ACTIONS-FN supplies the actions."
+A multi-select question ends with its Next button.  DRAFT supplies the step
+and ACTIONS-FN supplies the actions."
   (let* ((step (triage-draft-step draft))
          (questions (alist-get 'questions card))
-         (options (alist-get 'options (nth step questions))))
+         (question (nth step questions))
+         (options (alist-get 'options question)))
     (insert triage-render--indent
             (triage-render--face (format "Question %d of %d" (1+ step) (length questions))
                                  'triage-muted)
@@ -447,6 +437,11 @@ DRAFT supplies the step and ACTIONS-FN supplies the actions."
     (triage-render--option-rows card options step nil actions-fn)
     (when (triage-card-other-allowed-p card step)
       (triage-render--other-row (length options) draft actions-fn))
+    (when (alist-get 'multi question)
+      (triage-render--gap)
+      (insert triage-render--indent)
+      (triage-render-button "Next" "RET" 'triage-primary (funcall actions-fn 'next))
+      (insert "\n"))
     (triage-render--gap)))
 
 (defun triage-render--review (card draft actions-fn)
@@ -459,7 +454,7 @@ DRAFT supplies the answers and ACTIONS-FN supplies the actions."
                   (unless slot (setq complete nil))
                   (insert triage-render--indent)
                   (triage-render-button
-                   (triage-render--answer-label question slot)
+                   (triage-render--answer-label card k slot)
                    (triage-render--digit k) nil
                    (funcall actions-fn (cons 'step k)))
                   (insert (triage-render--face
@@ -510,7 +505,6 @@ DRAFT supplies its text, ACTIONS-FN supplies actions and STAR is active.
 An info card with no action holds only its note, under no heading."
   (let* ((kind (alist-get 'kind card))
          (questions (alist-get 'questions card))
-         (asking (and questions (triage-card-answerable-p card)))
          (action (alist-get 'action star)))
     (magit-insert-section (triage-star 'action)
       (when (or (not (equal kind "info")) (triage-render--present-p action))
@@ -522,15 +516,13 @@ An info card with no action holds only its note, under no heading."
       (let ((from (point)))
         (cond
          ((equal kind "info"))
-         ((not (triage-card-answerable-p card))
-          (triage-render--readonly-options card))
-         ((and asking (< (triage-draft-step draft) (length questions)))
-          (triage-render--question-step card draft actions-fn))
-         (asking (triage-render--review card draft actions-fn))
-         (t
+         ((null questions)
           (triage-render--plain-options card draft actions-fn)
           (when (equal kind "plan")
-            (triage-render--execution draft actions-fn))))
+            (triage-render--execution draft actions-fn)))
+         ((< (triage-draft-step draft) (length questions))
+          (triage-render--question-step card draft actions-fn))
+         (t (triage-render--review card draft actions-fn)))
         (triage-render--note draft actions-fn)
         (put-text-property from (point) 'triage-choices t)))))
 
@@ -589,13 +581,12 @@ follow in table order, wrapped between buttons to the width of the text."
 (defun triage-render-card (card draft actions-fn)
   "Insert CARD as one `triage-card' section, shaped by DRAFT.
 ACTIONS-FN is called with an action id from `triage-card-actions', or with
-\(pick . INDEX) for an option, (step . INDEX) for a review row,
+\(pick . INDEX) for an option, (step . INDEX) for a review row, `next',
 `send-answers' or `edit-draft'.  It returns a zero-argument function that
 runs the action."
   (let* ((questions (alist-get 'questions card))
-         (asking (and questions (triage-card-answerable-p card)))
-         (step (if asking (triage-draft-step draft) 0))
-         (question (and asking (< step (length questions)) (nth step questions)))
+         (step (if questions (triage-draft-step draft) 0))
+         (question (nth step questions))
          (star (or (alist-get 'star question) (alist-get 'star card)))
          (status (triage-card-status card)))
     (magit-insert-section (triage-card (alist-get 'id card))
@@ -603,14 +594,14 @@ runs the action."
                                    (triage-render--tone-face (plist-get status :tone)))
               "\n")
       (insert (triage-render--face
-               (or (triage-render--title card asking step question status) "")
+               (or (triage-render--title card step question status) "")
                'triage-title)
               "\n")
       (triage-render--facts card)
       (triage-render--stars card star)
       (triage-render--action card draft actions-fn star)
       (insert (triage-render--rule) "\n")
-      (triage-render--dock card (if asking step 0) actions-fn))))
+      (triage-render--dock card step actions-fn))))
 
 (defun triage-render-context-item (card swipes anchor-p in-session-p)
   "Insert CARD as one context item, given its SWIPES.

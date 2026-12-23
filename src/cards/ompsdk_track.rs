@@ -7,8 +7,8 @@ mod bookkeeping;
 pub(crate) use audit::run_audit;
 
 use super::{
-    DEFAULT_SESSION, Launch, Start, TickReport, brief_heading, brief_opening, default_executor_effort,
-    dispatch_prompt, finish_cards, workdir, record_swipe, reply_turn, report_request, shell_quote,
+    DEFAULT_SESSION, Launch, Start, TickReport, answers_of, brief_heading, brief_opening, default_executor_effort,
+    dispatch_prompt, finish_cards, workdir, record_swipe, reply_turn, report_request, shell_quote, spoken,
     supersede_info_cards, trail, turn_card,
 };
 use crate::db::Db;
@@ -349,7 +349,7 @@ pub(super) struct Question {
     pub(super) recommended: Vec<String>,
     /// The custom-text field, present when the dialog offers Other.
     pub(super) other: Option<String>,
-    /// A lone checkbox or a booldeck card. omp sends a JSON boolean, and the `Skip` option leaves it unanswered.
+    /// A lone checkbox or a booldeck card, which omp takes as a JSON boolean.
     pub(super) boolean: bool,
 }
 
@@ -365,11 +365,16 @@ pub(super) fn questions(schema: &Value) -> Vec<Question> {
             let boolean = property["type"] == "boolean";
             let multi_choices = property["items"]["anyOf"].as_array();
             let choices = if boolean {
-                vec![
+                let mut choices = vec![
                     json!({"const": "true", "title": "Yes"}),
                     json!({"const": "false", "title": "No"}),
-                    json!({"const": "", "title": "Skip"}),
-                ]
+                ];
+                // A booldeck card is optional and has no default. Its empty value leaves it unanswered.
+                let required = schema["required"].as_array().is_some_and(|required| required.iter().any(|name| name == key));
+                if property["default"].is_null() && !required {
+                    choices.push(json!({"const": "", "title": "Skip"}));
+                }
+                choices
             } else {
                 multi_choices
                     .or_else(|| property["oneOf"].as_array())
@@ -530,7 +535,16 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
             },
         ),
     };
-    let multi_question = asked.len() > 1;
+    let options_of = |question: &Question| {
+        let mut options = question_options(question);
+        // A booldeck card names its own sides, which its schema leaves out.
+        if question.boolean && question.recommended.is_empty() && let Some(field) = field(question) {
+            for (option, named) in options.iter_mut().zip(&field.options) {
+                option.label.clone_from(&named.label);
+            }
+        }
+        options
+    };
     Card {
         id: card_id(&entry.sid, elicitation),
         kind: Kind::Ask,
@@ -539,9 +553,9 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
         source: card_source(entry),
         title,
         star,
-        options: first.map(question_options).unwrap_or_default(),
+        options: first.map(options_of).unwrap_or_default(),
         allow_other: first.is_none_or(|question| question.other.is_some() || question.options.is_empty()),
-        questions: if multi_question {
+        questions: if asked.len() > 1 || first.is_some_and(|question| question.multi) {
             asked
                 .iter()
                 .enumerate()
@@ -551,7 +565,7 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
                         CardQuestion {
                             label,
                             question: question.text.clone(),
-                            options: question_options(question),
+                            options: options_of(question),
                             allow_other: question.other.is_some() || question.options.is_empty(),
                             star: Some(star),
                             multi: question.multi,
@@ -560,7 +574,7 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
                     None => CardQuestion {
                         label: format!("Question {}", index + 1),
                         question: question.text.clone(),
-                        options: question_options(question),
+                        options: options_of(question),
                         allow_other: question.other.is_some() || question.options.is_empty(),
                         star: None,
                         multi: question.multi,
@@ -1512,47 +1526,6 @@ fn remember(db: &Db, card: &Card, sid: &str, said: Said, change: impl FnOnce(&mu
     })
 }
 
-/// The user's answers in words, one line per question, read from the card that asked.
-pub(super) fn spoken(card: &Card, answers: &[Answer]) -> Result<String, String> {
-    if answers.len() != card.questions.len().max(1) {
-        return Err("ask answer needs one answer per question".to_owned());
-    }
-    let lines: Result<Vec<String>, String> = answers
-        .iter()
-        .enumerate()
-        .map(|(index, answer)| {
-            let (question_text, options, is_multi) = match card.questions.get(index) {
-                Some(asked) => (asked.question.as_str(), &asked.options, asked.multi),
-                None => (card.title.as_str(), &card.options, false),
-            };
-            let text = answer.text.as_deref().map(str::trim).filter(|text| !text.is_empty());
-            if is_multi {
-                let picked_labels: Vec<String> = answer
-                    .options
-                    .iter()
-                    .filter_map(|&i| options.get(i).map(|o| o.label.as_str()))
-                    .map(str::to_owned)
-                    .collect();
-                let value = if picked_labels.is_empty() && text.is_none() {
-                    "nothing checked".to_owned()
-                } else {
-                    let mut parts = picked_labels;
-                    if let Some(t) = text {
-                        parts.push(t.to_owned());
-                    }
-                    parts.join(", ")
-                };
-                Ok(format!("\"{question_text}\" was answered with: {value}"))
-            } else {
-                let picked = answer.option.and_then(|index| options.get(index)).map(|option| option.label.as_str());
-                let value = text.or(picked).ok_or("ask answer needs an option or text")?;
-                Ok(format!("\"{question_text}\" was answered with: {value}"))
-            }
-        })
-        .collect();
-    Ok(lines?.join("\n"))
-}
-
 /// The elicitation content for the user's answers, one field per question of the schema.
 fn content_of(schema: &Value, answers: &[Answer]) -> Result<serde_json::Map<String, Value>, String> {
     let asked = questions(schema);
@@ -1562,25 +1535,32 @@ fn content_of(schema: &Value, answers: &[Answer]) -> Result<serde_json::Map<Stri
     let mut content = serde_json::Map::new();
     for (question, answer) in asked.iter().zip(answers) {
         let text = answer.text.as_deref().map(str::trim).filter(|text| !text.is_empty());
-        if let Some(text) = text {
-            let slot = question.other.clone().unwrap_or_else(|| question.key.clone());
-            content.insert(slot, Value::String(text.to_owned()));
-            continue;
-        }
-        let picked = answer
-            .option
-            .and_then(|index| question.options.get(index))
-            .map(|(value, _, _)| value.as_str())
-            .ok_or("ask answer needs an option or text")?;
-        if question.boolean {
-            // The `Skip` option carries no value and leaves its field unanswered.
-            if !picked.is_empty() {
-                content.insert(question.key.clone(), json!(picked == "true"));
+        let value = |index: usize| question.options.get(index).map(|(value, _, _)| value.as_str());
+        if question.multi {
+            // A card stored before multi-select answers existed answers with one `option`.
+            let picked = answer.options.iter().chain(&answer.option).map(|index| value(*index));
+            let picked: Vec<&str> = picked.collect::<Option<_>>().ok_or("option is out of range")?;
+            content.insert(question.key.clone(), json!(picked));
+            if let Some(text) = text {
+                let slot = question.other.clone().ok_or("question does not accept Other")?;
+                content.insert(slot, json!(text));
             }
             continue;
         }
-        let value = if question.multi { json!([picked]) } else { json!(picked) };
-        content.insert(question.key.clone(), value);
+        if let Some(text) = text {
+            if question.boolean {
+                return Err("question does not accept Other".to_owned());
+            }
+            let slot = question.other.clone().unwrap_or_else(|| question.key.clone());
+            content.insert(slot, json!(text));
+            continue;
+        }
+        let picked = answer.option.and_then(value).ok_or("ask answer needs an option or text")?;
+        match question.boolean {
+            true if picked.is_empty() => None,
+            true => content.insert(question.key.clone(), json!(picked == "true")),
+            false => content.insert(question.key.clone(), json!(picked)),
+        };
     }
     Ok(content)
 }
@@ -1591,15 +1571,7 @@ fn content_of(schema: &Value, answers: &[Answer]) -> Result<serde_json::Map<Stri
 pub(super) fn answer_ask(db: &Db, card: &Card, sid: &str, req: &AnswerReq, launch: &Launch) -> Result<(), String> {
     audit::available(db, sid)?;
     let key = card.tool_call_id.as_deref().ok_or("ask card has no question")?;
-    let answers = if req.answers.is_empty() {
-        vec![Answer {
-            option: req.option,
-            text: req.text.clone(),
-            options: Vec::new(),
-        }]
-    } else {
-        req.answers.clone()
-    };
+    let answers = answers_of(req);
     let text = spoken(card, &answers)?;
     let delivered = match open_question(launch, sid, key) {
         Some((client, open)) => {
@@ -1609,8 +1581,8 @@ pub(super) fn answer_ask(db: &Db, card: &Card, sid: &str, req: &AnswerReq, launc
         None => false,
     };
     let (option, typed) = match answers.as_slice() {
-        [only] => (only.option, only.text.clone()),
-        _ => (None, None),
+        [only] if card.questions.is_empty() => (only.option, only.text.clone()),
+        _ => (None, Some(text.clone())),
     };
     let said = Said {
         key: key.to_owned(),

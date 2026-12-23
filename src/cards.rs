@@ -1532,29 +1532,86 @@ fn ask_allows_other(call: &omp::AskCall, index: usize) -> bool {
         .is_none_or(omp::HtmlControl::allows_other)
 }
 
-/// Answer an ask whose controls triage cannot press as keys, by sending the answers as the
-/// composer's text. omp closes the dialog on that message and gives the agent the words, as
-/// probes showed. The swipe records the same words the agent receives.
-fn answer_in_words(db: &Db, card: &Card, req: &AnswerReq, pane: &str) -> Result<(), String> {
-    let answers = if req.answers.is_empty() {
-        vec![events::Answer {
+/// The answers of a request in question order. A one-question card may answer at the top level.
+fn answers_of(req: &AnswerReq) -> Vec<events::Answer> {
+    if req.answers.is_empty() {
+        return vec![events::Answer {
             option: req.option,
             text: req.text.clone(),
             options: Vec::new(),
-        }]
-    } else {
-        req.answers.clone()
-    };
-    let text = ompsdk_track::spoken(card, &answers)?;
-    let screen = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
-    if !screen.contains("╭─ Ask") {
-        return Err("ask dialog not found".to_owned());
+        }];
     }
-    tmux::send_keys(pane, &["Escape"]).map_err(|error| error.to_string())?;
-    thread::sleep(DIALOG_SETTLE);
+    req.answers.clone()
+}
+
+/// The user's answers in words, one line per question, read from the card that asked. An answer
+/// the card does not offer is an error.
+fn spoken(card: &Card, answers: &[events::Answer]) -> Result<String, String> {
+    if answers.len() != card.questions.len().max(1) {
+        return Err("ask answer needs one answer per question".to_owned());
+    }
+    let mut lines = Vec::with_capacity(answers.len());
+    for (index, answer) in answers.iter().enumerate() {
+        let (asked, options, allow_other, multi) = match card.questions.get(index) {
+            Some(asked) => (&asked.question, &asked.options, asked.allow_other, asked.multi),
+            None => (&card.title, &card.options, card.allow_other, false),
+        };
+        let text = answer.text.as_deref().map(str::trim).filter(|text| !text.is_empty());
+        if text.is_some() && !allow_other {
+            return Err("question does not accept Other".to_owned());
+        }
+        let label = |index: usize| options.get(index).map(|option| option.label.as_str()).ok_or("option is out of range");
+        let value = if multi {
+            if answer.option.is_some() {
+                return Err("multi-select answers take options".to_owned());
+            }
+            let mut picked = answer.options.iter().map(|index| label(*index)).collect::<Result<Vec<_>, _>>()?;
+            picked.extend(text);
+            if picked.is_empty() { "nothing checked".to_owned() } else { picked.join(", ") }
+        } else {
+            match (text, answer.option) {
+                (Some(text), _) => text.to_owned(),
+                (None, Some(index)) => label(index)?.to_owned(),
+                (None, None) => return Err("ask answer needs an option or text".to_owned()),
+            }
+        };
+        lines.push(format!("\"{asked}\" was answered with: {value}"));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Answer an ask in the pane's composer instead of its dialog, for controls that keys cannot set.
+/// omp then closes the dialog and gives the agent the message. Escape moves the focus from the
+/// dialog to the composer, after a first one that may only close a dropdown or a note. Escape in
+/// the composer would stop the turn. A composer that holds a draft is left alone.
+fn answer_in_words(db: &Db, card: &Card, req: &AnswerReq, pane: &str) -> Result<(), String> {
+    let text = spoken(card, &answers_of(req))?;
+    for escapes in 0.. {
+        let screen = tmux::screen(pane).map_err(|error| error.to_string())?;
+        let shown = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
+        if !shown.contains("╭─ Ask") && !omp::ask_folded(&screen) {
+            return Err("ask dialog not found".to_owned());
+        }
+        if !omp::ask_editor_empty(&screen) {
+            return Err("editor is not empty".to_owned());
+        }
+        if omp::editor_focused(&screen, tmux::cursor_row(pane).map_err(|error| error.to_string())?) {
+            break;
+        }
+        if escapes == 2 {
+            return Err("dialog still open".to_owned());
+        }
+        tmux::send_keys(pane, &["Escape"]).map_err(|error| error.to_string())?;
+        thread::sleep(DIALOG_SETTLE);
+    }
     tmux::paste_text(pane, &text).map_err(|error| error.to_string())?;
+    thread::sleep(DIALOG_SETTLE);
     tmux::send_keys(pane, &["Enter"]).map_err(|error| error.to_string())?;
     thread::sleep(DIALOG_SETTLE);
+    let shown = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
+    if shown.contains("╭─ Ask") || omp::ask_folded(&shown) {
+        return Err("dialog still open".to_owned());
+    }
     if record_swipe(db, &card.id, "done", None, Some(text), req.note.clone(), Some("typed".to_owned())) {
         Ok(())
     } else {
@@ -1608,8 +1665,7 @@ fn add_ask_card(
         return false;
     };
     let several = call.questions.len() > 1;
-    let has_multi = call.questions.iter().any(|q| q.multi);
-    let fill_questions = several || has_multi;
+    let fill_questions = several || question.multi;
     let (title, star) = match &call.form {
         Some(form) => html_card(question, form, several),
         None => (
@@ -1702,7 +1758,7 @@ fn card_options(question: &omp::Question) -> Vec<CardOption> {
             direction: None,
             needs: None,
             draft: None,
-            recommended: question.recommended == Some(index),
+            recommended: question.recommended == Some(index) || question.checked.contains(&index),
         })
         .collect()
 }
@@ -2874,10 +2930,15 @@ fn answer_ask(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result<
     if card.tool_call_id.as_deref() != Some(active_call.tool_call_id.as_str()) {
         return Err("ask card no longer matches active dialog".to_owned());
     }
-    if let Some(form) = &active_call.form {
-        if form.controls.iter().any(|control| matches!(control, omp::HtmlControl::Multi | omp::HtmlControl::Card)) {
-            return answer_in_words(db, card, req, pane);
-        }
+    let form = active_call.form.as_ref();
+    let words = |control: &omp::HtmlControl| matches!(control, omp::HtmlControl::Words { .. });
+    if active_call.questions.iter().any(|question| question.multi)
+        || form.is_some_and(|form| form.controls.iter().any(words))
+        || omp::ask_folded(&tmux::screen(pane).map_err(|error| error.to_string())?)
+    {
+        return answer_in_words(db, card, req, pane);
+    }
+    if let Some(form) = form {
         return answer_html_form(db, card, req, pane, form);
     }
     if !card.questions.is_empty() {
@@ -2937,11 +2998,7 @@ fn answer_row(options: usize, option: Option<usize>, text: Option<&str>) -> Resu
 /// Move the dialog cursor from `cursor` to `row`, press Enter, and for custom
 /// text settle, then type it (which submits the prompt with its own Enter).
 fn type_row(pane: &str, cursor: usize, row: usize, text: Option<&str>) -> Result<(), String> {
-    let (key, moves) = if cursor < row {
-        ("Down", row - cursor)
-    } else {
-        ("Up", cursor - row)
-    };
+    let (key, moves) = toward(cursor, row);
     for _ in 0..moves {
         tmux::send_keys(pane, &[key]).map_err(|error| error.to_string())?;
     }
@@ -2951,6 +3008,11 @@ fn type_row(pane: &str, cursor: usize, row: usize, text: Option<&str>) -> Result
         tmux::send_text(pane, text).map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// The arrow key that moves a cursor from row `from` to row `to`, and how often to press it.
+fn toward(from: usize, to: usize) -> (&'static str, usize) {
+    (if from < to { "Down" } else { "Up" }, from.abs_diff(to))
 }
 
 /// One key press, or text pasted into the focused field, while answering an HTML ask.
@@ -2972,33 +3034,16 @@ fn html_steps<'a>(
     let custom = row == options;
     let mut steps = Vec::new();
     match *control {
-        omp::HtmlControl::Radio { enabled, leave_unselected, other, start } if custom => {
-            if !other {
-                return Err("question does not accept Other".to_owned());
-            }
-            let target = enabled + usize::from(leave_unselected);
-            let diff = target as isize - start as isize;
-            if diff > 0 {
-                steps.extend(std::iter::repeat_n(Key("Down"), diff as usize));
-            } else if diff < 0 {
-                steps.extend(std::iter::repeat_n(Key("Up"), (-diff) as usize));
-            }
-            steps.extend([Key("C-u"), Key("C-k"), Paste(text.unwrap_or_default()), Key("Enter")]);
+        omp::HtmlControl::Radio { other: false, .. } if custom => {
+            return Err("question does not accept Other".to_owned());
         }
-        omp::HtmlControl::Radio { leave_unselected: true, start, .. } if row == 0 => {
-            let diff = start as isize;
-            if diff > 0 {
-                steps.extend(std::iter::repeat_n(Key("Up"), diff as usize));
-            }
-            steps.push(Key("Tab"));
-        }
-        omp::HtmlControl::Radio { leave_unselected, start, .. } => {
-            let target = row - usize::from(leave_unselected);
-            let diff = target as isize - start as isize;
-            if diff > 0 {
-                steps.extend(std::iter::repeat_n(Key("Down"), diff as usize));
-            } else if diff < 0 {
-                steps.extend(std::iter::repeat_n(Key("Up"), (-diff) as usize));
+        omp::HtmlControl::Radio { leave_unselected: true, .. } if row == 0 => steps.push(Key("Tab")),
+        omp::HtmlControl::Radio { enabled, leave_unselected, start, .. } => {
+            let target = if custom { enabled } else { row - usize::from(leave_unselected) };
+            let (key, moves) = toward(start, target);
+            steps.extend(std::iter::repeat_n(Key(key), moves));
+            if custom {
+                steps.extend([Key("C-u"), Key("C-k"), Paste(text.unwrap_or_default())]);
             }
             steps.push(Key("Enter"));
         }
@@ -3032,11 +3077,8 @@ fn html_steps<'a>(
             steps.extend([Paste(text.unwrap_or_default()), Key("Enter")]);
         }
         omp::HtmlControl::Text { .. } => steps.push(Key("Enter")),
-        omp::HtmlControl::Multi | omp::HtmlControl::Card => {
-            return Err("question is answered in words, not keys".to_owned());
-        }
-        omp::HtmlControl::Unsupported => {
-            return Err("question is read-only; answer in the pane".to_owned());
+        omp::HtmlControl::Words { .. } => {
+            return Err("question is answered in words".to_owned());
         }
     }
     Ok(steps)
@@ -3052,21 +3094,12 @@ fn answer_html_form(
     pane: &str,
     form: &omp::HtmlAskForm,
 ) -> Result<(), String> {
-    let (counts, answers): (Vec<usize>, Vec<events::Answer>) = if card.questions.is_empty() {
-        (
-            vec![card.options.len()],
-            vec![events::Answer {
-                option: req.option,
-                text: req.text.clone(),
-                options: Vec::new(),
-            }],
-        )
+    let counts = if card.questions.is_empty() {
+        vec![card.options.len()]
     } else {
-        (
-            card.questions.iter().map(|question| question.options.len()).collect(),
-            req.answers.clone(),
-        )
+        card.questions.iter().map(|question| question.options.len()).collect()
     };
+    let answers = answers_of(req);
     if counts.len() != form.controls.len() || answers.len() != form.controls.len() {
         return Err("ask answer needs one answer per question".to_owned());
     }

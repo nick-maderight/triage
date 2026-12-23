@@ -583,7 +583,7 @@ A click leaves the pinned window selected, and so does marked text."
   "The execution model Default names the daemon's executor, else omp's smol role."
   (with-temp-buffer
     (triage-inbox-mode)
-    (let* ((card '((id . "p1") (kind . "plan") (answerable . t)))
+    (let* ((card '((id . "p1") (kind . "plan")))
            (triage-queue--drafts (make-hash-table :test #'equal))
            (catalog '((engine . "omp")
                       (default_executor . "provider/exec")
