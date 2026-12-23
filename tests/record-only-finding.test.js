@@ -151,7 +151,7 @@ test('an empty Your text submit sends nothing and says what it wants', () => {
 test('the card hash opens queued cards and distinguishes deferred links from answered links', () => {
   const other = { id: 'urn:leadflow:two', kind: 'finding', record_only: true, options: [] };
   const deferred = { id: 'urn:leadflow:later', until_ms: Date.UTC(2030, 0, 1) };
-  const state = { pending: null, cards: [recordCard, other], deferred: [deferred], idx: 0, drafts: new Map(), initialized: true };
+  const state = { pending: null, cards: [recordCard, other], hidden: [], status: '', deferred: [deferred], idx: 0, drafts: new Map(), initialized: true };
   const { context, calls } = harness(state, `#card=${encodeURIComponent(other.id)}`);
   vm.runInContext(
     `${['selectHashCard', 'answeredLinkView', 'showInbox'].map(functionSource).join('\n')}\nglobalThis.ui = { selectHashCard, answeredLinkView };`,
@@ -270,7 +270,7 @@ test('a card link waits for the first queue before it claims the card is answere
 });
 
 test('a malformed card hash is treated as an unknown link and startup continues', () => {
-  const state = { pending: null, cards: [recordCard], deferred: [], idx: 0, drafts: new Map(), initialized: true };
+  const state = { pending: null, cards: [recordCard], hidden: [], status: '', deferred: [], idx: 0, drafts: new Map(), initialized: true };
   const { context, calls } = harness(state, '#card=%');
   vm.runInContext(`${functionSource('selectHashCard')}\nglobalThis.ui = { selectHashCard };`, context);
   assert.doesNotThrow(() => context.ui.selectHashCard());

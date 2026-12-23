@@ -84,6 +84,8 @@ const actionHarness = `
   (defvar triage-test--requests nil)
   (defvar triage-test--launches nil)
   (defvar triage-queue-cards nil)
+  (defvar triage-queue-hidden nil)
+  (defvar triage-queue-status nil)
   (defvar triage-queue-counts nil)
   (defvar triage-queue-shown-id nil)
   (defvar triage-queue--advance nil)

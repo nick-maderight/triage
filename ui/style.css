@@ -1725,16 +1725,6 @@ dialog.picker::backdrop {
   color: var(--muted);
   font-size: 13px;
 }
-.history-open {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  max-height: 45%;
-  border-bottom: 1px solid var(--border);
-}
-.history-open .history {
-  flex: 0 1 auto;
-}
 .history-group {
   display: flex;
   align-items: center;
@@ -1806,35 +1796,6 @@ dialog.picker::backdrop {
   overflow: hidden;
   font-weight: 500;
   line-height: 1.4;
-}
-/* A Done row's title is a button that opens its card in the deck. */
-.done-title {
-  display: block;
-  width: 100%;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 2px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-weight: 500;
-  text-align: start;
-  cursor: pointer;
-  transition: color 150ms;
-}
-@media (hover: hover) {
-  .done-title:hover {
-    color: var(--hue);
-  }
-}
-@media (pointer: coarse) {
-  .done-title {
-    display: flex;
-    align-items: center;
-    min-height: var(--hit);
-  }
 }
 .h-result {
   color: var(--muted);
@@ -1972,8 +1933,31 @@ dialog.picker::backdrop {
   .workspace-name {
     display: none;
   }
+  /* The counts, the status filter and Close finished share one popover under the bar. */
   .counts {
-    gap: 12px;
+    position: absolute;
+    z-index: 8;
+    top: calc(100% + 4px);
+    left: 0;
+    display: none;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    width: min(360px, 100%);
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-panel);
+    background: var(--surface);
+    box-shadow: var(--float);
+  }
+  .counts.expanded {
+    display: flex;
+  }
+  .counts ul {
+    flex: 1 0 100%;
+  }
+  .counts .field {
+    flex: 1;
+    max-width: none;
   }
   .connection-label {
     position: absolute;
@@ -2013,24 +1997,6 @@ dialog.picker::backdrop {
   }
   .connection {
     margin: 0;
-  }
-  .counts {
-    position: absolute;
-    z-index: 8;
-    top: calc(100% + 4px);
-    left: 0;
-    display: none;
-    flex-wrap: wrap;
-    gap: 10px 18px;
-    width: min(360px, 100%);
-    padding: 12px 14px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-panel);
-    background: var(--surface);
-    box-shadow: var(--float);
-  }
-  .counts.expanded {
-    display: flex;
   }
   /* The card fills the phone edge to edge. Its frame spends no width on margins or radius. */
   main {

@@ -81,7 +81,6 @@ does.  The body holds `cards' and `today_count'."
   "t" #'triage-history-context
   "r" #'triage-history-reload
   "g" #'triage-history-refresh
-  "Z" #'triage-history-close-finished
   "q" #'quit-window)
 
 (define-derived-mode triage-history-mode tabulated-list-mode "Triage-History"
@@ -97,7 +96,7 @@ does.  The body holds `cards' and `today_count'."
 
 (defun triage-history--header-line ()
   "Return the header line of the history buffer."
-  (format "History   Handled today: %s   RET open/context   Z close finished   r reload   g refresh   q quit"
+  (format "History   Handled today: %s   RET context   r reload   g refresh   q quit"
           (or triage-history--today "…")))
 
 (defun triage-history--show-text (buffer text)
@@ -109,20 +108,12 @@ does.  The body holds `cards' and `today_count'."
         (insert text "\n")
         (goto-char (point-min))))))
 
-(defun triage-history--open-rows ()
-  "Return history rows for the finished cards still open in the queue."
-  (mapcar (lambda (card)
-            (list (cons 'card card)
-                  (cons 'swipe `((action . "open")
-                                 (at_ms . ,(alist-get 'created_ms card))))))
-          triage-queue-done))
-
 (defun triage-history--show-body (buffer body)
-  "Show the history BODY in BUFFER: open Done cards first, then handled rows."
+  "Show the history BODY in BUFFER: the handled rows, newest first."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (let* ((inhibit-read-only t)
-             (rows (append (triage-history--open-rows) (alist-get 'cards body)))
+             (rows (alist-get 'cards body))
              (now (float-time)))
         (setq triage-history--today (alist-get 'today_count body))
         (erase-buffer)
@@ -153,21 +144,9 @@ does.  The body holds `cards' and `today_count'."
     row))
 
 (defun triage-history-visit ()
-  "Open the row at point: an open Done card enters the deck, else its context."
+  "Open the context thread of the row at point."
   (interactive)
-  (let ((row (triage-history--current)))
-    (if (equal (alist-get 'action (alist-get 'swipe row)) "open")
-        (progn
-          (triage-queue-open-done (alist-get 'id (alist-get 'card row)))
-          (pop-to-buffer "*triage*"))
-      (triage-history-context))))
-
-(defun triage-history-close-finished ()
-  "Close the finished cards still open in the queue, listed at the top of History."
-  (interactive)
-  (if triage-queue-done
-      (triage-queue-close-done)
-    (user-error "Nothing is left to close")))
+  (triage-history-context))
 
 (defun triage-history-context ()
   "Open the context thread of the card on the current row."

@@ -3,8 +3,9 @@
 const S = {
   cards: [],
   deferred: [],
-  done: [],
-  closingDone: false,
+  // Cards the status filter holds back, and the status the deck shows alone or '' for all.
+  hidden: [],
+  status: '',
   linkDeferred: null,
   counts: {},
   version: -1,
@@ -444,29 +445,42 @@ const S = {
   const total = () =>
     ['ask', 'plan', 'finding', 'info'].reduce((n, k) => n + Math.max(0, Number(S.counts[k]) || 0), 0);
   function updateCounts() {
-    const list = $('#counts'),
-      toggle = $('#count-toggle');
+    const list = $('#kind-counts'),
+      toggle = $('#count-toggle'),
+      finished = finishedCards().length,
+      statuses = new Map(),
+      cfg = PICKERS['status-filter'];
     list.replaceChildren(
       ...['ask', 'plan', 'finding', 'info'].map((k) =>
         el('li', S.counts[k] ? null : 'zero', k, el('b', null, String(S.counts[k] || 0))),
       ),
     );
-    list.classList.toggle('expanded', S.countsExpanded);
+    for (const c of [...S.cards, ...S.hidden]) {
+      const label = cardStatus(c).label;
+      statuses.set(label, (statuses.get(label) || 0) + 1);
+    }
+    cfg.fallback = String(total());
+    cfg.options = [...new Set(Object.values(STATUS_LABELS).map(([label]) => label))]
+      .filter((label) => statuses.has(label))
+      .map((label) => pickerOption(label, label, String(statuses.get(label))));
+    setPickerValue('status-filter', S.status);
+    $('#status-filter').hidden = !statuses.size;
+    const close = $('#close-finished');
+    close.hidden = !finished;
+    close.replaceChildren(`Close ${finished} finished`, h('kbd', { class: 'hint', 'aria-hidden': 'true' }, 'Z'));
+    $('#counts').classList.toggle('expanded', S.countsExpanded);
     toggle.setAttribute('aria-expanded', String(S.countsExpanded));
     toggle.setAttribute(
       'aria-label',
-      `${S.countsExpanded ? 'Hide' : 'Show'} counts; ${total()} waiting`,
+      `${S.countsExpanded ? 'Hide' : 'Show'} counts and status filter; ${S.status ? `${S.cards.length} of ${total()} shown, ${S.status}` : `${total()} waiting`}`,
     );
-    toggle.textContent = String(total());
+    toggle.textContent = S.status ? `${S.cards.length}/${total()}` : String(total());
   }
   function updateHeader() {
     updateCounts();
     setConnection(S.connection);
-    document.title = S.cards.length ? `(${S.cards.length}) triage` : 'triage — decision inbox';
-    const open = $('#history-open-count');
-    open.textContent = String(S.done.length);
-    open.hidden = !S.done.length;
-    if ($('#history')?.open) renderDone();
+    const waiting = S.cards.length + S.hidden.length;
+    document.title = waiting ? `(${waiting}) triage` : 'triage — decision inbox';
   }
   function snapshot() {
     const d = S.shownId && S.drafts.get(S.shownId),
@@ -546,20 +560,11 @@ const S = {
     const byId = new Map(q.cards.map((c) => [c.id, c])),
       deck = S.cards.map((c) => byId.get(c.id)).filter((c) => c && !S.inflight.has(c.id)),
       held = new Set(deck.map((c) => c.id));
-    // Finished reports and Reading list cards wait in the Done list, out of the deck.
-    const agentUris = new Set(q.cards.filter((c) => c.kind !== 'info' && c.source?.uri).map((c) => c.source.uri));
-    S.done = q.cards.filter(
-      (c) =>
-        c.kind === 'info' &&
-        !held.has(c.id) &&
-        !S.inflight.has(c.id) &&
-        (Number(c.priority) === 5 ||
-          (['complete', 'complete-pending-verification'].includes(c.status) &&
-            /^Plan into \+ (Fix|Act)\b/.test(c.star?.task || '') &&
-            !c.star?.action &&
-            !agentUris.has(c.source?.uri))),
-    );
-    for (const c of S.done) held.add(c.id);
+    // Cards the status filter holds back stay out of the deck and out of the arrivals.
+    S.hidden = S.status
+      ? q.cards.filter((c) => !S.inflight.has(c.id) && cardStatus(c).label !== S.status)
+      : [];
+    for (const c of S.hidden) held.add(c.id);
     // Hold arrivals below the hand so a stale key cannot answer them.
     for (const c of q.cards.filter((x) => !held.has(x.id) && !S.inflight.has(x.id)).sort(byPriority)) {
       let at = Math.min(deck.length, Math.max(4, S.idx + 4));
@@ -567,8 +572,9 @@ const S = {
       deck.splice(at, 0, c);
     }
     S.cards = deck;
+    if (!S.cards.length && S.hidden.length) filterDeck('');
     S.deferred = Array.isArray(q.deferred) ? q.deferred : [];
-    S.counts = countsFrom(S.cards);
+    S.counts = countsFrom([...S.cards, ...S.hidden]);
     for (const id of S.drafts.keys()) {
       if (!incomingIds.has(id)) S.drafts.delete(id);
     }
@@ -840,6 +846,25 @@ const S = {
       S.countsExpanded = false;
       updateCounts();
     }
+  }
+  // Deals the present cards with this status into the deck. A blank status, or one no card has,
+  // deals them all. The deck is then never empty while cards wait.
+  function filterDeck(status) {
+    const present = [...S.cards, ...S.hidden].sort(byPriority),
+      deck = present.filter((c) => cardStatus(c).label === status);
+    S.status = deck.length ? status : '';
+    S.cards = deck.length ? deck : present;
+    S.hidden = present.filter((c) => !S.cards.includes(c));
+    S.idx = Math.max(0, S.cards.findIndex((c) => c.id === S.shownId));
+  }
+  function setFilter(status) {
+    if (S.pending) return;
+    filterDeck(status);
+    S.linkAnswered = false;
+    S.linkDeferred = null;
+    S.direction = 1;
+    closeCounts();
+    render();
   }
   function button(c, key, cls, attrs, fn, ...kids) {
     const busy = S.pending?.id === c.id,
@@ -1963,6 +1988,7 @@ const S = {
     S.counts = { ...S.counts, [c.kind]: Math.max(0, (Number(S.counts[c.kind]) || 1) - 1) };
     // After an answer below the top, show the deck's top card.
     S.idx = i > 0 ? 0 : Math.min(S.idx, Math.max(0, S.cards.length - 1));
+    if (!S.cards.length && S.hidden.length) filterDeck('');
     S.direction = i > 0 ? -1 : 1;
     if (!S.cards.length) {
       S.history.loaded = false;
@@ -2672,6 +2698,7 @@ const S = {
   const PICKERS = {
     'compose-cwd': { title: 'Working directory', placeholder: 'Search or type a path', free: true, fallback: 'Home directory', options: [] },
     'compose-session': { title: 'tmux session', placeholder: 'Search sessions', free: false, fallback: 'Daemon default', options: [] },
+    'status-filter': { title: 'Status', placeholder: 'Search statuses', free: false, blank: 'All statuses', fallback: '', options: [] },
     'compose-engine': { title: 'Engine', placeholder: 'Search engines', free: false, fallback: 'Daemon default', options: [pickerOption('omp'), pickerOption('ompsdk'), pickerOption('dsh')] },
     'compose-model': { title: 'Model', placeholder: 'Search or type a selector', free: true, fallback: 'Daemon default', options: [] },
     'compose-thinking': { title: 'Thinking', placeholder: 'Search levels', free: false, fallback: 'Daemon default', options: [] },
@@ -2875,6 +2902,7 @@ const S = {
     }
     if (id === 'plan-executor' && current()?.kind === 'plan') draft(current()).executor = value;
     if (id === 'plan-executor-effort' && current()?.kind === 'plan') draft(current()).executorThinking = value;
+    if (id === 'status-filter') setFilter(value);
     if ($('#picker').open) $('#picker').close();
     if (changed) clearModels(id.replace(/-engine$/, ''));
     else if (/-model$|-executor$/.test(id)) refreshEfforts(sheetOf(id));
@@ -3598,7 +3626,6 @@ const S = {
   function openHistory() {
     const list = $('#history-list');
     list.replaceChildren(el('li', 'muted', 'Loading history…'));
-    renderDone();
     showDialog($('#history'));
     const loadRows = () => historyRows().then((rows) => rows ?? loadRows());
     return loadRows()
@@ -3619,71 +3646,42 @@ const S = {
       );
   }
 
-  // Finished cards still open in the queue lead History. Z closes them all.
-  function renderDone() {
-    $('#history-open').hidden = !S.done.length;
-    $('#done-list').replaceChildren(
-      ...S.done.map((c) =>
-        el(
-          'li',
-          'history-item',
-          el('div', 'h-meta', chip(c.kind), rowStatus({ card: c }), el('span', 'h-source', sourceName(c.source || {}))),
-          h('button', { type: 'button', class: 'h-title done-title', onclick: () => openDone(c.id) }, cardStatus(c).title),
-        ),
-      ),
+  // Finished cards still waiting in the deck. Closing one ends its session when the card is a
+  // finished Fix or Act report. Only the cards this filter shows are closed.
+  function finishedCards() {
+    const asking = new Set(
+      [...S.cards, ...S.hidden].filter((c) => c.kind !== 'info' && c.source?.uri).map((c) => c.source.uri),
     );
-    $('#done-close-all').disabled = !S.done.length;
+    return S.cards.filter(
+      (c) =>
+        c.kind === 'info' &&
+        (Number(c.priority) === 5 ||
+          (['complete', 'complete-pending-verification'].includes(c.status) &&
+            /^Plan into \+ (Fix|Act)\b/.test(c.star?.task || '') &&
+            !c.star?.action &&
+            !asking.has(c.source?.uri))),
+    );
   }
-  // Moves a Done card into the deck, in front of the card on show.
-  function adoptDone(id) {
-    const c = S.done.find((x) => x.id === id);
-    if (!c) return false;
-    const at = Math.min(S.idx, S.cards.length);
-    S.cards.splice(at, 0, c);
-    S.idx = at;
-    S.done = S.done.filter((x) => x.id !== id);
-    S.counts = countsFrom(S.cards);
-    return true;
-  }
-  function openDone(id) {
-    if (!adoptDone(id)) return;
-    const d = $('#history');
-    if (d.open) {
-      d.close();
-      closeDialog(d);
-    }
-    S.linkAnswered = false;
-    render();
-  }
-  // Closes each Done card in order. A card the daemon no longer queues counts as closed.
-  async function closeDone() {
-    if (S.closingDone || !S.done.length) return;
-    S.closingDone = true;
-    const failed = [];
-    let closed = 0;
-    for (const c of S.done.slice()) {
-      const verb = Number(c.priority) === 5 ? 'answer' : 'close',
-        body = verb === 'answer' ? { option: null, text: null } : {};
+  // The cards leave the deck at once. The daemon then closes them one at a time.
+  async function closeFinished() {
+    const cards = finishedCards();
+    if (S.pending || !cards.length) return;
+    const view = snapshot();
+    for (const c of cards) {
       S.inflight.add(c.id);
-      try {
-        await api(`/v1/cards/${enc(c.id)}/${verb}`, body);
-        closed++;
-      } catch (e) {
-        if (e.status !== 404 && e.status !== 409) failed.push(e.message);
-      } finally {
-        S.inflight.delete(c.id);
-        S.done = S.done.filter((x) => x.id !== c.id);
-        S.actionRevision++;
-        updateHeader();
-      }
     }
-    S.closingDone = false;
-    if (failed.length) {
-      const message = `${failed.length} Done ${failed.length === 1 ? 'card' : 'cards'} not closed: ${failed[0]}`;
-      toast(message, true);
-      announce(`Error: ${message}`);
-    } else if (closed) announce(`Closed ${closed} Done ${closed === 1 ? 'card' : 'cards'}`);
-    void refresh();
+    S.cards = S.cards.filter((c) => !cards.includes(c));
+    filterDeck(S.status);
+    S.counts = countsFrom([...S.cards, ...S.hidden]);
+    closeCounts();
+    render(view, `Closing ${cards.length} finished ${cards.length === 1 ? 'card' : 'cards'}`);
+    for (const c of cards)
+      await settle(
+        c,
+        Number(c.priority) === 5
+          ? api(`/v1/cards/${enc(c.id)}/answer`, { option: null, text: null })
+          : api(`/v1/cards/${enc(c.id)}/close`, {}),
+      );
   }
 
   // The context thread: one card's whole story, oldest first.
@@ -3800,7 +3798,7 @@ const S = {
               g: openHistory,
               t: () => row && $('.h-context', row)?.click(),
               r: () => row && $('.h-reload', row)?.click(),
-              Z: closeDone,
+              Z: closeFinished,
             },
             context: { g: () => openContext(S.contextId) },
           }[view.id][e.key] || (e.key === 'q' && (() => view.close()));
@@ -3835,7 +3833,13 @@ const S = {
       });
     if (key === '?') return run(() => showDialog($('#keys')));
     if (key === 'h') return run(openHistory);
-    if (key === 'Z') return run(closeDone);
+    if (key === 'Z') return run(closeFinished);
+    if (key === 'F' && S.cards.length)
+      return run(() => {
+        // A narrow bar keeps the filter in the counts popover, where the picker hangs under it.
+        if (!$('#status-filter').getClientRects().length) countToggle();
+        keyPicker('status-filter');
+      });
     if (key === 'c') return run(openCompose);
     if (key === 'S') return run(openSettings);
     if (key === 'g') return run(retryNow);
@@ -3873,7 +3877,7 @@ const S = {
     }
   });
   document.addEventListener('click', (e) => {
-    if (S.countsExpanded && !e.target.closest?.('#counts, #count-toggle')) closeCounts();
+    if (S.countsExpanded && !e.target.closest?.('#counts, #count-toggle, #picker')) closeCounts();
     if (e.target.closest?.('[data-retry]')) return retryNow();
     const close = e.target.closest?.('[data-close]');
     if (close) {
@@ -3888,7 +3892,7 @@ const S = {
     if (mic) void toggleDictation(mic.dataset.dictate);
   });
   document.addEventListener('focusin', (e) => {
-    if (S.countsExpanded && !e.target.closest?.('#count-toggle, #counts')) closeCounts();
+    if (S.countsExpanded && !e.target.closest?.('#count-toggle, #counts, #picker')) closeCounts();
   });
   // Closing the sheet that holds the field being dictated stops listening and drops the words.
   document.addEventListener(
@@ -3901,7 +3905,7 @@ const S = {
     true,
   );
   $('#btn-history').addEventListener('click', openHistory);
-  $('#done-close-all').addEventListener('click', closeDone);
+  $('#close-finished').addEventListener('click', closeFinished);
   $('#btn-compose').addEventListener('click', openCompose);
   $('#btn-keys').addEventListener('click', () => showDialog($('#keys')));
   if ('serviceWorker' in navigator) {
@@ -4180,12 +4184,8 @@ const S = {
     try {
       cardId = decodeURIComponent(match[1]);
     } catch {}
-    // A linked card in the Done list moves into the deck, in front of the card on show.
-    const doneAt = (S.done || []).findIndex((c) => c.id === cardId);
-    if (doneAt >= 0 && !S.cards.some((c) => c.id === cardId)) {
-      const [card] = S.done.splice(doneAt, 1);
-      S.cards.splice(Math.min(S.idx, S.cards.length), 0, card);
-    }
+    // A linked card the status filter holds back shows, and the filter clears.
+    if (S.hidden.some((c) => c.id === cardId)) filterDeck('');
     const i = S.cards.findIndex((c) => c.id === cardId),
       deferred = (S.deferred || []).find((c) => c.id === cardId);
     if (i < 0) {
