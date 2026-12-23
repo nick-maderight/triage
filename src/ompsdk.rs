@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -739,7 +740,8 @@ fn read_loop(link: &Link, stream: UnixStream) {
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { break };
         if let Ok(message) = serde_json::from_str::<Value>(&line) {
-            link.route(message);
+            // This thread serves every session. A message that panics must not end it.
+            let _ = catch_unwind(AssertUnwindSafe(|| link.route(message)));
         }
     }
     link.open.store(false, Ordering::SeqCst);
@@ -782,12 +784,10 @@ fn permission_option(params: &Value) -> String {
         .to_owned()
 }
 
-/// Whether a schema is the one-field boolean confirm that `acp-agent.ts` writes.
+/// Whether a schema is the bare boolean confirm that `acp-agent.ts` writes. A form field named
+/// `value` carries a title, which makes it a question for the user.
 fn is_confirm(schema: &Value) -> bool {
-    let Some(properties) = schema["properties"].as_object() else {
-        return false;
-    };
-    properties.len() == 1 && properties["value"]["type"] == "boolean"
+    schema["properties"] == json!({"value": {"type": "boolean"}})
 }
 
 /// A distinct id per connection, so ids from a reconnect never match an old reply.
