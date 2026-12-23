@@ -10,8 +10,8 @@
           "api": "anthropic-messages",
           "baseURL": "https://fedora.platypus-wall.ts.net:3425",
           "models": [
-            {"id": "group/planner-ok", "name": "Planner ok (magpie)", "contextWindow": 200000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
-            {"id": "group/planner-top", "name": "Planner top (magpie)", "contextWindow": 200000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/planner-ok", "name": "Planner ok (magpie)", "contextWindow": 300000, "maxTokens": 64000, "compat": {"forceAdaptiveThinking": true}, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
+            {"id": "group/planner-top", "name": "Planner top (magpie)", "contextWindow": 300000, "maxTokens": 64000, "compat": {"forceAdaptiveThinking": true}, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
             {"id": "group/claude-fable-5-2", "name": "Claude Fable 5.2 (magpie)", "contextWindow": 1000000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
             {"id": "group/claude-opus-5-6", "name": "Claude Opus 5.6 (magpie)", "contextWindow": 300000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
             {"id": "group/claude-sonnet-5-6", "name": "Claude Sonnet 5.6 (magpie)", "contextWindow": 1000000, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}},
@@ -25,6 +25,7 @@
           "apiKeyEnv": "MAGPIE_GATEWAY_KEY",
           "api": "openai-completions",
           "baseURL": "https://fedora.platypus-wall.ts.net:3425/v1",
+          "streamIdleTimeoutMs": 90000,
           "models": [
             {"id": "group/execution", "name": "Execution (magpie)", "contextWindow": 200000, "maxTokens": 65536, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "high": "high", "max": "max"}},
             {"id": "group/kimi-k3.1", "name": "Kimi K3.1 (magpie)", "contextWindow": 1048576, "maxTokens": 128000, "input": ["text", "image"], "reasoningEfforts": {"low": "low", "high": "high", "max": "max"}},
@@ -50,5 +51,14 @@
     }
   },
   {"id": "agent-default-model", "config": {"provider": "magpie-execution", "model": "group/execution"}},
-  {"id": "acp", "config": {"provider": "magpie-execution", "model": "group/execution"}}
+  {"id": "acp", "config": {"provider": "magpie-execution", "model": "group/execution"}},
+  {
+    "id": "sandbox-policy",
+    "config": {
+      "mode": {"__jsExpr": "process.env.DSH_PERMISSION_MODE ?? 'workspace-write'"},
+      "workspaceRoot": {"__jsExpr": "process.cwd()"},
+      "additionalWritableRoots": ["/tmp", "/home/magicuser/mail"]
+    }
+  },
+  {"insert": [{"id": "triage-final-report", "name": "./dsh-final-report.mjs"}]}
 ]
