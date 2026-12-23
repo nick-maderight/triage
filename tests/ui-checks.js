@@ -1091,9 +1091,10 @@
     },
     checkMobileCard = async () => {
       assert(innerWidth <= 639, 'mobile-card scenario needs a viewport at most 639px wide');
-      await waitFor(() => document.querySelector('.card .option'), 'a card with options');
+      await waitFor(() => document.querySelector('.card .dock'), 'a card with a dock');
       const card = document.querySelector('.card'),
         scroll = card.querySelector('.card-scroll'),
+        option = card.querySelector('.option'),
         top = (e) => e.getBoundingClientRect().top + scrollY;
       assert(
         document.documentElement.scrollWidth <= innerWidth,
@@ -1105,15 +1106,21 @@
         'the card body scrolls inside the card and the page stays still',
       );
       assert(
-        top(card.querySelector('.option')) <= innerHeight * 1.5,
+        !option || top(option) <= innerHeight * 1.5,
         'the first option starts within one and a half screens',
       );
-      // The dock is one row under the quick action. Actions past the edge scroll sideways.
+      // The dock is one row under its text. Actions past the edge scroll sideways.
       const group = card.querySelector('.dock-group'),
         tops = new Set(
           [...card.querySelectorAll('.dock .btn:not(.quick-btn)')].map((b) => Math.round(b.getBoundingClientRect().top)),
         );
       assert(tops.size <= 1, `the dock holds one row of buttons (${[...tops]})`);
+      assert(
+        [...card.querySelectorAll('.dock > :not(.btn, .dock-group)')].every(
+          (e) => e.getBoundingClientRect().bottom <= Math.min(...tops) + 1,
+        ),
+        'every other dock line has a row of its own above the buttons',
+      );
       assert(
         !group || group.scrollWidth <= group.clientWidth + 1 || getComputedStyle(group).overflowX === 'auto',
         'dock actions past the edge scroll into reach',

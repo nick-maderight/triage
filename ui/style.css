@@ -2157,12 +2157,16 @@ dialog.picker::backdrop {
     align-items: center;
     column-gap: 8px;
   }
-  /* The dock wraps. The quick row takes the first line. The primary action stays at the
-     right of the second, and the others scroll sideways beside it. */
+  /* The dock wraps. Each line of text takes a row of its own above the buttons. The primary action
+     stays at the right of the button row, and the others scroll sideways beside it. */
   .dock {
     flex-wrap: wrap;
     padding: 6px 8px max(6px, env(safe-area-inset-bottom));
     border-radius: 0;
+  }
+  .dock > :not(.btn, .dock-group) {
+    flex-basis: 100%;
+    max-width: none;
   }
   .dock .hint {
     display: none;
