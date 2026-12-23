@@ -191,6 +191,21 @@
                    triage-api-client-sha))
     (should-not triage-queue-client-stale)))
 
+(ert-deftest triage-daemon-test-quick-action-body-reaches-the-daemon ()
+  "A quick action on a card with no omp session sends a body the daemon reads.
+The daemon answers 422 to a body it cannot read and 404 to a card it lacks."
+  (triage-test-with-daemon
+    (let* ((card '((id . "el-quick") (kind . "finding")
+                   (options . (((label . "Investigate") (recommended . t)
+                                (direction . "Diagnose the run and ship the fix."))
+                               ((label . "Acknowledge"))))))
+           (err (should-error
+                 (triage-api-request-sync
+                  'post (triage-api-card-path "el-missing" "answer")
+                  :body (plist-get (triage-card-quick card) :body))
+                 :type 'triage-api-error)))
+      (should (eql (cadr err) 404)))))
+
 (ert-deftest triage-daemon-test-stream-refresh ()
   "An SSE queue event refreshes the queue with no manual refresh."
   (triage-test-with-daemon
