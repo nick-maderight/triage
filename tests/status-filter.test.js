@@ -6,7 +6,7 @@ const test = require('node:test');
 
 const source = readFileSync(join(__dirname, '..', 'ui', 'app.js'), 'utf8');
 const functionSource = (name) => {
-  const found = source.match(new RegExp(`^  function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^  \\}`, 'm'))?.[0];
+  const found = source.match(new RegExp(`^  (?:async )?function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^  \\}`, 'm'))?.[0];
   assert.ok(found, `app.js defines ${name}`);
   return found;
 };
@@ -18,7 +18,7 @@ const comparatorStart = source.indexOf('  const byPriority ='),
 const labelsStart = source.indexOf('  const STATUS_LABELS'),
   statusSource = source.slice(labelsStart, source.indexOf('  // A recorded record-only answer', labelsStart));
 
-// Runs applyQueue, filterDeck and the status helpers on a fresh state.
+// Runs applyQueue, filterDeck, finishedCards, closeFinished and the status helpers on a fresh state.
 function queueHarness({ cards = [], idx = 0 } = {}) {
   const state = {
       cards,
@@ -38,11 +38,18 @@ function queueHarness({ cards = [], idx = 0 } = {}) {
       direction: 1,
       actionRevision: 0,
     },
+    requests = [],
     context = vm.createContext({
       S: state,
       snapshot: () => ({}),
       byPriority,
       countsFrom: () => ({}),
+      closeCounts: () => {},
+      settle: async (card, request) => {
+        requests.push([card.id, request]);
+      },
+      api: (path, body) => ({ path, body }),
+      enc: encodeURIComponent,
       titleOf: (card) => card.title,
       $: () => ({ classList: { add() {} } }),
       render: () => {
@@ -56,13 +63,17 @@ function queueHarness({ cards = [], idx = 0 } = {}) {
     });
   vm.runInContext(
     `${statusSource}\n${functionSource('applyQueue')}\n${functionSource('filterDeck')}\n` +
-      'globalThis.applyQueue = applyQueue; globalThis.filterDeck = filterDeck;',
+      `${functionSource('finishedCards')}\n${functionSource('closeFinished')}\n` +
+      'Object.assign(globalThis, { applyQueue, filterDeck, finishedCards, closeFinished });',
     context,
   );
   return {
     state,
+    requests,
     update: (incoming) => context.applyQueue({ cards: incoming, version: 2 }),
     filter: (status) => context.filterDeck(status),
+    finished: () => Array.from(context.finishedCards()),
+    close: () => context.closeFinished(),
   };
 }
 
@@ -145,4 +156,49 @@ test('a filter on a status no card has deals every card', () => {
   assert.equal(state.status, '');
   assert.deepEqual(ids(state.cards).sort(), ['a', 'b']);
   assert.deepEqual(ids(state.hidden), []);
+});
+
+test('closeFinished acknowledges a Reading list card and closes a finished report', async () => {
+  const harness = queueHarness({
+    cards: [info('rl', { priority: 5 }), report('r1', 'Plan into + Fix: a')],
+  });
+
+  await harness.close();
+
+  assert.deepEqual(
+    harness.requests.map(([id, request]) => [id, request.path, JSON.stringify(request.body)]),
+    [
+      ['rl', '/v1/cards/rl/answer', '{"option":null,"text":null}'],
+      ['r1', '/v1/cards/r1/close', '{}'],
+    ],
+  );
+  assert.deepEqual(ids(harness.state.cards), []);
+});
+
+test('closeFinished leaves a finished card the filter holds back', async () => {
+  const harness = queueHarness();
+  harness.update([info('rl', { priority: 5 }), report('r1', 'Plan into + Fix: a')]);
+  harness.filter('Notice');
+
+  await harness.close();
+
+  assert.deepEqual(
+    harness.requests.map(([id]) => id),
+    ['rl'],
+  );
+  assert.deepEqual(ids(harness.state.cards), ['r1']);
+  assert.deepEqual(ids(harness.state.hidden), []);
+});
+
+test('a finished report is not finished while its session asks a question', () => {
+  const harness = queueHarness();
+  harness.update([
+    report('r1', 'Plan into + Fix: a'),
+    info('q1', { kind: 'ask', source: { uri: 'ompsdk://session/r1' } }),
+  ]);
+
+  assert.deepEqual(
+    harness.finished().map((card) => card.id),
+    [],
+  );
 });
