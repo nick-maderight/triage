@@ -2817,6 +2817,50 @@ mod tests {
     }
 
     #[test]
+    fn every_omp_control_takes_an_answer() {
+        let html = "<form>\
+            <fieldset><legend>Price</legend><label><input type='radio' name='price' value='950'> 950</label><label><input type='radio' name='price' value='1200' checked> 1200</label></fieldset>\
+            <fieldset><legend>Extras</legend><label><input type='checkbox' name='extra' value='r'> Renata</label><label><input type='checkbox' name='extra' value='g' disabled> Gone</label><label><input type='checkbox' name='extra' value='m' checked> Megan</label></fieldset>\
+            <label><input type='checkbox' name='rush'> Rush</label>\
+            <label>Tier <select name='tier'><option>Basic</option><option>Pro</option></select></label>\
+            <label>Days <select name='days' multiple><option>Mon</option><option selected>Tue</option></select></label>\
+            <label>Size <input type='number' name='size'></label>\
+            <label>Notes <textarea name='notes'></textarea></label>\
+            <label>Loose <input type='text'></label>\
+            <label>Closed <select name='closed'><option disabled>None</option></select></label>\
+            </form>";
+        let (questions, form) = parse_html_ask(html).unwrap();
+        assert_eq!((questions.len(), form.controls.len()), (9, 9));
+        for (question, control) in questions.iter().zip(&form.controls) {
+            assert!(!question.options.is_empty() || control.allows_other(), "no answer for {question:?}");
+        }
+        assert_eq!(form.controls[0], HtmlControl::Radio { enabled: 2, leave_unselected: false, other: true, start: 1 });
+        assert_eq!(option_labels(&questions[1]), ["Renata", "Megan"]);
+        assert!(questions[1].multi && questions[1].checked == [1]);
+        assert!(questions[4].multi && questions[4].checked == [1]);
+        for hidden_from_the_form in &questions[7..] {
+            assert_eq!(option_labels(hidden_from_the_form), ["Leave unselected"]);
+        }
+    }
+
+    #[test]
+    fn booldeck_cards_become_questions_with_their_own_sides() {
+        let html = "<form><p>Two findings wait.</p><booldeck yes='Fix' no='Ignore'>\
+            <card name='n_plus_one'><p>N+1 queries in /orders</p><pre>SELECT 1</pre></card>\
+            <card name='badge' yes='Ship'><img src='badge.png' alt='Badge after logout'></card>\
+            </booldeck></form>";
+        let (questions, form) = parse_html_ask(html).unwrap();
+        let ids: Vec<&str> = questions.iter().map(|question| question.id.as_str()).collect();
+        assert_eq!(ids, ["n_plus_one", "badge"]);
+        assert_eq!(questions[0].question, "N+1 queries in /orders");
+        assert_eq!(questions[0].context, "Two findings wait.\n\n```\nSELECT 1\n```");
+        assert_eq!(option_labels(&questions[0]), ["Fix", "Ignore", "Skip"]);
+        assert_eq!(questions[1].question, "Badge after logout");
+        assert_eq!(option_labels(&questions[1]), ["Ship", "Ignore", "Skip"]);
+        assert_eq!(form.controls, [HtmlControl::Words { other: false }, HtmlControl::Words { other: false }]);
+    }
+
+    #[test]
     fn html_without_named_controls_makes_no_form() {
         assert!(parse_html_ask("<form><p>Nothing to answer.</p></form>").is_none());
         assert!(parse_html_ask("<form><input type='hidden' name='token' value='x'><button>Go</button></form>").is_none());
