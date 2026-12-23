@@ -1475,6 +1475,7 @@ fn finding_questions_are_optional_and_malformed_ones_make_no_card() {
     for questions in [
         serde_json::json!("not a list"),
         serde_json::json!([{"label": 3, "question": "Label is not text"}]),
+        serde_json::json!([{"label": "Parts", "question": "Which parts?", "multi": true, "options": [{"label": "A"}]}]),
     ] {
         let data = serde_json::json!({"title": "Broken", "questions": questions});
         assert!(

@@ -1816,6 +1816,128 @@ fn html_checkbox_group_is_answered_in_words() {
     );
 }
 
+const HTML_PRICE_FORM: &str = "<form><fieldset><legend>Price</legend><label><input type='radio' name='price' value='950'> 950</label><label><input type='radio' name='price' value='1200' checked> 1200</label></fieldset></form>";
+
+#[cfg(unix)]
+#[test]
+fn html_radio_moves_from_its_preselected_row_to_the_picked_one() {
+    if let Some(root) = child_root("html_radio_moves_from_its_preselected_row_to_the_picked_one") {
+        write_html_screens(&root, &[("0", include_str!("../../tests/fixtures/ask_dialog.txt"))]);
+        let (db, _, card) = queue_html_ask(&root, HTML_PRICE_FORM);
+        answer(&db, &card, &answer_req(0, None), &Launch::default(), None).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("tmux-keys.log")).unwrap(),
+            concat!(
+                "send-keys -t %12 Down\n",
+                "send-keys -t %12 BTab\n",
+                "send-keys -t %12 Up\n",
+                "send-keys -t %12 Enter\n",
+                "send-keys -t %12 Enter\n",
+            )
+        );
+        assert_eq!(current_swipe(&db, &card.id).option, Some(0));
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "html_radio_moves_from_its_preselected_row_to_the_picked_one",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn folded_ask_is_answered_in_words() {
+    if let Some(root) = child_root("folded_ask_is_answered_in_words") {
+        let composer = include_str!("../../tests/fixtures/ask_dialog_folded.txt");
+        let folded = composer.replace("↑ answer the questions above, or type here to skip them", "");
+        write_composer_screens(&root, &[(0, &folded, 1), (1, composer, 6)], 3);
+        let (db, _, card) = queue_html_ask(&root, HTML_PRICE_FORM);
+        answer(&db, &card, &answer_req(0, None), &Launch::default(), None).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("tmux-keys.log")).unwrap(),
+            concat!(
+                "send-keys -t %12 Escape\n",
+                "send-keys -t %12 -l -- \x1b[200~\"Price\" was answered with: 950\x1b[201~\n",
+                "send-keys -t %12 Enter\n",
+            )
+        );
+        assert_eq!(current_swipe(&db, &card.id).action, "done");
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child("folded_ask_is_answered_in_words", scratch.path(), Some(scratch.path()), Some(&bin));
+}
+
+#[cfg(unix)]
+#[test]
+fn answer_in_words_leaves_a_composer_draft_alone() {
+    if let Some(root) = child_root("answer_in_words_leaves_a_composer_draft_alone") {
+        let drafted = CHECKBOX_DIALOG.replace("↑ answer the questions above, or type here to skip them", "half a thought");
+        write_composer_screens(&root, &[(0, &drafted, COMPOSER_ROW)], 9);
+        let (db, _, card) = queue_html_ask(&root, HTML_CHECKBOX_FORM);
+        let request = AnswerReq {
+            answers: vec![
+                events::Answer { options: vec![1], ..events::Answer::default() },
+                events::Answer { option: Some(0), ..events::Answer::default() },
+            ],
+            ..AnswerReq::default()
+        };
+        let error = answer(&db, &card, &request, &Launch::default(), None).unwrap_err();
+        assert_eq!(error, "editor is not empty");
+        assert!(!root.join("tmux-keys.log").exists());
+        assert!(db.card(&card.id).unwrap().unwrap().1.is_none());
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "answer_in_words_leaves_a_composer_draft_alone",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+// omp opens a menu on a paste of 100 lines, and the closing Enter would answer that menu.
+#[cfg(unix)]
+#[test]
+fn long_answer_in_words_is_pasted_in_parts() {
+    if let Some(root) = child_root("long_answer_in_words_is_pasted_in_parts") {
+        write_composer_screens(&root, &[(0, &focused_checkbox_dialog(), 3), (1, CHECKBOX_DIALOG, COMPOSER_ROW)], 4);
+        let (db, _, card) = queue_html_ask(&root, HTML_CHECKBOX_FORM);
+        let request = AnswerReq {
+            answers: vec![
+                events::Answer { text: Some(vec!["line"; 120].join("\n")), ..events::Answer::default() },
+                events::Answer { option: Some(0), ..events::Answer::default() },
+            ],
+            ..AnswerReq::default()
+        };
+        answer(&db, &card, &request, &Launch::default(), None).unwrap();
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap();
+        let pastes: Vec<usize> =
+            keys.split("\x1b[200~").skip(1).map(|paste| paste.matches('\r').count()).collect();
+        assert!(pastes.iter().sum::<usize>() == 120 && pastes.iter().all(|lines| *lines < 99), "{pastes:?}");
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "long_answer_in_words_is_pasted_in_parts",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn html_ask_questions_show_their_own_context() {
@@ -8691,6 +8813,8 @@ fn fake_ompsdk_serve(stream: UnixStream, connection: usize, state: &FakeState) {
                 let asked = match fake_scenario(text) {
                     "ask" => Some(("ask-1", "Which colour?", ask_schema())),
                     "form" => Some(("form-1", "Fill in the form", form_schema())),
+                    "boxes" => Some(("boxes-1", "Fill in the form", boxes_schema())),
+                    "deck" => Some(("deck-1", "Fill in the form", deck_schema())),
                     "confirm" => Some((
                         "confirm-1",
                         "Keep it?",
@@ -8831,6 +8955,23 @@ fn form_schema() -> Value {
 
 /// The HTML omp asked with, which the session transcript carries for the same questions.
 const OMPSDK_FORM_HTML: &str = "<form><p>Two profile edits wait.</p><fieldset><legend>Apply the headline change?</legend><pre>OLD: Old\nNEW: New</pre><label><input type='radio' name='apply' value='yes' checked> Yes, apply it</label><label><input type='radio' name='apply' value='no'> No</label></fieldset><fieldset><legend>Live profile</legend><p>It also updates the live page.</p><label><input type='radio' name='live' value='update' checked> Update it now</label><label><input type='radio' name='live' value='leave'> Leave it</label></fieldset></form>";
+
+/// A checkbox group and a lone checkbox, as `acp-agent.ts` writes them.
+fn boxes_schema() -> Value {
+    json!({"type": "object", "properties": {
+        "notify": {"type": "boolean", "title": "Email the team", "default": true},
+        "parts": {"type": "array", "title": "Which parts?", "default": ["search"], "items": {"anyOf": [
+            {"const": "billing", "title": "Billing"}, {"const": "search", "title": "Search"}, {"const": "export", "title": "Export"}]}},
+        "parts__other": {"type": "string", "title": "Which parts? — Other"},
+    }})
+}
+
+/// A one-card booldeck. Its only property is a boolean with no default.
+fn deck_schema() -> Value {
+    json!({"type": "object", "properties": {"stale_badge": {"type": "boolean", "title": "Badge count lags after logout"}}})
+}
+
+const OMPSDK_DECK_HTML: &str = "<form><booldeck yes='Ship' no='Hold'><card name='stale_badge'><p>Badge count lags after logout</p></card></booldeck></form>";
 
 /// The scenario a prompt names is the word after `SCENARIO`, which a brief heading or brief file name carries. A handoff or recheck prompt carries the brief's path and names no scenario. It plans nothing.
 fn fake_scenario(text: &str) -> &str {
@@ -9136,6 +9277,74 @@ fn ompsdk_form_ask_child() {
         accepted["result"],
         json!({"action": "accept", "content": {"apply": "no", "live": "leave"}})
     );
+}
+
+#[test]
+fn ompsdk_checkbox_answers_go_back_as_a_list_and_a_boolean() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(scratch.path(), "brief.md", "SCENARIO boxes");
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, Start::Goal, None, "Ask it").unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("ask:ompsdk:sid-1:boxes-1").unwrap().is_some()
+    });
+    let (card, _) = db.card("ask:ompsdk:sid-1:boxes-1").unwrap().unwrap();
+    let ticked: Vec<bool> = card.questions[1].options.iter().map(|option| option.recommended).collect();
+    assert!(!card.questions[0].multi && card.questions[1].multi);
+    assert_eq!(ticked, [false, true, false]);
+    let answer = AnswerReq {
+        answers: vec![
+            events::Answer { option: Some(1), ..events::Answer::default() },
+            events::Answer { options: vec![0, 2], text: Some("Login".to_owned()), ..events::Answer::default() },
+        ],
+        ..AnswerReq::default()
+    };
+    ompsdk_track::answer_ask(&db, &card, "sid-1", &answer, &launch).unwrap();
+    let accepted = wait_for(&fake, |m| m["id"] == "boxes-1" && m.get("result").is_some());
+    assert_eq!(
+        accepted["result"],
+        json!({"action": "accept", "content": {"notify": false, "parts": ["billing", "export"], "parts__other": "Login"}})
+    );
+}
+
+#[test]
+fn ompsdk_one_card_booldeck_gets_a_card_and_skip_leaves_it_out() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child("ompsdk_one_card_booldeck_child", scratch.path(), Some(&scratch.path().join("home")), None);
+}
+
+#[test]
+fn ompsdk_one_card_booldeck_child() {
+    let Some(root) = child_root("ompsdk_one_card_booldeck_child") else {
+        return;
+    };
+    write_ompsdk_transcript(
+        &root.join("home"),
+        &[json!({"type": "message", "id": "call-deck", "message": {
+            "role": "assistant", "stopReason": "toolUse",
+            "content": [{"type": "toolCall", "id": "call-deck", "name": "ask",
+                         "arguments": {"html": OMPSDK_DECK_HTML}}]}})],
+    );
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO deck");
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, Start::Goal, None, "Ask it").unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("ask:ompsdk:sid-1:deck-1").unwrap().is_some()
+    });
+    let (card, _) = db.card("ask:ompsdk:sid-1:deck-1").unwrap().unwrap();
+    let labels: Vec<&str> = card.options.iter().map(|option| option.label.as_str()).collect();
+    assert_eq!(labels, ["Ship", "Hold", "Skip"]);
+    ompsdk_track::answer_ask(&db, &card, "sid-1", &answer_req(2, None), &launch).unwrap();
+    let accepted = wait_for(&fake, |m| m["id"] == "deck-1" && m.get("result").is_some());
+    assert_eq!(accepted["result"], json!({"action": "accept", "content": {}}));
 }
 
 #[test]

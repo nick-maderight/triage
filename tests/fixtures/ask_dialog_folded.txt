@@ -1,0 +1,9 @@
+ 2026-12-22 16:56:56  Δ 5.9s  ⤵ 25K  ⤴ 189  ⏱ 3.4s  ⚡ 42.1/s
+Ask · 2 of 2 answered hidden: Extras (+1 more) · Alt+H/⏎ show · ⎋ composer      
+
+  ⎋ Working…
+
+────────────────────────────────────────────────────────────────────────────────
+                        ↑ answer the questions above, or type here to skip them
+────────────────────────────────────────────────────────────────────────────────
+ ⬢ Execution (magpie) · ⟳ low ▌ 🗑 askprobe/cwd                   🪙 26K ▌ $0.23

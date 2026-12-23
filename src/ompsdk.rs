@@ -938,6 +938,8 @@ mod tests {
         assert!(is_confirm(&json!({"properties": {"value": {"type": "boolean"}}})));
         assert!(!is_confirm(&json!({"properties": {"value": {"type": "string"}}})));
         assert!(!is_confirm(&json!({"properties": {"value": {"type": "boolean"}, "q0": {}}})));
+        assert!(!is_confirm(&json!({"properties": {"stale_badge": {"type": "boolean"}}})));
+        assert!(!is_confirm(&json!({"properties": {"value": {"type": "boolean", "title": "Ship it?"}}})));
     }
 
     #[test]

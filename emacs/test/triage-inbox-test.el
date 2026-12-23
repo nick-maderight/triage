@@ -437,6 +437,44 @@ The edit goes out as the answer's `draft', apart from Your text."
                               (draft . "Hello Pat, edited by Nick.")))))))
       (kill-buffer deck))))
 
+(ert-deftest triage-inbox-test-digits-tick-rows-and-ret-sends-them ()
+  "On a multi-select question a digit ticks a row and RET answers with the ticks.
+The rows start from the recommended ones, and a question can go out with
+none ticked."
+  (let* ((card '((id . "ask-1") (kind . "ask") (title . "Extras")
+                 (questions . (((label . "Extras") (question . "Which extras?") (multi . t)
+                                (options . (((label . "Renata") (recommended . t))
+                                            ((label . "Megan"))
+                                            ((label . "Prints")))))
+                               ((label . "Days") (question . "Which days?") (multi . t)
+                                (options . (((label . "Mon")) ((label . "Tue")))))))))
+         (triage-queue-cards (list card))
+         (triage-queue-shown-id nil)
+         (triage-queue--inflight (make-hash-table :test #'equal))
+         (triage-queue--drafts (make-hash-table :test #'equal))
+         (triage-queue--checked (make-hash-table :test #'equal))
+         (triage-queue--advance nil)
+         (triage-queue--remote-until 0.0)
+         (triage-queue-update-hook nil)
+         (posted nil))
+    (with-temp-buffer
+      (triage-inbox-mode)
+      (setq triage-inbox--shown-card card
+            triage-inbox--shown-id "ask-1")
+      (cl-letf (((symbol-function 'triage-api-request)
+                 (lambda (_method path &rest args)
+                   (push (cons path (plist-get args :body)) posted)))
+                ((symbol-function 'triage-inbox--render) #'ignore))
+        (dolist (row '(2 0 1)) (triage-inbox--pick card row))
+        (triage-inbox--primary card)
+        (triage-inbox--primary card)
+        (should-not posted)
+        (triage-inbox--primary card)
+        (should (equal posted
+                       '(("/v1/cards/ask-1/answer"
+                          (answers . [((options . [1 2])) ((options . []))])
+                          (note . :null)))))))))
+
 (ert-deftest triage-inbox-test-edit-of-a-card-that-left-the-queue-is-kept ()
   "An edit whose card left the queue stays in its buffer, or on the kill ring."
   (let* ((card triage-inbox-test--draft-card)
