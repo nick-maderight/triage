@@ -1906,6 +1906,9 @@ dialog.picker::backdrop {
   overflow: hidden;
   max-height: 4.8em;
 }
+#context .block.clamp:not(.open) .block-content > .md * {
+  margin-block: 0;
+}
 
 /* keys sheet */
 .keys {
@@ -2107,6 +2110,10 @@ dialog.picker::backdrop {
     /* The clamped preview shows exactly three lines of any Markdown. */
     max-height: 4.5em;
   }
+  /* Gaps between paragraphs would push the third line past the edge and cut it in half. */
+  .block.clamp:not(.open) .block-content > .md * {
+    margin-block: 0;
+  }
   /* Show more and Copy sit on the section's heading row instead of taking rows of their own. */
   .block.clamp > .more {
     position: absolute;
@@ -2169,7 +2176,6 @@ dialog.picker::backdrop {
     flex: 1 1 0;
     flex-wrap: nowrap;
     justify-content: flex-start;
-    gap: 0;
     margin: 0;
     padding-right: 8px;
     overflow-x: auto;

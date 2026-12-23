@@ -1118,6 +1118,22 @@
         !group || group.scrollWidth <= group.clientWidth + 1 || getComputedStyle(group).overflowX === 'auto',
         'dock actions past the edge scroll into reach',
       );
+      const verbs = [...card.querySelectorAll('.dock-group .btn')].filter(visible).map((b) => b.getBoundingClientRect());
+      assert(
+        verbs.every((b, i) => !i || b.left - verbs[i - 1].right >= 4),
+        'the dock buttons stand apart',
+      );
+      const cut = [...card.querySelectorAll('.block.clamp:not(.open) .block-content > .md')].filter((md) => {
+        const edge = md.getBoundingClientRect().bottom,
+          texts = document.createTreeWalker(md, NodeFilter.SHOW_TEXT),
+          range = document.createRange();
+        while (texts.nextNode()) {
+          range.selectNodeContents(texts.currentNode);
+          if ([...range.getClientRects()].some((r) => r.top < edge - 2 && r.bottom > edge + 2)) return true;
+        }
+        return false;
+      });
+      assert(!cut.length, 'a folded section ends on a whole line');
       if (innerHeight >= 700)
         assert(
           scroll.clientHeight >= innerHeight * 0.6,
