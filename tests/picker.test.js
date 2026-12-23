@@ -85,6 +85,29 @@ test('a strict field never offers typed text', () => {
   assert.equal(high.active, 0);
 });
 
+test('a picker with its own blank choice names it in the list and on the field', () => {
+  const labels = (blank) => {
+    const cfg = { free: false, blank, fallback: '', options: [pickerOption('Reply')] },
+      field = {
+        toggleAttribute() {},
+        replaceChildren: (content) => {
+          field.text = content;
+        },
+      },
+      picker = vm.createContext({
+        PICKERS: { 'status-filter': cfg },
+        el: (tag, name, content) => content,
+        pickerContent: (row) => row.label,
+        showQuick() {},
+      });
+    vm.runInContext(`${functionSource('setPickerValue')}\nglobalThis.setPickerValue = setPickerValue;`, picker);
+    picker.setPickerValue('status-filter', '', field);
+    return [plain(pickerRows(cfg, '', '').rows)[0].label, field.text];
+  };
+  assert.deepEqual(labels('All statuses'), ['All statuses', 'All statuses']);
+  assert.deepEqual(labels(undefined), ['Default', 'Default']);
+});
+
 const effortContext = vm.createContext({});
 vm.runInContext(
   `${functionSource('effortRow')}\n${functionSource('effortLevels')}\nObject.assign(globalThis, { effortRow, effortLevels });`,

@@ -2717,7 +2717,7 @@ const S = {
   function pickerOption(value, label = value, hint = null) {
     return { value, label, hint, search: `${label} ${value}`.toLowerCase() };
   }
-  // Rows for a query. An empty query lists Default first, a free field offers typed text as a
+  // Rows for a query. An empty query lists the blank choice first, a free field offers typed text as a
   // Use row, and then come the options holding every query word, in catalog order. An exact
   // match, or else the first match, starts active ahead of the Use row, so Enter picks from the
   // list unless nothing matches.
@@ -2727,7 +2727,7 @@ const S = {
       matches = cfg.options.filter((option) => words.every((word) => option.search.includes(word))),
       exact = matches.findIndex((option) => option.value === q),
       rows = [];
-    if (!q) rows.push({ value: '', label: 'Default', hint: cfg.fallback });
+    if (!q) rows.push({ value: '', label: cfg.blank || 'Default', hint: cfg.fallback });
     else if (cfg.free && exact < 0) rows.push({ value: q, label: `Use “${q}”`, hint: null });
     rows.push(...matches);
     const lead = rows.length - matches.length,
@@ -2750,7 +2750,7 @@ const S = {
     const cfg = PICKERS[id],
       row = value
         ? cfg.options.find((option) => option.value === value) || { label: value, hint: null }
-        : { label: 'Default', hint: cfg.fallback };
+        : { label: cfg.blank || 'Default', hint: cfg.fallback };
     field.value = value;
     field.toggleAttribute('data-default', !value);
     field.replaceChildren(el('span', 'picker-value', pickerContent(row)));
