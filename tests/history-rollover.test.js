@@ -45,7 +45,6 @@ function makeHistoryHarness(now) {
       initialized: true,
       historyPromise: null,
       historyPromiseDate: null,
-      done: [],
       history: { loading: false, loaded: false, dayStart: null, error: null, today: 0, lastAt: null },
     },
     requests = [],

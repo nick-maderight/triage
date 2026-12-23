@@ -78,7 +78,8 @@ A plist with :today (the count), :last-at (milliseconds), :error,
     (keymap-set map "?" #'triage-inbox-menu)
     (keymap-set map "q" #'quit-window)
     (keymap-set map "<remap> <mwheel-scroll>" #'triage-inbox-wheel)
-    (keymap-set map "Z" #'triage-inbox-close-done)
+    (keymap-set map "F" #'triage-inbox-filter)
+    (keymap-set map "Z" #'triage-inbox-close-finished)
     map)
   "Keymap for `triage-inbox-mode'.
 Every card key comes from `triage-card-actions', so the keys match the table.")
@@ -174,10 +175,16 @@ Signal a `user-error' when CARD is no longer in the queue."
                                 :key (lambda (card) (alist-get 'id card))
                                 :test #'equal)))
          (idx old-idx)
+         (hidden-old (and old-id
+                          (cl-find old-id triage-queue-hidden
+                                   :key (lambda (card) (alist-get 'id card))
+                                   :test #'equal)))
          (remote-title nil))
     (cond
      (pos
       (setq idx pos))
+     (hidden-old
+      (setq idx 0))
      ((and old-id (gethash old-id triage-queue--inflight))
       ;; Our own action removed the card, so the next card takes its place.
       nil)
@@ -531,12 +538,14 @@ goes next and the age goes last."
   (let* ((cards triage-queue-cards)
          (count (length cards))
          (idx (max 0 (min triage-inbox--idx (1- count))))
-         (counts (format "ask %d · plan %d · finding %d · info %d · done %d"
+         (filter (and triage-queue-status
+                      (format "%s %d/%d" triage-queue-status count
+                              (+ count (length triage-queue-hidden)))))
+         (counts (format "ask %d · plan %d · finding %d · info %d"
                          (alist-get 'ask triage-queue-counts 0)
                          (alist-get 'plan triage-queue-counts 0)
                          (alist-get 'finding triage-queue-counts 0)
-                         (alist-get 'info triage-queue-counts 0)
-                         (length triage-queue-done)))
+                         (alist-get 'info triage-queue-counts 0)))
          (connection (pcase triage-queue-connection
                        ('connected "Connected")
                        ('reconnecting "Reconnecting")
@@ -548,9 +557,11 @@ goes next and the age goes last."
                                 (round (* 1000 (float-time)))))))
          (parts (if (null cards)
                     (list counts connection)
-                  (list (format "%d of %d" (1+ idx) count)
-                        (triage-inbox--rail cards idx)
-                        waiting counts connection "? keys")))
+                  (cl-remove nil
+                             (list (format "%d of %d" (1+ idx) count)
+                                   filter
+                                   (triage-inbox--rail cards idx)
+                                   waiting counts connection "? keys"))))
          ;; The header starts at the text column and may run into the right margin.
          (room (+ (window-body-width) (or (cdr (window-margins)) 0))))
     (dolist (part (list counts "? keys" waiting))
@@ -1047,12 +1058,34 @@ The choices come from the engine's catalog."
      :else (lambda (_status text)
              (message "%s" (propertize text 'face 'error))))))
 
-(defun triage-inbox-close-done ()
-  "Close every card in the Done list, one request at a time."
+(defun triage-inbox-close-finished ()
+  "Close the finished cards on show, one request at a time."
   (interactive)
-  (if triage-queue-done
-      (triage-queue-close-done)
-    (user-error "The Done list is empty")))
+  (if (triage-queue-finished)
+      (triage-queue-close-finished)
+    (user-error "No finished cards on show")))
+
+(defun triage-inbox-filter (status)
+  "Show only the cards with STATUS, a label present in the queue.
+With no STATUS, show every card."
+  (interactive
+   (let ((cards (append triage-queue-cards triage-queue-hidden)))
+     (unless cards
+       (user-error "No cards to filter"))
+     (let ((counts (make-hash-table :test #'equal)))
+       (dolist (card cards)
+         (let ((label (plist-get (triage-card-status card) :label)))
+           (puthash label (1+ (gethash label counts 0)) counts)))
+       (let* ((labels (hash-table-keys counts))
+              (completion-extra-properties
+               (list :annotation-function
+                     (lambda (label)
+                       (unless (equal label "All statuses")
+                         (format " (%d)" (gethash label counts 0))))))
+              (choice (completing-read "Status: " (cons "All statuses" labels) nil t)))
+         (list (unless (equal choice "All statuses") choice))))))
+  (triage-queue--filter status)
+  (run-hooks 'triage-queue-update-hook))
 
 (defun triage-inbox-refresh ()
   "Retry the queue stream now and refresh the deck."
@@ -1117,8 +1150,10 @@ The choices come from the engine's catalog."
    ("k" "Previous card" triage-inbox-previous)
    ("g" "Refresh" triage-inbox-refresh)
    ("h" "History" triage-history)
-   ("Z" "Close finished cards" triage-inbox-close-done
-    :inapt-if-not (lambda () triage-queue-done))
+   ("F" "Filter by status" triage-inbox-filter
+    :inapt-if-not (lambda () triage-queue-cards))
+   ("Z" "Close finished cards" triage-inbox-close-finished
+    :inapt-if-not (lambda () (triage-queue-finished)))
    ("c" "New session" triage-new-session)
    ("S" "Settings" triage-settings)
    ("q" "Quit" quit-window)]])

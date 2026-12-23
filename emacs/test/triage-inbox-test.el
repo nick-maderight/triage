@@ -67,9 +67,10 @@
                  '("p3-1" "p3-2" "p3-3" "p3-4" "urgent" "p3-5" "p3-6"))))
 
 (defun triage-inbox-test--queue (cards)
-  "Apply CARDS as one queue response and return the deck and Done ids."
+  "Apply CARDS as one queue response and return the deck and hidden ids."
   (let* ((triage-queue-cards nil)
-         (triage-queue-done nil)
+         (triage-queue-hidden nil)
+         (triage-queue-status nil)
          (triage-queue-shown-id nil)
          (triage-queue--inflight (make-hash-table :test #'equal))
          (triage-queue--drafts (make-hash-table :test #'equal))
@@ -78,7 +79,7 @@
          triage-queue-unreachable-since)
     (triage-queue--apply `((cards . ,cards)))
     (list (mapcar (lambda (card) (alist-get 'id card)) triage-queue-cards)
-          (mapcar (lambda (card) (alist-get 'id card)) triage-queue-done))))
+          (mapcar (lambda (card) (alist-get 'id card)) triage-queue-hidden))))
 
 (defun triage-inbox-test--report (id task status &optional action)
   "Return an info card with ID, Star TASK and STATUS, and ACTION when given."
@@ -87,18 +88,18 @@
     (source . ((uri . ,(format "ompsdk://session/%s" id))))
     (star . ((task . ,task) (action . ,action)))))
 
-(ert-deftest triage-inbox-test-reading-list-card-moves-to-done ()
-  "A priority 5 card leaves the deck for the Done list."
+(ert-deftest triage-inbox-test-reading-list-card-stays-in-deck ()
+  "A priority 5 card stays in the deck with the other cards."
   (should (equal (triage-inbox-test--queue
                   `(((id . "rl") (kind . "info") (priority . 5) (created_ms . 1))
                     ((id . "p3") (kind . "info") (priority . 3) (created_ms . 2))))
-                 '(("p3") ("rl")))))
+                 '(("p3" "rl") ()))))
 
-(ert-deftest triage-inbox-test-finished-fix-report-moves-to-done ()
-  "A complete Plan into + Fix report with no open step leaves the deck."
+(ert-deftest triage-inbox-test-finished-fix-report-stays-in-deck ()
+  "A complete Plan into + Fix report with no open step stays in the deck."
   (should (equal (triage-inbox-test--queue
                   (list (triage-inbox-test--report "r1" "Plan into + Fix: a" "complete")))
-                 '(() ("r1")))))
+                 '(("r1") ()))))
 
 (ert-deftest triage-inbox-test-report-with-open-step-stays-in-deck ()
   "A finished report that names a next step stays in the deck."
@@ -114,17 +115,25 @@
                           (source . ((uri . "ompsdk://session/r1"))))))
                  '(("q1" "r1") ()))))
 
-(ert-deftest triage-inbox-test-open-done-puts-card-before-shown ()
-  "Opening a Done card puts it in front of the card on show."
-  (let* ((triage-queue-shown-id "p3")
-         (triage-queue-cards '(((id . "p3") (kind . "info"))))
-         (triage-queue-done '(((id . "rl") (kind . "info"))))
-         (triage-queue-counts nil)
-         (triage-queue-update-hook nil))
-    (should (triage-queue-open-done "rl"))
-    (should (equal (mapcar (lambda (c) (alist-get 'id c)) triage-queue-cards)
-                   '("rl" "p3")))
-    (should-not triage-queue-done)))
+(ert-deftest triage-inbox-test-filter-keeps-the-deck-to-one-status ()
+  "A status filter holds back the cards of other statuses."
+  (let ((triage-inbox-test--queue
+         (lambda (cards)
+           (let* ((triage-queue-status nil)
+                  (triage-queue-cards nil)
+                  (triage-queue-hidden nil)
+                  (triage-queue--inflight (make-hash-table :test #'equal))
+                  (triage-queue-update-hook nil))
+             (triage-queue--apply `((cards . ,cards)))
+             (triage-queue--filter "Complete")
+             (list (mapcar (lambda (card) (alist-get 'id card)) triage-queue-cards)
+                   (mapcar (lambda (card) (alist-get 'id card)) triage-queue-hidden))))))
+    (pcase-let ((`(,deck ,hidden) (funcall triage-inbox-test--queue
+                                         (list (triage-inbox-test--report "r1" "Plan into + Fix: a" "complete")
+                                               '((id . "s1") (kind . "info") (priority . 3)
+                                                 (status . "step-open") (created_ms . 2))))))
+      (should (equal deck '("r1")))
+      (should (equal hidden '("s1"))))))
 
 (ert-deftest triage-inbox-test-arrival-stays-four-places-below-the-shown-card ()
   "An arrival enters four places below a card deep in the deck."
@@ -299,7 +308,8 @@ A daemon that names no client hash, as an older build, warns nothing."
 (ert-deftest triage-inbox-test-warning-follows-the-flag-on-the-same-card ()
   "The stale warning comes and goes while the deck keeps showing one card."
   (let ((triage-queue-cards nil)
-        (triage-queue-done nil)
+       (triage-queue-hidden nil)
+       (triage-queue-status nil)
         (triage-queue-shown-id nil)
         (triage-queue-counts nil)
         (triage-queue-version nil)
@@ -332,7 +342,8 @@ A daemon that names no client hash, as an older build, warns nothing."
         (reloads 0)
         (triage-queue--reload-tried nil)
         (triage-queue-cards nil)
-        (triage-queue-done nil)
+       (triage-queue-hidden nil)
+       (triage-queue-status nil)
         (triage-queue-counts nil)
         (triage-queue-version nil)
         (triage-queue-connection 'connecting)
@@ -644,22 +655,19 @@ A click leaves the pinned window selected, and so does marked text."
         (triage-inbox-executor)
         (should (equal offered "Default (omp smol role)"))))))
 
-(ert-deftest triage-history-test-open-done-card-leads-the-list ()
-  "History lists a finished card still open in the queue first, with the result open."
+(ert-deftest triage-history-test-lists-handled-rows-only ()
+  "History lists handled rows and leaves finished queue cards in the deck."
   (with-temp-buffer
     (triage-history-mode)
-    (let* ((open '((id . "d1") (kind . "info") (title . "Finished report") (created_ms . 1000)
-                   (status . "complete")))
-           (handled '((card . ((id . "h1") (kind . "ask") (title . "Handled ask")))
-                      (swipe . ((action . "answer") (at_ms . 2000)))))
-           (triage-queue-done (list open)))
+    (let ((handled '((card . ((id . "h1") (kind . "ask") (title . "Handled ask")))
+                     (swipe . ((action . "answer") (at_ms . 2000))))))
       (triage-history--show-body (current-buffer)
                                  `((cards . (,handled)) (today_count . 2)))
-      (should (= (length tabulated-list-entries) 2))
+      (should (= (length tabulated-list-entries) 1))
       (let* ((entry (car tabulated-list-entries))
              (row (car entry)))
-        (should (equal (alist-get 'id (alist-get 'card row)) "d1"))
-        (should (equal (alist-get 'action (alist-get 'swipe row)) "open"))))))
+        (should (equal (alist-get 'id (alist-get 'card row)) "h1"))
+        (should (equal (alist-get 'action (alist-get 'swipe row)) "answer"))))))
 
 (provide 'triage-inbox-test)
 ;;; triage-inbox-test.el ends here

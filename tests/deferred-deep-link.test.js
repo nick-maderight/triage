@@ -143,6 +143,8 @@ test('a deferred deep link stays deferred, then opens when a queue refresh activ
     const responses = [deferredQueue, activeQueue];
     const state = {
       cards: [],
+      hidden: [],
+      status: '',
       deferred: [],
       counts: {},
       version: -1,
@@ -222,7 +224,7 @@ test('a deep link to a deferred card announces its defer', () => {
   const deferred = { id: 'urn:test:later', until_ms: Date.UTC(2030, 0, 1) };
   const announcements = [];
   const context = vm.createContext({
-    S: { cards: [], deferred: [deferred], initialized: true },
+    S: { cards: [], hidden: [], deferred: [deferred], initialized: true },
     location: { hash: `#card=${encodeURIComponent(deferred.id)}` },
     render() {},
     announce: (message) => announcements.push(message),
