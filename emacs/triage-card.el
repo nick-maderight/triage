@@ -249,9 +249,13 @@ Port of optionTask in ui/app.js."
   (let* ((label-text (if (stringp option)
                          option
                        (or (alist-get 'label option) "")))
-         (label (downcase (string-trim-left label-text))))
+         (label (downcase (string-trim-left label-text)))
+         (direction (if (stringp option) "" (or (alist-get 'direction option) ""))))
     (cond ((not (string-prefix-p "investigate" label)) "act")
-          ((string-search "fix" label) "fix")
+          ;; Alert findings say Investigate, but their direction asks for the fix.
+          ((or (string-search "fix" label)
+               (string-match-p "ship the fix" (downcase direction)))
+           "fix")
           (t "investigate"))))
 
 (defun triage-card-sorted-options (options)
@@ -454,8 +458,112 @@ Port resultMessage from ui/app.js."
                   "Custom answer")
               title)))))
 
+(declare-function triage-queue-draft "triage-queue" (card))
+(declare-function triage-draft-answers "triage-queue" (draft))
+(declare-function triage-draft-note "triage-queue" (draft))
+(defun triage-card--quick-note (card)
+  "Return CARD's trimmed note, or nil when it is blank."
+  (let ((note (string-trim (triage-draft-note (triage-queue-draft card)))))
+    (unless (string-empty-p note) note)))
+
+(defun triage-card--quick-answers (card)
+  "Return one answer per question of CARD, or nil where none is known.
+A question with no stored answer takes its recommended option."
+  (let ((stored (triage-draft-answers (triage-queue-draft card))))
+    (seq-map-indexed
+     (lambda (q i)
+       (or (and stored (< i (length stored)) (aref stored i))
+           (let ((option (cl-position-if (lambda (o) (alist-get 'recommended o))
+                                         (alist-get 'options q))))
+             (when option
+               (list (cons 'option option))))))
+     (alist-get 'questions card))))
+
+(defun triage-card-quick (card)
+  "Return CARD's one-click suggestion as a plist, or nil.
+The plist is (:label L :help H :verb V :body B), or (:label L :help H :pick I).
+Port of quickOf in ui/app.js."
+  (unless (triage-card-record-only-p card)
+    (let* ((note (triage-card--quick-note card))
+           (engine (cond ((triage-card-ompsdk-id card) "ompsdk")
+                         ((triage-card-dsh-id card) "dsh")))
+           (launch
+            (lambda (task answer picks)
+              (list :label (format "Plan into + %s" (capitalize task))
+                    :help (concat picks
+                                  (nth 2 (assoc "plan-into" triage-card-modes)) " "
+                                  (nth 2 (assoc task triage-card-tasks)))
+                    :verb (if answer "answer" "dispatch-new")
+                    :body (append
+                           (list (cons 'mode "plan-into")
+                                 (cons 'task task)
+                                 (cons 'note (or note :null))
+                                 (cons 'engine engine))
+                           answer)))))
+      (cond
+       ((equal (alist-get 'kind card) "info")
+        (let* ((notice (equal (alist-get 'status card) "notice"))
+               (broken (and notice (member (alist-get 'level card)
+                                           '("warn" "warning" "error")))))
+          (when (or (triage-card-has-step-p card) note broken)
+            (funcall launch
+                     (if (and notice (not (triage-card-has-step-p card))) "fix" "act")
+                     nil ""))))
+       ((not (triage-card-answerable-p card)) nil)
+       ((alist-get 'questions card)
+        (let ((answers (triage-card--quick-answers card)))
+          (when (not (seq-contains-p answers nil))
+            (let* ((questions (alist-get 'questions card))
+                   (picks (concat
+                           "Answers "
+                           (mapconcat
+                            #'identity
+                            (seq-map-indexed
+                             (lambda (a i)
+                               (or (alist-get 'text a)
+                                   (alist-get 'label
+                                              (nth (alist-get 'option a)
+                                                   (alist-get 'options (nth i questions))))))
+                             answers)
+                            ", ")
+                           ". ")))
+              (if (equal (alist-get 'kind card) "finding")
+                  (funcall launch "act" (list (cons 'answers answers)) picks)
+                (list :label "Answer as recommended"
+                      :help (string-trim picks)
+                      :verb "answer"
+                      :body (list (cons 'answers answers)
+                                  (cons 'note (or note :null)))))))))
+       (t
+        (let* ((options (alist-get 'options card))
+               (i (cl-position-if (lambda (o) (alist-get 'recommended o)) options))
+               (option (and i (nth i options))))
+          (when option
+            (if (equal (alist-get 'kind card) "finding")
+                (funcall launch (triage-card-option-task option)
+                         (list (cons 'option i) (cons 'text :null))
+                         (format "Answers %s. " (alist-get 'label option)))
+              (list :label (alist-get 'label option)
+                    :help (or (alist-get 'description option)
+                              (if (equal (alist-get 'kind card) "plan")
+                                  "Approves the plan, and the session runs it."
+                                "Sends the recommended answer to the session."))
+                    :pick i)))))))))
+
+(defun triage-card-quick-action-p (card)
+  "Return non-nil when CARD has a one-click quick action."
+  (and (triage-card-quick card) t))
+
+(defun triage-card-quick-action-label (card)
+  "Return the label of CARD's quick action, or nil when none offered."
+  (plist-get (triage-card-quick card) :label))
+
 (defconst triage-card-actions
   (list
+   (list 'quick :key "x"
+         :label (lambda (card) (triage-card-quick-action-label card))
+         :offered (lambda (card _step) (triage-card-quick-action-p card))
+         :command 'triage-inbox-quick)
    (list 'plan :key "p"
          :label (lambda (card) (and (triage-card-has-step-p card) "Plan next step"))
          :command 'triage-inbox-plan)
@@ -471,6 +579,7 @@ Port resultMessage from ui/app.js."
          :offered (lambda (card _step) (triage-card-has-step-p card))
          :command 'triage-inbox-do-next)
    (list 'close :key "C" :label "Acknowledge & close"
+         :help "Acknowledges the card and closes its session."
          :offered (lambda (card _step) (triage-card-pane card))
          :command 'triage-inbox-close)
    (list 'request :key "r" :label "Request final report"
@@ -486,12 +595,14 @@ Port resultMessage from ui/app.js."
          :offered (lambda (card _step) (triage-card-ompsdk-id card))
          :command 'triage-inbox-open-cli)
    (list 'ack :key "a" :label "Acknowledge"
+         :help "Acknowledges the card and files it in History."
          :offered (lambda (card _step) (equal (alist-get 'kind card) "info"))
          :command 'triage-inbox-acknowledge)
    (list 'skip :key "s" :label "Skip" :command 'triage-inbox-skip)
    (list 'context :key "t" :label "Context" :command 'triage-inbox-context)
    (list 'later :key "l" :label "Later" :command 'triage-inbox-later)
    (list 'peek :key "v" :label "Peek"
+         :help "Shows the pane, where this prompt takes its answer."
          :offered (lambda (card _step) (triage-card-shown-pane card))
          :command 'triage-inbox-peek)
    (list 'jump :key "J"

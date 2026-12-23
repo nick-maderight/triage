@@ -544,8 +544,8 @@ Start a new line instead when the item would pass the text width."
 
 (defun triage-render--dock (card step actions-fn)
   "Insert CARD's action dock at STEP.  ACTIONS-FN supplies button callbacks.
-The lead action comes first with RET.  Other actions follow in table order,
-wrapped between buttons to the width of the text."
+The quick action comes first, then the lead action with RET.  Other actions
+follow in table order, wrapped between buttons to the width of the text."
   (let* ((buttons
           (delq nil
                 (mapcar (lambda (entry)
@@ -554,7 +554,11 @@ wrapped between buttons to the width of the text."
                         triage-card-actions)))
          (lead (triage-card-lead card step))
          (lead-button (assq lead buttons))
-         (ordered (if lead-button (cons lead-button (remq lead-button buttons)) buttons)))
+         (quick-button (assq 'quick buttons))
+         (remaining (remq quick-button (remq lead-button buttons)))
+         (ordered (append (when quick-button (list quick-button))
+                          (when lead-button (list lead-button))
+                          remaining)))
     (dolist (button ordered)
       (let* ((id (car button))
              (leadp (eq id lead))
@@ -563,11 +567,24 @@ wrapped between buttons to the width of the text."
         (unless (bolp)
           (triage-render--separate (string-width (concat key " " (cdr button))) "   "))
         (triage-render-button (cdr button) key (and leadp 'triage-primary)
-                              (funcall actions-fn id))))
+                              (funcall actions-fn id))
+        (when (eq id 'quick)
+          (insert "\n" (triage-render--face (triage-render--quick-help card (triage-render--width)) 'triage-muted) "\n"))))
     (unless (bolp)
       (triage-render--separate 6 "   "))
     (insert (triage-render--face "?" 'triage-key) " "
             (triage-render--face "more" 'triage-muted) "\n")))
+
+(defun triage-render--quick-help (card width)
+  "Return the explanation of CARD's quick action, filled to WIDTH columns."
+  (let ((help (plist-get (triage-card-quick card) :help)))
+    (if help
+        (with-temp-buffer
+          (insert help)
+          (setq fill-column width)
+          (fill-region (point-min) (point-max))
+          (buffer-string))
+      "")))
 
 (defun triage-render-card (card draft actions-fn)
   "Insert CARD as one `triage-card' section, shaped by DRAFT.

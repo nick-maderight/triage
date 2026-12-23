@@ -45,6 +45,7 @@ function makeHistoryHarness(now) {
       initialized: true,
       historyPromise: null,
       historyPromiseDate: null,
+      done: [],
       history: { loading: false, loaded: false, dayStart: null, error: null, today: 0, lastAt: null },
     },
     requests = [],
@@ -68,6 +69,7 @@ function makeHistoryHarness(now) {
     }
   }
 
+  const doneList = { replaceChildren() {}, disabled: false };
   const list = {
     children: [],
     textContent: '',
@@ -103,7 +105,7 @@ function makeHistoryHarness(now) {
     sourceName: (source) => source.label || source.uri || 'unknown',
     clock: (ms) => String(ms),
     showDialog() {},
-    $: (selector) => (selector === '#history-list' ? list : dialog),
+    $: (selector) => (selector === '#history-list' ? list : selector.startsWith('#done') ? doneList : dialog),
   });
 
   vm.runInContext(
@@ -148,7 +150,7 @@ function localDayEnd(ms) {
 function assertDayBounds(request, date) {
   const params = request.url.searchParams;
   assert.equal(request.url.pathname, '/v1/history');
-  assert.deepEqual([...params.keys()].sort(), ['limit', 'today_end_ms', 'today_start_ms']);
+  assert.deepEqual([...params.keys()].sort(), ['activity_start_ms', 'limit', 'today_end_ms', 'today_start_ms']);
   assert.equal(params.get('limit'), '50');
   assert.equal(Number(params.get('today_start_ms')), localDayStart(date));
   assert.equal(Number(params.get('today_end_ms')), localDayEnd(date));

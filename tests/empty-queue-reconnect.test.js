@@ -121,3 +121,18 @@ test('Retry now skips the reconnect backoff', () => {
   context.retryNow();
   assert.deepEqual(calls, ['connectStream', 'refresh'], 'with no backoff pending, Retry now refreshes the queue');
 });
+
+test('the online inbox holds no Done button, even with finished cards waiting', () => {
+  const { context } = harness();
+  context.S.done = [{ id: 'd1', kind: 'info', title: 'Finished report' }];
+  context.S.connection = 'connected';
+  const view = context.emptyView();
+  const buttons = [];
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.tag === 'button') buttons.push(node);
+    for (const child of node.children || []) visit(child);
+  };
+  visit(view);
+  assert.deepEqual(buttons, [], 'finished cards live in History, not on the idle screen');
+});

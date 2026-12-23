@@ -1042,6 +1042,7 @@ textarea.field {
   z-index: 2;
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 10px 16px 10px 20px;
@@ -1073,6 +1074,31 @@ textarea.field {
   display: contents;
 }
 
+/* The one-click suggestion sits on its own row above the lead. */
+.quick {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: 12px;
+}
+.quick-btn {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  border: 1px solid var(--ink);
+  background: var(--surface);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quick-help {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /* With no cards waiting, the card frame stays and reports inbox zero. */
 .empty {
   display: grid;
@@ -1097,25 +1123,93 @@ textarea.field {
 .empty .empty-lead {
   color: var(--fg);
 }
-.empty-kinds {
+.empty-body {
   display: grid;
-  max-width: 560px;
-  margin: 24px 0 0;
-  padding: 0;
-  list-style: none;
+  gap: 24px;
+  margin-top: 16px;
 }
-.empty-kinds li {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  gap: 20px;
-  padding: 10px 0;
-  border-top: 1px solid var(--rule);
-  color: var(--muted);
+.empty-count {
+  font-size: 60px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.empty-caption {
   font-size: 13px;
+  color: var(--muted);
 }
-.empty-kinds .chip {
-  color: var(--fg);
-  font-weight: 500;
+.board-outcomes {
+  display: grid;
+  gap: 6px;
+  max-width: 360px;
+  margin-top: 8px;
+}
+.board-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+}
+.board-seg {
+  flex: 0 0 0;
+  min-width: 2px;
+  background: var(--border);
+}
+.board-seg.board-closed {
+  background: var(--fg);
+}
+.board-seg.board-dispatched {
+  background: var(--hue);
+}
+.board-seg.board-answered {
+  background: var(--muted);
+}
+.board-legend {
+  font-size: 12px;
+  color: var(--muted);
+}
+.board {
+  overflow-x: auto;
+}
+.board-grid {
+  display: grid;
+  grid-template-columns: 44px repeat(24, minmax(0, 1fr));
+  grid-template-rows: 20px repeat(14, 20px);
+  align-items: center;
+  justify-items: center;
+  min-width: 560px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.board-hour {
+  justify-self: start;
+  white-space: nowrap;
+}
+.board-day {
+  justify-self: start;
+  white-space: nowrap;
+}
+.board-day.board-today {
+  color: var(--hue);
+}
+.board-dot {
+  border-radius: 50%;
+  background: var(--ink);
+}
+.board-dot.board-today {
+  background: var(--hue);
+}
+
+@media (min-width: 960px) {
+  .empty-body {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+@media (max-width: 639px) {
+  .board-grid {
+    grid-template-rows: 20px repeat(14, 14px);
+  }
 }
 .empty.offline .btn {
   justify-self: start;
@@ -1594,6 +1688,27 @@ dialog.picker::backdrop {
   color: var(--muted);
   font-size: 13px;
 }
+.history-open {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 45%;
+  border-bottom: 1px solid var(--border);
+}
+.history-open .history {
+  flex: 0 1 auto;
+}
+.history-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 24px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
 .history-item {
   display: grid;
   gap: 4px;
@@ -1977,9 +2092,10 @@ dialog.picker::backdrop {
     align-items: center;
     column-gap: 8px;
   }
-  /* The dock is one row. The primary action stays at the right. The others scroll sideways beside it. */
+  /* The dock wraps. The quick row takes the first line. The primary action stays at the
+     right of the second, and the others scroll sideways beside it. */
   .dock {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     padding: 6px 8px max(6px, env(safe-area-inset-bottom));
     border-radius: 0;
   }
@@ -2013,10 +2129,6 @@ dialog.picker::backdrop {
   }
   .empty h2 {
     font-size: 22px;
-  }
-  .empty-kinds li {
-    grid-template-columns: 72px minmax(0, 1fr);
-    gap: 12px;
   }
   /* Offline on a phone is a status line, not a page: no frame, centered, with the header's amber square. */
   .empty.offline {
