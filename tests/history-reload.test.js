@@ -108,14 +108,14 @@ test('reload does nothing while the button is disabled', async () => {
 
 test('history rows carry a Reload button unless deferred or missing an id', async () => {
   const { context, log } = harness(async () => ({ ok: true }));
-  const meta = (row) => context.historyItem(row).kids[0];
-  const buttons = (row) => meta(row).kids.filter((k) => k.tag === 'button');
+  const foot = (row) => context.historyItem(row).kids.at(-1);
+  const buttons = (row) => foot(row).kids.filter((k) => k.tag === 'button');
   const reload = (row) => buttons(row).find((k) => /\bh-reload\b/.test(k.props.class));
   for (const action of ['done', 'skipped', 'unknown-action']) {
-    const kids = meta({ card, swipe: { action } }).kids,
+    const kids = foot({ card, swipe: { action } }).kids,
       b = kids.find((k) => /\bh-reload\b/.test(k.props.class));
     assert.ok(b, `${action} row has a Reload button`);
-    assert.equal(kids.at(-1), b, 'Reload is the last meta child');
+    assert.equal(kids.at(-1), b, 'Reload ends the row');
     const contextButton = kids.find((k) => /\bh-context\b/.test(k.props.class));
     assert.ok(contextButton, `${action} row has a Context button`);
     assert.ok(kids.indexOf(contextButton) < kids.indexOf(b), 'Context sits beside Reload');
@@ -131,7 +131,8 @@ test('history rows carry a Reload button unless deferred or missing an id', asyn
 test('record-only history rows do not offer Reload', () => {
   const { context } = harness(async () => ({ ok: true }));
   const row = { card: { ...card, record_only: true }, swipe: { action: 'done' } };
-  const meta = context.historyItem(row).kids[0];
-  const reload = meta.kids.find((k) => /\bh-reload\b/.test(k.props.class));
+  const foot = context.historyItem(row).kids.at(-1);
+  assert.ok(foot.kids.some((k) => /\bh-context\b/.test(k.props.class)), 'the row still offers Context');
+  const reload = foot.kids.find((k) => /\bh-reload\b/.test(k.props.class));
   assert.equal(reload, undefined, 'record-only history rows must not offer Reload');
 });

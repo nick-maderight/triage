@@ -1160,15 +1160,15 @@ textarea.field {
   flex-direction: column;
   min-height: 0;
 }
-/* One row per day and one column per hour, in small fixed cells. A busier hour takes more of the accent. */
+/* One row per day and one column per hour. Cells are 12px wide and shrink when the hours do not fit the card. More accent means a busier hour. */
 .heat {
   display: grid;
   flex: none;
-  grid-template-columns: 48px repeat(var(--hours), 12px) 28px;
+  grid-template-columns: 48px repeat(var(--hours), minmax(0, 12px)) 28px;
   grid-template-rows: 16px repeat(14, 12px);
   gap: 3px;
   justify-content: start;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 12px;
   color: var(--muted);
 }
@@ -1215,10 +1215,6 @@ textarea.field {
 .home-head h2 {
   margin: 0 0 4px;
 }
-/* The rail heading matches the Finished header, whose button sets its height. */
-.home-activity h3 {
-  min-height: calc(var(--hit) + 8px);
-}
 .home-head .empty-lead {
   font-size: 14px;
   font-variant-numeric: tabular-nums;
@@ -1233,7 +1229,7 @@ textarea.field {
   gap: 12px;
   margin: 0;
 }
-.home-activity :is(h3, figcaption) {
+.home-activity figcaption {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1470,7 +1466,6 @@ dialog.sheet[open] {
 /* The card the sheet was opened for. Clear drops it and leaves a plain session. */
 .sheet-context {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
   padding: 8px 10px;
@@ -1487,7 +1482,8 @@ dialog.sheet[open] {
   font-weight: 500;
 }
 .sheet-context-source {
-  min-width: 0;
+  flex: none;
+  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1756,7 +1752,7 @@ dialog.picker::backdrop {
   padding: 12px 0 14px;
   border-bottom: 1px solid var(--rule);
 }
-/* Each row's meta line holds the kind, a source name that truncates and the time, with Reload on the right. */
+/* Each row's meta line holds the kind, a source name that truncates and the time. */
 .h-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1787,9 +1783,21 @@ dialog.picker::backdrop {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.h-meta .h-reload {
+/* A handled row ends on its result. Context and Reload sit at the right edge of that line. */
+.h-foot {
+  display: flex;
+  align-items: center;
+}
+.h-foot .h-result {
+  flex: 1;
+  min-width: 0;
+}
+.h-foot .btn {
   flex: none;
-  margin: -4px -10px -4px 0;
+  margin-block: -8px;
+}
+.h-foot .btn:last-child {
+  margin-right: -12px;
 }
 .h-title {
   display: -webkit-box;
@@ -1888,10 +1896,6 @@ dialog.picker::backdrop {
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
-}
-.h-meta .h-context {
-  flex: none;
-  margin: -4px 0 -4px auto;
 }
 
 /* The sheet is 440px whatever the window, so a report body clamps in it at every width. */
@@ -2253,12 +2257,8 @@ dialog.picker::backdrop {
     padding: 10px 16px 0;
   }
   #compose-context {
-    flex-wrap: nowrap;
     gap: 8px;
     padding: 0 0 0 10px;
-  }
-  .sheet-context-title {
-    flex: 0 1 auto;
   }
   .sheet-context-source {
     flex: 0 100 auto;
@@ -2372,6 +2372,9 @@ dialog.picker::backdrop {
   .history,
   .context {
     padding: 0 16px 16px;
+  }
+  .history-group {
+    padding-inline: 16px;
   }
   #peek .sheet-head {
     flex-wrap: wrap;

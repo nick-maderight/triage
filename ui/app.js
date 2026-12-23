@@ -1801,7 +1801,7 @@ const S = {
     const head = [h('h2', { id: 'empty-title' }, 'Nothing needs you')];
     if (S.history.error) head.push(h('p', { role: 'status' }, `History unavailable: ${S.history.error}`));
     else if (!S.history.hours && S.history.loading) head.push(el('p', null, 'Loading recent history…'));
-    else if (S.history.loaded)
+    else if (S.history.hours)
       head.push(
         el(
           'p',
@@ -3556,6 +3556,17 @@ const S = {
         at == null
           ? el('span', null, 'Time unknown')
           : h('time', { datetime: new Date(at).toISOString() }, clock(at)),
+      ),
+      h('p', { class: 'h-title', title: c.title || null }, c.title || 'Untitled card'),
+      el(
+        'div',
+        'h-foot',
+        el(
+          'p',
+          'h-result',
+          el('span', 'status', status),
+          details.length ? ` · ${details.join(' · ')}` : '',
+        ),
         s.action !== 'later' &&
           c.id &&
           h(
@@ -3581,13 +3592,6 @@ const S = {
             },
             'Reload',
           ),
-      ),
-      h('p', { class: 'h-title', title: c.title || null }, c.title || 'Untitled card'),
-      el(
-        'p',
-        'h-result',
-        el('span', 'status', status),
-        details.length ? ` · ${details.join(' · ')}` : '',
       ),
     );
   }
