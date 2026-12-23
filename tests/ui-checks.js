@@ -14,6 +14,38 @@
           element.getClientRects().length &&
           getComputedStyle(element).visibility !== 'hidden',
       ),
+    // Every text run in the card head stays clear of every other run. A label hidden by its color still
+    // counts, because a hover rule can color it again. Each run is clipped to its part's box. A line that
+    // a clamp hides is not a run.
+    assertHeadTextApart = () => {
+      const runs = [...document.querySelectorAll('.card-head > *')].flatMap((part) => {
+        const box = part.getBoundingClientRect(),
+          texts = document.createTreeWalker(part, NodeFilter.SHOW_TEXT),
+          range = document.createRange(),
+          found = [];
+        while (texts.nextNode()) {
+          range.selectNodeContents(texts.currentNode);
+          for (const r of range.getClientRects())
+            found.push({
+              part,
+              text: texts.currentNode.data.trim(),
+              left: Math.max(r.left, box.left),
+              right: Math.min(r.right, box.right),
+              top: Math.max(r.top, box.top),
+              bottom: Math.min(r.bottom, box.bottom),
+            });
+        }
+        return found.filter((r) => r.text && r.right - r.left > 1 && r.bottom - r.top > 1);
+      });
+      for (const a of runs)
+        for (const b of runs)
+          assert(
+            a.part === b.part ||
+              Math.min(a.right, b.right) - Math.max(a.left, b.left) <= 1 ||
+              Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) <= 1,
+            `"${a.text}" draws over "${b.text}" in the card head`,
+          );
+    },
     waitFor = (predicate, message, timeout = 10000) =>
       new Promise((resolve, reject) => {
         let settled = false,
@@ -1100,6 +1132,7 @@
         document.documentElement.scrollWidth <= innerWidth,
         'the page has no horizontal overflow',
       );
+      assertHeadTextApart();
       assert(
         getComputedStyle(scroll).overflowY === 'auto' &&
           document.scrollingElement.scrollHeight <= innerHeight,
@@ -1175,9 +1208,11 @@
       );
       const dock = document.querySelector('.card .dock');
       assert(dock && dock.getBoundingClientRect().top < innerHeight, 'the dock stays on screen');
+      assertHeadTextApart();
       more.click();
       assert(title.scrollHeight <= title.clientHeight + 1, 'Show more reveals the whole title');
       assert(/Show less/.test(more.textContent), 'the toggle flips to Show less');
+      assertHeadTextApart();
       more.click();
       assert(title.scrollHeight > title.clientHeight + 1, 'Show less clamps the title again');
       const probe = document.createElement('div');
