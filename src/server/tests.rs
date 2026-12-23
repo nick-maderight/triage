@@ -216,7 +216,6 @@ fn test_plan_card(pane: &str) -> crate::events::Card {
                 ..crate::events::CardOption::default()
             },
         ],
-        answerable: true,
         allow_other: true,
         questions: Vec::new(),
         body: Some("Plan body".to_owned()),
@@ -1379,7 +1378,6 @@ fn finding_event_becomes_recommended_finding_card() {
     assert_eq!(card.title, "Review this");
     assert_eq!(card.source.label, "main.rs");
     assert!(card.options[0].recommended);
-    assert!(card.answerable);
     assert!(card.allow_other);
 }
 

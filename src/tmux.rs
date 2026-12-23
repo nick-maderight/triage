@@ -252,6 +252,13 @@ pub fn screen(pane: &str) -> io::Result<String> {
     tmux_text(&["capture-pane", "-p", "-t", pane])
 }
 
+/// `tmux display-message -p -t pane '#{cursor_y}'`: the cursor row (0-based) in the pane.
+pub fn cursor_row(pane: &str) -> io::Result<usize> {
+    let output = tmux_text(&["display-message", "-p", "-t", pane, "#{cursor_y}"])?;
+    output.trim().parse().map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidData, format!("cursor_row: not a number: {output}"))
+    })
+}
 /// `tmux send-keys -t pane KEY...` with named keys such as `Down`, `Enter`.
 pub fn send_keys(pane: &str, keys: &[&str]) -> io::Result<()> {
     let mut args = Vec::with_capacity(keys.len() + 3);

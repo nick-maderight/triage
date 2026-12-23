@@ -1792,7 +1792,7 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
     } else {
         false
     };
-    // Malformed or unanswerable finding questions reject the event. A record-only finding answers
+    // Malformed finding questions reject the event. A record-only finding answers
     // with an option, text or note. Questions on one are malformed too.
     let questions = match data.get("questions") {
         Some(value) if ev.r#type == crate::events::T_FINDING => {
@@ -1809,7 +1809,7 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
     if record_only && !questions.is_empty() {
         return None;
     }
-    let (kind, priority, title, star, options, answerable, allow_other, body, refs, level) =
+    let (kind, priority, title, star, options, allow_other, body, refs, level) =
         if ev.r#type == crate::events::T_FINDING {
             let mut options = data
                 .get("options")
@@ -1841,7 +1841,6 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
                     .unwrap_or_default(),
                 options,
                 true,
-                true,
                 None,
                 data.get("refs")
                     .and_then(|value| serde_json::from_value::<Vec<String>>(value.clone()).ok())
@@ -1865,7 +1864,6 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
                 string_field(data, "title").unwrap_or_else(|| source.label.clone()),
                 Star { action, ..Star::default() },
                 vec![CardOption { label: "Acknowledge".into(), recommended: true, ..CardOption::default() }],
-                true,
                 false,
                 body,
                 Vec::new(),
@@ -1884,7 +1882,6 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
         title,
         star,
         options,
-        answerable,
         allow_other,
         questions,
         body,

@@ -349,6 +349,8 @@ pub(super) struct Question {
     pub(super) recommended: Vec<String>,
     /// The custom-text field, present when the dialog offers Other.
     pub(super) other: Option<String>,
+    /// A lone checkbox or a booldeck card. omp sends a JSON boolean, and the `Skip` option leaves it unanswered.
+    pub(super) boolean: bool,
 }
 
 pub(super) fn questions(schema: &Value) -> Vec<Question> {
@@ -360,14 +362,24 @@ pub(super) fn questions(schema: &Value) -> Vec<Question> {
     keys.into_iter()
         .map(|key| {
             let property = &properties[key];
+            let boolean = property["type"] == "boolean";
             let multi_choices = property["items"]["anyOf"].as_array();
-            let choices = multi_choices
-                .or_else(|| property["oneOf"].as_array())
-                .cloned()
-                .unwrap_or_default();
+            let choices = if boolean {
+                vec![
+                    json!({"const": "true", "title": "Yes"}),
+                    json!({"const": "false", "title": "No"}),
+                    json!({"const": "", "title": "Skip"}),
+                ]
+            } else {
+                multi_choices
+                    .or_else(|| property["oneOf"].as_array())
+                    .cloned()
+                    .unwrap_or_default()
+            };
             let other = format!("{key}__other");
             let recommended = match &property["default"] {
                 Value::String(value) => vec![value.clone()],
+                Value::Bool(value) => vec![value.to_string()],
                 Value::Array(values) => values.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
                 _ => Vec::new(),
             };
@@ -375,6 +387,7 @@ pub(super) fn questions(schema: &Value) -> Vec<Question> {
                 key: key.clone(),
                 text: property["title"].as_str().unwrap_or_default().to_owned(),
                 multi: multi_choices.is_some(),
+                boolean,
                 options: choices
                     .iter()
                     .map(|choice| {
@@ -478,7 +491,6 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
                     ..CardOption::default()
                 },
             ],
-            answerable: true,
             allow_other: true,
             questions: Vec::new(),
             body: Some(omp::redact_credentials(&body)),
@@ -528,7 +540,6 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
         title,
         star,
         options: first.map(question_options).unwrap_or_default(),
-        answerable: !asked.is_empty() && asked.iter().all(|question| !question.multi),
         allow_other: first.is_none_or(|question| question.other.is_some() || question.options.is_empty()),
         questions: if multi_question {
             asked
@@ -543,6 +554,7 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
                             options: question_options(question),
                             allow_other: question.other.is_some() || question.options.is_empty(),
                             star: Some(star),
+                            multi: question.multi,
                         }
                     }
                     None => CardQuestion {
@@ -551,6 +563,7 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
                         options: question_options(question),
                         allow_other: question.other.is_some() || question.options.is_empty(),
                         star: None,
+                        multi: question.multi,
                     },
                 })
                 .collect()
@@ -1500,7 +1513,7 @@ fn remember(db: &Db, card: &Card, sid: &str, said: Said, change: impl FnOnce(&mu
 }
 
 /// The user's answers in words, one line per question, read from the card that asked.
-fn spoken(card: &Card, answers: &[Answer]) -> Result<String, String> {
+pub(super) fn spoken(card: &Card, answers: &[Answer]) -> Result<String, String> {
     if answers.len() != card.questions.len().max(1) {
         return Err("ask answer needs one answer per question".to_owned());
     }
@@ -1508,14 +1521,33 @@ fn spoken(card: &Card, answers: &[Answer]) -> Result<String, String> {
         .iter()
         .enumerate()
         .map(|(index, answer)| {
-            let (question, options) = match card.questions.get(index) {
-                Some(asked) => (asked.question.as_str(), &asked.options),
-                None => (card.title.as_str(), &card.options),
+            let (question_text, options, is_multi) = match card.questions.get(index) {
+                Some(asked) => (asked.question.as_str(), &asked.options, asked.multi),
+                None => (card.title.as_str(), &card.options, false),
             };
             let text = answer.text.as_deref().map(str::trim).filter(|text| !text.is_empty());
-            let picked = answer.option.and_then(|index| options.get(index)).map(|option| option.label.as_str());
-            let value = text.or(picked).ok_or("ask answer needs an option or text")?;
-            Ok(format!("\"{question}\" was answered with: {value}"))
+            if is_multi {
+                let picked_labels: Vec<String> = answer
+                    .options
+                    .iter()
+                    .filter_map(|&i| options.get(i).map(|o| o.label.as_str()))
+                    .map(str::to_owned)
+                    .collect();
+                let value = if picked_labels.is_empty() && text.is_none() {
+                    "nothing checked".to_owned()
+                } else {
+                    let mut parts = picked_labels;
+                    if let Some(t) = text {
+                        parts.push(t.to_owned());
+                    }
+                    parts.join(", ")
+                };
+                Ok(format!("\"{question_text}\" was answered with: {value}"))
+            } else {
+                let picked = answer.option.and_then(|index| options.get(index)).map(|option| option.label.as_str());
+                let value = text.or(picked).ok_or("ask answer needs an option or text")?;
+                Ok(format!("\"{question_text}\" was answered with: {value}"))
+            }
         })
         .collect();
     Ok(lines?.join("\n"))
@@ -1540,6 +1572,13 @@ fn content_of(schema: &Value, answers: &[Answer]) -> Result<serde_json::Map<Stri
             .and_then(|index| question.options.get(index))
             .map(|(value, _, _)| value.as_str())
             .ok_or("ask answer needs an option or text")?;
+        if question.boolean {
+            // The `Skip` option carries no value and leaves its field unanswered.
+            if !picked.is_empty() {
+                content.insert(question.key.clone(), json!(picked == "true"));
+            }
+            continue;
+        }
         let value = if question.multi { json!([picked]) } else { json!(picked) };
         content.insert(question.key.clone(), value);
     }
@@ -1556,6 +1595,7 @@ pub(super) fn answer_ask(db: &Db, card: &Card, sid: &str, req: &AnswerReq, launc
         vec![Answer {
             option: req.option,
             text: req.text.clone(),
+            options: Vec::new(),
         }]
     } else {
         req.answers.clone()

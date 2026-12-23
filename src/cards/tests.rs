@@ -201,6 +201,9 @@ capture-pane)
         printf '╭─ Ask ─╮\n│ ❯ ○ Red\n╰─\n'
     fi
     ;;
+display-message)
+    printf '0\n'
+    ;;
 send-keys)
     printf '%s\n' "$*" >> "$HOME/tmux-keys.log"
     selected=0
@@ -402,7 +405,6 @@ fn ask_card(pane: &str, call_id: &str) -> Card {
                 ..CardOption::default()
             })
             .collect(),
-        answerable: true,
         allow_other: true,
         questions: Vec::new(),
         body: None,
@@ -435,7 +437,6 @@ fn finding_card(root: &Path) -> Card {
                 ..CardOption::default()
             })
             .collect(),
-        answerable: true,
         allow_other: false,
         questions: Vec::new(),
         body: None,
@@ -469,7 +470,6 @@ fn plan_card(pane: &tmux::Pane, index: usize) -> Card {
                 ..CardOption::default()
             },
         ],
-        answerable: true,
         allow_other: true,
         questions: Vec::new(),
         body: Some("Plan body".to_owned()),
@@ -514,7 +514,6 @@ fn info_card(id: &str, pane: &str) -> Card {
         title: "Earlier result".to_owned(),
         star: Star::default(),
         options: Vec::new(),
-        answerable: true,
         allow_other: false,
         questions: Vec::new(),
         body: Some("Earlier report".to_owned()),
@@ -629,6 +628,7 @@ fn question_finding_card(root: &Path) -> Card {
         options,
         allow_other,
         star: None,
+        multi: false,
     };
     Card {
         questions: vec![
@@ -1505,8 +1505,8 @@ fn stale_ask_answer_rejects_replaced_call_before_tracker_tick() {
 
 #[cfg(unix)]
 #[test]
-fn multi_select_ask_is_rejected_without_tmux_input() {
-    if let Some(root) = child_root("multi_select_ask_is_rejected_without_tmux_input") {
+fn multi_select_ask_is_answered_in_words_without_tmux_input() {
+    if let Some(root) = child_root("multi_select_ask_is_answered_in_words_without_tmux_input") {
         let transcript = root.join("transcript.jsonl");
         let multi_call = serde_json::json!({
             "type": "message",
@@ -1532,22 +1532,24 @@ fn multi_select_ask_is_rejected_without_tmux_input() {
         let mut tracker = Tracker::default();
         let written = tracker.tick(&db).written;
         let card = db.queue(events::now_ms()).unwrap().into_iter().next();
-        let unanswerable = card.as_ref().is_some_and(|card| !card.answerable);
+        let has_multi = card.as_ref().is_some_and(|card| {
+            card.questions.iter().any(|q| q.multi)
+        });
         let answer_result = card
             .as_ref()
             .map(|card| answer(&db, card, &answer_req(0, None), &Launch::default(), None));
-        let rejected = answer_result.as_ref().is_some_and(|result| {
-            result.as_ref().err().map(String::as_str) == Some("ask card is not answerable")
+        let not_rejected_as_unanswerable = answer_result.as_ref().is_some_and(|result| {
+            result.as_ref().err().map(String::as_str) != Some("ask card is not answerable")
         });
         let no_key_sent = !root.join("tmux-keys.log").exists();
-        assert!(written == 1 && unanswerable && rejected && no_key_sent);
+        assert!(written == 1 && has_multi && not_rejected_as_unanswerable && no_key_sent);
         return;
     }
 
     let scratch = Scratch::new();
     let bin = fake_tmux(scratch.path());
     run_child(
-        "multi_select_ask_is_rejected_without_tmux_input",
+        "multi_select_ask_is_answered_in_words_without_tmux_input",
         scratch.path(),
         Some(scratch.path()),
         Some(&bin),
@@ -1747,16 +1749,24 @@ fn html_select_rejects_custom_text_before_any_key() {
 
 #[cfg(unix)]
 #[test]
-fn html_checkbox_group_is_unanswerable_without_tmux_input() {
-    if let Some(root) = child_root("html_checkbox_group_is_unanswerable_without_tmux_input") {
+fn html_checkbox_group_is_answered_in_words_without_tmux_input() {
+    if let Some(root) = child_root("html_checkbox_group_is_answered_in_words_without_tmux_input") {
         let (db, written, card) = queue_html_ask(&root, HTML_CHECKBOX_FORM);
-        let unanswerable = !card.answerable;
-        let result = answer(&db, &card, &answer_req(0, None), &Launch::default(), None);
-        let rejected =
-            result.as_ref().err().map(String::as_str) == Some("ask card is not answerable");
-        let no_key_sent = !root.join("tmux-keys.log").exists();
+        let has_multi = card.questions.iter().any(|q| q.multi);
+        let answers = AnswerReq {
+            answers: vec![events::Answer {
+                option: None,
+                text: None,
+                options: vec![0, 1],
+            }],
+            ..AnswerReq::default()
+        };
+        let result = answer(&db, &card, &answers, &Launch::default(), None);
+        let not_rejected_as_unanswerable =
+            result.as_ref().err().map(String::as_str) != Some("ask card is not answerable");
+        let succeeded = result.as_ref().is_ok();
         assert!(
-            written == 1 && unanswerable && rejected && no_key_sent,
+            written == 1 && has_multi && not_rejected_as_unanswerable && succeeded,
             "result: {result:?}"
         );
         return;
@@ -1765,7 +1775,7 @@ fn html_checkbox_group_is_unanswerable_without_tmux_input() {
     let scratch = Scratch::new();
     let bin = fake_tmux(scratch.path());
     run_child(
-        "html_checkbox_group_is_unanswerable_without_tmux_input",
+        "html_checkbox_group_is_answered_in_words_without_tmux_input",
         scratch.path(),
         Some(scratch.path()),
         Some(&bin),
@@ -6740,7 +6750,7 @@ fn tracker_creates_plan_card_and_reconciles_closed_and_superseded_proposals() {
         assert_eq!(first.options[0].label, "Approve");
         assert!(first.options[0].recommended);
         assert_eq!(first.options[1].label, "Refine");
-        assert!(first.allow_other && first.answerable);
+        assert!(first.allow_other);
         assert!(first.body.as_deref().unwrap().contains("Bearer …"));
         assert!(!first.body.as_deref().unwrap().contains(token.as_str()));
 
@@ -8984,7 +8994,6 @@ fn ompsdk_ask_question_becomes_a_card_and_answers_back() {
     });
     let (card, swipe) = db.card("ask:ompsdk:sid-1:ask-1").unwrap().unwrap();
     assert_eq!(card.kind, Kind::Ask);
-    assert!(card.answerable);
     assert_eq!(card.source.uri, "ompsdk://session/sid-1");
     assert_eq!(card.engine.as_deref(), Some("ompsdk"));
     let labels: Vec<&str> = card
@@ -9077,10 +9086,12 @@ fn ompsdk_form_ask_child() {
             events::Answer {
                 option: Some(1),
                 text: None,
+                options: Vec::new(),
             },
             events::Answer {
                 option: Some(1),
                 text: None,
+                options: Vec::new(),
             },
         ],
         ..AnswerReq::default()
@@ -10026,7 +10037,6 @@ fn ompsdk_card(db: &Db, id: &str, kind: Kind) -> Card {
         title: "Open it".to_owned(),
         star: Star::default(),
         options: Vec::new(),
-        answerable: false,
         allow_other: false,
         questions: Vec::new(),
         body: None,

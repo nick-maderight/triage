@@ -282,8 +282,7 @@ impl Tracker {
 
     /// One poll. `tmux::list_panes`, classify each omp pane, and on a transition:
     /// - `-> Asking`: read `omp::pending_ask`; insert an ask card
-    ///   (id `ask:<pane>:<tool_call_id>`, answerable unless a question is multi-select,
-    ///   allow_other true, options from the call, situation = last assistant text).
+    ///   (id `ask:<pane>:<tool_call_id>`, options from the call, situation = last assistant text).
     /// - `Asking -> anything`: swipe every queued ask card of the pane as done,
     ///   reason `answered in pane` plus the selection from `omp::ask_result` when present.
     /// - `Working -> Waiting`: insert an info card (id `done:<pane>:<assistant entry id>`)
@@ -1533,6 +1532,36 @@ fn ask_allows_other(call: &omp::AskCall, index: usize) -> bool {
         .is_none_or(omp::HtmlControl::allows_other)
 }
 
+/// Answer an ask whose controls triage cannot press as keys, by sending the answers as the
+/// composer's text. omp closes the dialog on that message and gives the agent the words, as
+/// probes showed. The swipe records the same words the agent receives.
+fn answer_in_words(db: &Db, card: &Card, req: &AnswerReq, pane: &str) -> Result<(), String> {
+    let answers = if req.answers.is_empty() {
+        vec![events::Answer {
+            option: req.option,
+            text: req.text.clone(),
+            options: Vec::new(),
+        }]
+    } else {
+        req.answers.clone()
+    };
+    let text = ompsdk_track::spoken(card, &answers)?;
+    let screen = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
+    if !screen.contains("╭─ Ask") {
+        return Err("ask dialog not found".to_owned());
+    }
+    tmux::send_keys(pane, &["Escape"]).map_err(|error| error.to_string())?;
+    thread::sleep(DIALOG_SETTLE);
+    tmux::paste_text(pane, &text).map_err(|error| error.to_string())?;
+    tmux::send_keys(pane, &["Enter"]).map_err(|error| error.to_string())?;
+    thread::sleep(DIALOG_SETTLE);
+    if record_swipe(db, &card.id, "done", None, Some(text), req.note.clone(), Some("typed".to_owned())) {
+        Ok(())
+    } else {
+        Err("could not record swipe".to_owned())
+    }
+}
+
 /// The step label and STAR of one HTML ask question. Its legend names the step, and its question
 /// shows as the Task when the two differ. Its context is the Situation.
 fn html_step(question: &omp::Question) -> (String, Star) {
@@ -1579,6 +1608,8 @@ fn add_ask_card(
         return false;
     };
     let several = call.questions.len() > 1;
+    let has_multi = call.questions.iter().any(|q| q.multi);
+    let fill_questions = several || has_multi;
     let (title, star) = match &call.form {
         Some(form) => html_card(question, form, several),
         None => (
@@ -1597,11 +1628,6 @@ fn add_ask_card(
     let allow_other: Vec<bool> = (0..call.questions.len())
         .map(|index| ask_allows_other(call, index))
         .collect();
-    let unsupported = call.form.as_ref().is_some_and(|form| {
-        form.controls
-            .iter()
-            .any(|control| matches!(control, omp::HtmlControl::Unsupported))
-    });
     let card = Card {
         id: format!("ask:{}:{}", pane.id, call.tool_call_id),
         kind: Kind::Ask,
@@ -1611,9 +1637,8 @@ fn add_ask_card(
         title,
         star,
         options: card_options(question),
-        answerable: !unsupported && call.questions.iter().all(|question| !question.multi),
         allow_other: allow_other.iter().any(|allowed| *allowed),
-        questions: match several {
+        questions: match fill_questions {
             true => call
                 .questions
                 .iter()
@@ -1627,6 +1652,7 @@ fn add_ask_card(
                             options: card_options(question),
                             allow_other: *allowed,
                             star: Some(star),
+                            multi: question.multi,
                         }
                     }
                     false => CardQuestion {
@@ -1641,6 +1667,7 @@ fn add_ask_card(
                         options: card_options(question),
                         allow_other: *allowed,
                         star: None,
+                        multi: question.multi,
                     },
                 })
                 .collect(),
@@ -1824,7 +1851,6 @@ fn queue_startup_card(db: &Db, pane: &tmux::Pane, entry: &Startup, written: &mut
             draft: None,
             recommended: false,
         }],
-        answerable: true,
         allow_other: false,
         questions: Vec::new(),
         body: Some(format!(
@@ -1895,7 +1921,6 @@ fn recover_no_model_launch(db: &Db, pane: &tmux::Pane, relaunched: &mut HashSet<
             draft: None,
             recommended: false,
         }],
-        answerable: true,
         allow_other: false,
         questions: Vec::new(),
         body: Some(format!(
@@ -2108,7 +2133,6 @@ fn turn_card(id: String, source: Source, refs: Vec<String>, trail: Star, turn: T
             draft: None,
             recommended: false,
         }],
-        answerable: true,
         allow_other: false,
         questions: Vec::new(),
         body: turn.body,
@@ -2422,7 +2446,6 @@ fn queue_ended_card(
             draft: None,
             recommended: false,
         }],
-        answerable: true,
         allow_other: false,
         questions: Vec::new(),
         body: Some(body),
@@ -2466,7 +2489,7 @@ fn newest_plan_file(transcript: &Path) -> Option<PathBuf> {
 
 /// A plan review is on screen, but the tracker could not turn it into a card. An omp update
 /// has probably changed the screen or the transcript, so say so in the inbox. The plan stays
-/// answerable in its pane, and the card names the plan file.
+/// available in its pane, and the card names the plan file.
 fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize) {
     let Ok(screen) = tmux::screen(&pane.id) else {
         return;
@@ -2493,7 +2516,6 @@ fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize
             draft: None,
             recommended: false,
         }],
-        answerable: true,
         allow_other: false,
         questions: Vec::new(),
         body: Some(format!(
@@ -2559,7 +2581,6 @@ fn add_plan_card(
                 ..CardOption::default()
             },
         ],
-        answerable: true,
         allow_other: true,
         questions: Vec::new(),
         body: Some(body),
@@ -2829,9 +2850,6 @@ fn answer_ask(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result<
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
     }
-    if !card.answerable {
-        return Err("ask card is not answerable".to_owned());
-    }
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::answer_ask(db, card, sid, req, launch);
     }
@@ -2857,6 +2875,9 @@ fn answer_ask(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result<
         return Err("ask card no longer matches active dialog".to_owned());
     }
     if let Some(form) = &active_call.form {
+        if form.controls.iter().any(|control| matches!(control, omp::HtmlControl::Multi | omp::HtmlControl::Card)) {
+            return answer_in_words(db, card, req, pane);
+        }
         return answer_html_form(db, card, req, pane, form);
     }
     if !card.questions.is_empty() {
@@ -2951,16 +2972,34 @@ fn html_steps<'a>(
     let custom = row == options;
     let mut steps = Vec::new();
     match *control {
-        omp::HtmlControl::Radio { enabled, other, .. } if custom => {
+        omp::HtmlControl::Radio { enabled, leave_unselected, other, start } if custom => {
             if !other {
                 return Err("question does not accept Other".to_owned());
             }
-            steps.extend(std::iter::repeat_n(Key("Down"), enabled));
+            let target = enabled + usize::from(leave_unselected);
+            let diff = target as isize - start as isize;
+            if diff > 0 {
+                steps.extend(std::iter::repeat_n(Key("Down"), diff as usize));
+            } else if diff < 0 {
+                steps.extend(std::iter::repeat_n(Key("Up"), (-diff) as usize));
+            }
             steps.extend([Key("C-u"), Key("C-k"), Paste(text.unwrap_or_default()), Key("Enter")]);
         }
-        omp::HtmlControl::Radio { leave_unselected: true, .. } if row == 0 => steps.push(Key("Tab")),
-        omp::HtmlControl::Radio { leave_unselected, .. } => {
-            steps.extend(std::iter::repeat_n(Key("Down"), row - usize::from(leave_unselected)));
+        omp::HtmlControl::Radio { leave_unselected: true, start, .. } if row == 0 => {
+            let diff = start as isize;
+            if diff > 0 {
+                steps.extend(std::iter::repeat_n(Key("Up"), diff as usize));
+            }
+            steps.push(Key("Tab"));
+        }
+        omp::HtmlControl::Radio { leave_unselected, start, .. } => {
+            let target = row - usize::from(leave_unselected);
+            let diff = target as isize - start as isize;
+            if diff > 0 {
+                steps.extend(std::iter::repeat_n(Key("Down"), diff as usize));
+            } else if diff < 0 {
+                steps.extend(std::iter::repeat_n(Key("Up"), (-diff) as usize));
+            }
             steps.push(Key("Enter"));
         }
         omp::HtmlControl::Select { .. } if custom => {
@@ -2993,6 +3032,9 @@ fn html_steps<'a>(
             steps.extend([Paste(text.unwrap_or_default()), Key("Enter")]);
         }
         omp::HtmlControl::Text { .. } => steps.push(Key("Enter")),
+        omp::HtmlControl::Multi | omp::HtmlControl::Card => {
+            return Err("question is answered in words, not keys".to_owned());
+        }
         omp::HtmlControl::Unsupported => {
             return Err("question is read-only; answer in the pane".to_owned());
         }
@@ -3016,6 +3058,7 @@ fn answer_html_form(
             vec![events::Answer {
                 option: req.option,
                 text: req.text.clone(),
+                options: Vec::new(),
             }],
         )
     } else {
@@ -3242,9 +3285,6 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
         .and_then(|(_, swipe)| swipe);
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
-    }
-    if !card.answerable {
-        return Err("plan card is not answerable".to_owned());
     }
     let engine = if ompsdk::session_id(card).is_some() { Engine::Ompsdk } else { Engine::Omp };
     // omp's Plan Review slider lists roles only, so its execution model keeps the role's level.

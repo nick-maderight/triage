@@ -160,6 +160,9 @@ pub struct Question {
     pub recommended: Option<usize>,
     #[serde(default)]
     pub multi: bool,
+    /// Preselected option indices for multi-select questions.
+    #[serde(default)]
+    pub checked: Vec<usize>,
     #[serde(default)]
     pub header: Option<String>,
 }
@@ -184,14 +187,19 @@ pub struct HtmlAskForm {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HtmlControl {
     /// `enabled` counts the pickable authored options; the Other row, when `other`, follows them.
-    Radio { enabled: usize, leave_unselected: bool, other: bool },
+    /// `start` is the index of the checked option among enabled options, or 0 if none checked.
+    Radio { enabled: usize, leave_unselected: bool, other: bool, start: usize },
     /// A single select; `enabled` counts its pickable authored options.
     Select { enabled: usize, leave_unselected: bool },
     /// A lone checkbox: option 0 is its current state, option 1 the other state.
     Checkbox,
     /// A text input or textarea holding `initial_lines` lines.
     Text { multiline: bool, initial_lines: usize },
-    /// Read-only; the card says to answer in the pane.
+    /// A checkbox group or a multi-select. The pane cannot press its toggles, so triage answers it in words.
+    Multi,
+    /// A `<booldeck>` card: a yes or no verdict, answered in words.
+    Card,
+    /// Read-only: triage cannot answer it in words.
     Unsupported,
 }
 
@@ -319,15 +327,56 @@ pub fn parse_html_ask(html: &str) -> Option<(Vec<Question>, HtmlAskForm)> {
             _ => {}
         }
     }
-    if !fields.iter().any(|field| field.members[0].value().attr("name").is_some_and(|name| !name.is_empty())) {
+    let mut deck_cards: Vec<(Question, HtmlControl)> = Vec::new();
+    for deck in root.descendent_elements().filter(|element| element.value().name() == "booldeck") {
+        for card in deck.children().filter_map(ElementRef::wrap).filter(|card| card.value().name() == "card") {
+            let Some(name) = card.value().attr("name").filter(|name| !name.is_empty()) else {
+                continue;
+            };
+            let side = |attr: &str, fallback: &str| {
+                let text = card
+                    .value()
+                    .attr(attr)
+                    .or_else(|| deck.value().attr(attr))
+                    .map(squash_str)
+                    .filter(|text| !text.is_empty());
+                text.unwrap_or_else(|| fallback.to_owned())
+            };
+            let options = [side("yes", "Yes"), side("no", "No"), "Skip".to_owned()]
+                .into_iter()
+                .map(|label| AskOption {
+                    label,
+                    description: None,
+                })
+                .collect();
+            let question = Question {
+                id: name.to_owned(),
+                question: squash(card.text()),
+                context: String::new(),
+                options,
+                recommended: None,
+                multi: false,
+                checked: Vec::new(),
+                header: None,
+            };
+            deck_cards.push((question, HtmlControl::Card));
+        }
+    }
+    if !fields.iter().any(|field| field.members[0].value().attr("name").is_some_and(|name| !name.is_empty()))
+        && deck_cards.is_empty()
+    {
         return None;
     }
     let shape = form_shape(root, &fields, &labels);
-    let (questions, controls): (Vec<Question>, Vec<HtmlControl>) = fields
+    let (mut questions, mut controls): (Vec<Question>, Vec<HtmlControl>) = fields
         .iter()
         .enumerate()
         .map(|(index, field)| html_question(index, field, &labels, &shape))
         .unzip();
+    for (question, control) in deck_cards {
+        questions.push(question);
+        controls.push(control);
+    }
     Some((questions, HtmlAskForm { intro: shape.intro, controls }))
 }
 
@@ -416,11 +465,13 @@ fn choice_options(
 
 /// Options, recommended index, multi flag, and control of one field. A field that cannot be
 /// answered in place is `Unsupported` with no options.
+/// Options, recommended index, multi flag, control, and checked indices of one field. A field that cannot be
+/// answered in place is `Unsupported` with no options.
 fn html_control(
     kind: &str,
     members: &[ElementRef],
     labels: &HashMap<String, String>,
-) -> (Vec<String>, Option<usize>, bool, HtmlControl) {
+) -> (Vec<String>, Option<usize>, bool, HtmlControl, Vec<usize>) {
     let control = members[0];
     let required = members.iter().any(|member| member.value().attr("required").is_some());
     match kind {
@@ -441,25 +492,41 @@ fn html_control(
                         && !authored
                             .iter()
                             .any(|(label, _, _)| label.trim().to_ascii_lowercase().starts_with("other"));
-                    (options, recommended, false, HtmlControl::Radio { enabled, leave_unselected, other })
+                    let start = recommended.unwrap_or(0);
+                    (options, recommended, false, HtmlControl::Radio { enabled, leave_unselected, other, start }, Vec::new())
                 }
-                None => (Vec::new(), None, false, HtmlControl::Unsupported),
+                None => (Vec::new(), None, false, HtmlControl::Unsupported, Vec::new()),
             }
         }
         "checkbox" => {
-            if members.len() > 1 || control.value().attr("disabled").is_some() {
-                return (Vec::new(), None, members.len() > 1, HtmlControl::Unsupported);
+            if control.value().attr("disabled").is_some() {
+                return (Vec::new(), None, true, HtmlControl::Unsupported, Vec::new());
+            }
+            if members.len() > 1 {
+                let options = members.iter().map(|member| option_label(*member, labels)).collect::<Vec<_>>();
+                let checked: Vec<usize> = members
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, member)| member.value().attr("checked").is_some().then_some(i))
+                    .collect();
+                return (options, None, true, HtmlControl::Multi, checked);
             }
             let options = if control.value().attr("checked").is_some() {
                 vec!["Checked".to_owned(), "Unchecked".to_owned()]
             } else {
                 vec!["Unchecked".to_owned(), "Checked".to_owned()]
             };
-            (options, Some(0), false, HtmlControl::Checkbox)
+            (options, Some(0), false, HtmlControl::Checkbox, Vec::new())
         }
         "select" => {
             if control.value().attr("multiple").is_some() {
-                return (Vec::new(), None, true, HtmlControl::Unsupported);
+                let options: Vec<String> = control.select(&selector("option")).map(|option| squash(option.text())).collect();
+                let checked: Vec<usize> = control
+                    .select(&selector("option"))
+                    .enumerate()
+                    .filter_map(|(i, option)| option.value().attr("selected").is_some().then_some(i))
+                    .collect();
+                return (options, None, true, HtmlControl::Multi, checked);
             }
             let authored: Vec<(String, bool, bool)> = control
                 .select(&selector("option"))
@@ -479,9 +546,9 @@ fn html_control(
                 .collect();
             match choice_options(&authored, required) {
                 Some((options, recommended, enabled, leave_unselected)) => {
-                    (options, recommended, false, HtmlControl::Select { enabled, leave_unselected })
+                    (options, recommended, false, HtmlControl::Select { enabled, leave_unselected }, Vec::new())
                 }
-                None => (Vec::new(), None, false, HtmlControl::Unsupported),
+                None => (Vec::new(), None, false, HtmlControl::Unsupported, Vec::new()),
             }
         }
         _ => {
@@ -500,7 +567,7 @@ fn html_control(
             } else {
                 (Vec::new(), None)
             };
-            (options, recommended, false, HtmlControl::Text { multiline, initial_lines })
+            (options, recommended, false, HtmlControl::Text { multiline, initial_lines }, Vec::new())
         }
     }
 }
@@ -516,8 +583,8 @@ fn html_question(
     let kind = control_kind(control);
     let name = control.value().attr("name").unwrap_or_default().to_owned();
     let id = if name.is_empty() { format!("field-{}", index + 1) } else { name.clone() };
-    let (options, recommended, multi, answering) = if name.is_empty() {
-        (Vec::new(), None, false, HtmlControl::Unsupported)
+    let (options, recommended, multi, answering, checked) = if name.is_empty() {
+        (Vec::new(), None, false, HtmlControl::Unsupported, Vec::new())
     } else {
         html_control(&kind, &field.members, labels)
     };
@@ -534,6 +601,7 @@ fn html_question(
             .collect(),
         recommended,
         multi,
+        checked,
         header: shape.headers[index].clone(),
     };
     (question, answering)
@@ -2616,7 +2684,7 @@ mod tests {
         assert_eq!(finding.recommended, Some(0));
         assert_eq!(
             form.controls[0],
-            HtmlControl::Radio { enabled: 3, leave_unselected: false, other: true }
+            HtmlControl::Radio { enabled: 3, leave_unselected: false, other: true, start: 0 }
         );
         let reason = &questions[1];
         assert_eq!(reason.header.as_deref(), Some("Reason"));
@@ -2665,7 +2733,7 @@ mod tests {
         let contexts: Vec<&str> = questions.iter().map(|question| question.context.as_str()).collect();
         assert_eq!(contexts, ["Now restarts the service.", "", ""]);
         assert_eq!(option_labels(&questions[0]), ["Now", "Later"]);
-        assert_eq!(form.controls[0], HtmlControl::Radio { enabled: 2, leave_unselected: false, other: true });
+        assert_eq!(form.controls[0], HtmlControl::Radio { enabled: 2, leave_unselected: false, other: true, start: 0 });
     }
 
     #[test]
@@ -2698,16 +2766,16 @@ mod tests {
             </form>";
         let (questions, form) = parse_html_ask(html).unwrap();
         assert_eq!(option_labels(&questions[0]), ["Leave unselected", "Alpha", "Beta"]);
-        assert_eq!(form.controls[0], HtmlControl::Radio { enabled: 2, leave_unselected: true, other: true });
+        assert_eq!(form.controls[0], HtmlControl::Radio { enabled: 2, leave_unselected: true, other: true, start: 0 });
         assert_eq!(option_labels(&questions[1]), ["Yes", "Other, later"]);
-        assert_eq!(form.controls[1], HtmlControl::Radio { enabled: 2, leave_unselected: false, other: false });
+        assert_eq!(form.controls[1], HtmlControl::Radio { enabled: 2, leave_unselected: false, other: false, start: 0 });
         assert_eq!(option_labels(&questions[2]), ["Keep"]);
         assert_eq!(questions[2].recommended, Some(0));
-        assert_eq!(form.controls[2], HtmlControl::Radio { enabled: 1, leave_unselected: false, other: true });
+        assert_eq!(form.controls[2], HtmlControl::Radio { enabled: 1, leave_unselected: false, other: true, start: 0 });
     }
 
     #[test]
-    fn html_checkbox_groups_unnamed_and_multi_selects_are_read_only() {
+    fn html_checkbox_groups_and_multi_selects_are_multi_controls() {
         let html = "<form>\
             <fieldset><legend>Features</legend><label><input type='checkbox' name='f' value='a'> A</label><label><input type='checkbox' name='f' value='b'> B</label></fieldset>\
             <fieldset><legend>Loose</legend><input type='text'></fieldset>\
@@ -2715,7 +2783,9 @@ mod tests {
             </form>";
         let (questions, form) = parse_html_ask(html).unwrap();
         assert_eq!(questions.len(), 3);
-        assert!(form.controls.iter().all(|control| *control == HtmlControl::Unsupported));
+        assert_eq!(form.controls[0], HtmlControl::Multi);
+        assert_eq!(form.controls[1], HtmlControl::Unsupported);
+        assert_eq!(form.controls[2], HtmlControl::Multi);
     }
 
     #[test]

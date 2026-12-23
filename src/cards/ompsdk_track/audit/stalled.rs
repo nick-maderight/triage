@@ -111,7 +111,6 @@ fn stalled_card(sid: &str, cwd: &str, entry_id: &str, headline: &str, detail: &s
             result: detail.to_owned(),
         },
         options: vec![CardOption { label: "Acknowledge".to_owned(), ..CardOption::default() }],
-        answerable: true,
         allow_other: false,
         questions: Vec::new(),
         body: Some(body),

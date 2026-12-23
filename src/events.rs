@@ -137,8 +137,6 @@ pub struct Card {
     pub star: Star,
     #[serde(default)]
     pub options: Vec<CardOption>,
-    /// False when the hub cannot type the answer (multi-select, pane gone).
-    pub answerable: bool,
     /// Ask cards whose dialog offers "Other (type your own)".
     pub allow_other: bool,
     /// Ask cards with more than one question: every question, first included.
@@ -184,6 +182,9 @@ pub struct CardQuestion {
     /// HTML ask questions carry one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub star: Option<Star>,
+    /// Multi-select: the question takes several picks, answered in `Answer.options`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub multi: bool,
 }
 
 fn default_allow_other() -> bool {
@@ -225,6 +226,8 @@ pub struct Swipe {
 pub struct Answer {
     pub option: Option<usize>,
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<usize>,
 }
 
 /// Request body of `POST /v1/cards/{id}/answer`.

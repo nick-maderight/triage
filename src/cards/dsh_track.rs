@@ -290,7 +290,6 @@ fn ask_permission(db: &Db, permission: &Permission, alive: impl Fn() -> bool) ->
                 recommended: *kind == "allow_once",
             })
             .collect(),
-        answerable: true,
         allow_other: false,
         questions: Vec::new(),
         body: Some(permission.scope.clone()),
@@ -2038,7 +2037,6 @@ done
             title: "Dsh prompt".to_owned(),
             star: crate::events::Star::default(),
             options: Vec::new(),
-            answerable: true,
             allow_other: false,
             questions: Vec::new(),
             body: Some("Earlier report".to_owned()),
