@@ -57,9 +57,22 @@
   (let ((base (format "/v1/panes/%s" (url-hexify-string pane))))
     (if suffix (concat base "/" suffix) base)))
 
+(defun triage-api--nulls (value)
+  "Return VALUE with each nil field or element turned into `:null'.
+`json-serialize' writes nil as {}, which the daemon refuses where it wants
+a string.  VALUE itself stays, so an empty body is still {}."
+  (cond ((vectorp value)
+         (vconcat (mapcar (lambda (v) (triage-api--nulls (or v :null))) value)))
+        ((consp value)
+         (mapcar (lambda (field)
+                   (cons (car field) (triage-api--nulls (or (cdr field) :null))))
+                 value))
+        (t value)))
+
 (defun triage-api--encode (body)
   "Serialize BODY to the JSON bytes sent as a request body."
-  (let ((json (json-serialize body :null-object :null :false-object :false)))
+  (let ((json (json-serialize (triage-api--nulls body)
+                              :null-object :null :false-object :false)))
     (if (multibyte-string-p json)
         (encode-coding-string json 'utf-8)
       json)))
