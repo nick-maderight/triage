@@ -10,7 +10,15 @@ use rusqlite::{OptionalExtension, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 use std::time::Duration;
 
-type HistoryPage = (Vec<(Card, Swipe)>, Option<i64>);
+type HistoryPage = (Vec<(Card, Swipe)>, Option<i64>, Option<Vec<Activity>>);
+
+/// Handled swipes in one UTC hour with one outcome.
+#[derive(Serialize)]
+pub struct Activity {
+    pub hour_ms: i64,
+    pub outcome: String,
+    pub count: i64,
+}
 
 fn to_json<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
@@ -713,11 +721,57 @@ impl Db {
         )
     }
 
+    fn activity_since_on(conn: &Connection, start_ms: i64) -> Result<Vec<Activity>> {
+        // shortcut: UTC hour buckets, switch to minutes if a client sits in a half-hour time zone
+        let mut stmt = conn.prepare(
+            "SELECT s.ts_ms / 3600000 * 3600000 AS hour_ms,
+                    CASE
+                      WHEN json_extract(s.data,'$.action') = 'skipped' THEN 'skipped'
+                      WHEN json_extract(s.data,'$.action') = 'later' THEN 'later'
+                      WHEN json_extract(s.data,'$.reason') LIKE 'launched%'
+                        OR json_extract(s.data,'$.reason') LIKE 'prompted%'
+                        OR json_extract(s.data,'$.reason') LIKE 'restored%' THEN 'dispatched'
+                      WHEN json_extract(s.data,'$.reason') LIKE '%in pane'
+                        OR json_extract(s.data,'$.reason') LIKE 'opened%' THEN 'pane'
+                      WHEN json_extract(s.data,'$.reason') LIKE 'typed%'
+                        OR json_extract(s.data,'$.reason') LIKE 'sent%'
+                        OR json_extract(s.data,'$.reason') LIKE 'answered%'
+                        OR json_extract(s.data,'$.reason') LIKE 'recorded%' THEN 'answered'
+                      ELSE 'closed'
+                    END AS outcome,
+                    COUNT(*) AS count
+             FROM events AS s
+             JOIN events AS c ON c.id = 'card:' || s.card_id
+             WHERE s.type = ?1
+               AND c.type IN (?2, ?3, ?4, ?5)
+               AND s.rowid = (
+                   SELECT MAX(newer.rowid) FROM events AS newer
+                   WHERE newer.type = ?1 AND newer.card_id = s.card_id
+               )
+               AND s.ts_ms >= ?6
+             GROUP BY hour_ms, outcome
+             ORDER BY hour_ms, outcome",
+        )?;
+        let rows = stmt.query_map(
+            params![
+                crate::events::T_SWIPE,
+                crate::events::T_CARD_ASK,
+                crate::events::T_CARD_FINDING,
+                crate::events::T_CARD_INFO,
+                crate::events::T_CARD_PLAN,
+                start_ms,
+            ],
+            |row| Ok(Activity { hour_ms: row.get(0)?, outcome: row.get(1)?, count: row.get(2)? }),
+        )?;
+        rows.collect()
+    }
+
     pub(crate) fn history_with_count_between(
         &self,
         limit: usize,
         source: Option<&str>,
         count_range: Option<(i64, i64)>,
+        activity_start: Option<i64>,
     ) -> Result<HistoryPage> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
@@ -725,8 +779,11 @@ impl Db {
         let count = count_range
             .map(|(start, end)| Self::history_count_between_on(&tx, start, end))
             .transpose()?;
+        let activity = activity_start
+            .map(|start| Self::activity_since_on(&tx, start))
+            .transpose()?;
         tx.commit()?;
-        Ok((cards, count))
+        Ok((cards, count, activity))
     }
 
     pub(crate) fn unresolved_cards_for_pane(&self, pane: &str) -> Result<Vec<Card>> {

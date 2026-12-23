@@ -6,6 +6,7 @@
 ;;; Code:
 (require 'ert)
 (require 'triage-inbox)
+(require 'triage-history)
 
 (ert-deftest triage-inbox-test-own-action-keeps-the-next-card-in-place ()
   "Removing the shown card keeps the next card at the same deck position."
@@ -604,6 +605,23 @@ A click leaves the pinned window selected, and so does marked text."
                 (models . (((selector . "provider/exec") (name . "Exec model"))))))
         (triage-inbox-executor)
         (should (equal offered "Default (omp smol role)"))))))
+
+(ert-deftest triage-history-test-open-done-card-leads-the-list ()
+  "History lists a finished card still open in the queue first, with the result open."
+  (with-temp-buffer
+    (triage-history-mode)
+    (let* ((open '((id . "d1") (kind . "info") (title . "Finished report") (created_ms . 1000)
+                   (status . "complete")))
+           (handled '((card . ((id . "h1") (kind . "ask") (title . "Handled ask")))
+                      (swipe . ((action . "answer") (at_ms . 2000)))))
+           (triage-queue-done (list open)))
+      (triage-history--show-body (current-buffer)
+                                 `((cards . (,handled)) (today_count . 2)))
+      (should (= (length tabulated-list-entries) 2))
+      (let* ((entry (car tabulated-list-entries))
+             (row (car entry)))
+        (should (equal (alist-get 'id (alist-get 'card row)) "d1"))
+        (should (equal (alist-get 'action (alist-get 'swipe row)) "open"))))))
 
 (provide 'triage-inbox-test)
 ;;; triage-inbox-test.el ends here

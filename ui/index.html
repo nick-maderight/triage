@@ -39,8 +39,7 @@ try {
 <button type="button" class="btn ghost square" id="btn-settings" aria-label="Settings" aria-keyshortcuts="S" aria-haspopup="dialog" data-od-id="settings-button"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg></button>
 <button type="button" class="btn ghost square" id="btn-theme" aria-label="Switch to dark mode" data-od-id="theme-toggle"></button>
 <button type="button" class="btn ghost" id="btn-compose" aria-keyshortcuts="c" data-od-id="compose-button"><svg class="compose-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="compose-label">New session</span> <kbd class="hint" aria-hidden="true">c</kbd></button>
-<button type="button" class="btn ghost" id="btn-done" aria-keyshortcuts="z" data-od-id="done-button" hidden>Done <span id="done-count">0</span> <kbd class="hint" aria-hidden="true">z</kbd></button>
-<button type="button" class="btn ghost" id="btn-history" aria-keyshortcuts="h" data-od-id="history-button">History <kbd class="hint" aria-hidden="true">h</kbd></button>
+<button type="button" class="btn ghost" id="btn-history" aria-keyshortcuts="h" data-od-id="history-button">History <span id="history-open-count" hidden></span> <kbd class="hint" aria-hidden="true">h</kbd></button>
 <button type="button" class="btn ghost square" id="btn-keys" aria-label="Keyboard shortcuts" aria-keyshortcuts="?" data-od-id="keys-button">?</button>
 </div>
 </nav>
@@ -70,16 +69,15 @@ try {
 <h2 id="history-title" data-od-id="history-title">History</h2>
 <button type="button" class="btn ghost" data-close data-od-id="history-close">Close <kbd class="hint" aria-hidden="true">Esc</kbd></button>
 </header>
-<ol class="history" id="history-list" data-od-id="history-list"></ol>
-</dialog>
-<dialog id="done" class="sheet" aria-labelledby="done-title" data-od-id="done-drawer">
-<header class="sheet-head" data-od-id="done-header">
-<h2 id="done-title">Done list</h2>
+<section class="history-open" id="history-open" aria-labelledby="history-open-title" hidden data-od-id="history-open">
+<header class="history-group">
+<h3 id="history-open-title">Finished, still open</h3>
 <button type="button" class="btn" id="done-close-all" aria-keyshortcuts="Z" data-od-id="done-close-all">Close all <kbd class="hint" aria-hidden="true">Z</kbd></button>
-<button type="button" class="btn ghost" data-close data-od-id="done-close">Close <kbd class="hint" aria-hidden="true">Esc</kbd></button>
 </header>
 <ol class="history" id="done-list" data-od-id="done-list"></ol>
-</dialog>
+</section>
+<h3 class="history-group" id="history-handled-title">Handled</h3>
+<ol class="history" id="history-list" data-od-id="history-list"></ol>
 </dialog>
 <dialog id="context" class="sheet" aria-labelledby="context-title" data-od-id="context-drawer">
 <header class="sheet-head" data-od-id="context-header">
@@ -250,8 +248,8 @@ try {
 <dt><kbd>j</kbd> <kbd>k</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Next / previous without acting</dd>
 <dt><kbd>g</kbd></dt><dd>Refresh the inbox, or the open Peek, History or Context</dd>
 <dt><kbd>h</kbd></dt><dd>History</dd>
-<dt><kbd>z</kbd></dt><dd>Done list: finished reports and Reading list cards waiting to close</dd>
-<dt><kbd>Z</kbd></dt><dd>Close every card in the Done list</dd>
+<dt><kbd>x</kbd></dt><dd>Run the suggested action, which the bottom of the card describes</dd>
+<dt><kbd>Z</kbd></dt><dd>Close every finished card listed in History</dd>
 <dt><kbd>c</kbd></dt><dd>New session from your own prompt</dd>
 <dt><kbd>S</kbd></dt><dd>Settings</dd>
 <dt><kbd>?</kbd></dt><dd>This sheet</dd>

@@ -78,7 +78,6 @@ A plist with :today (the count), :last-at (milliseconds), :error,
     (keymap-set map "?" #'triage-inbox-menu)
     (keymap-set map "q" #'quit-window)
     (keymap-set map "<remap> <mwheel-scroll>" #'triage-inbox-wheel)
-    (keymap-set map "z" #'triage-inbox-done)
     (keymap-set map "Z" #'triage-inbox-close-done)
     map)
   "Keymap for `triage-inbox-mode'.
@@ -289,11 +288,6 @@ and review rows as `(step . INDEX)'."
   (insert (propertize "Inbox zero" 'font-lock-face 'triage-title) "\n")
   (insert (propertize "Nothing is waiting on you." 'font-lock-face 'triage-muted)
           "\n\n")
-  (when triage-queue-done
-    (insert (propertize (format "Done list: %d · press z to open, Z to close all"
-                                (length triage-queue-done))
-                        'font-lock-face 'triage-muted)
-            "\n\n"))
   (triage-inbox--insert-history)
   (insert "\n")
   (dolist (row '(("ask" . "Choose an answer")
@@ -907,6 +901,16 @@ The sheet starts a fresh session for the card."
   (interactive)
   (triage-launch-dispatch (triage-inbox--card 'act) nil "act"))
 
+(defun triage-inbox-quick ()
+  "Run the shown card's one-click suggestion, as its dock row describes."
+  (interactive)
+  (let* ((card (triage-inbox--card 'quick))
+         (quick (triage-card-quick card)))
+    (unless quick (user-error "No quick action on this card"))
+    (if-let* ((pick (plist-get quick :pick)))
+        (triage-inbox--pick card pick)
+      (triage-inbox--act card (plist-get quick :verb) (plist-get quick :body)))))
+
 (defun triage-inbox-plan-into ()
   "Open the Plan into sheet with Act for the shown card."
   (interactive)
@@ -1031,18 +1035,6 @@ The choices come from the engine's catalog."
      :else (lambda (_status text)
              (message "%s" (propertize text 'face 'error))))))
 
-(defun triage-inbox-done ()
-  "Pick a Done card and move it into the deck to read or close."
-  (interactive)
-  (unless triage-queue-done
-    (user-error "The Done list is empty"))
-  (let* ((titles (mapcar (lambda (card)
-                           (cons (triage-card-title-of card) (alist-get 'id card)))
-                         triage-queue-done))
-         (choice (completing-read "Done: " titles nil t))
-         (id (cdr (assoc choice titles))))
-    (triage-queue-open-done id)))
-
 (defun triage-inbox-close-done ()
   "Close every card in the Done list, one request at a time."
   (interactive)
@@ -1113,9 +1105,7 @@ The choices come from the engine's catalog."
    ("k" "Previous card" triage-inbox-previous)
    ("g" "Refresh" triage-inbox-refresh)
    ("h" "History" triage-history)
-   ("z" "Done list" triage-inbox-done
-    :inapt-if-not (lambda () triage-queue-done))
-   ("Z" "Close Done list" triage-inbox-close-done
+   ("Z" "Close finished cards" triage-inbox-close-done
     :inapt-if-not (lambda () triage-queue-done))
    ("c" "New session" triage-new-session)
    ("S" "Settings" triage-settings)
