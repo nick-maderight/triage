@@ -1123,92 +1123,60 @@ textarea.field {
 .empty .empty-lead {
   color: var(--fg);
 }
-.empty-body {
-  display: grid;
-  gap: 24px;
-  margin-top: 16px;
+.empty.idle {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
-.empty-count {
-  font-size: 60px;
+.idle-today {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-top: 20px;
+}
+.idle-today b {
+  font-size: 56px;
   font-weight: 600;
   line-height: 1;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  color: var(--fg);
 }
-.empty-caption {
-  font-size: 13px;
-  color: var(--muted);
-}
-.board-outcomes {
+/* One row per day and one column per hour. A busier hour takes more of the accent. */
+.heat {
   display: grid;
-  gap: 6px;
-  max-width: 360px;
-  margin-top: 8px;
-}
-.board-bar {
-  display: flex;
-  gap: 2px;
-  height: 8px;
-}
-.board-seg {
-  flex: 0 0 0;
-  min-width: 2px;
-  background: var(--border);
-}
-.board-seg.board-closed {
-  background: var(--fg);
-}
-.board-seg.board-dispatched {
-  background: var(--hue);
-}
-.board-seg.board-answered {
-  background: var(--muted);
-}
-.board-legend {
+  flex: 1 0 240px;
+  grid-template-columns: 52px repeat(var(--hours), minmax(0, 1fr));
+  grid-template-rows: auto repeat(14, minmax(0, 1fr));
+  gap: 3px;
+  max-height: 640px;
+  margin-top: 20px;
   font-size: 12px;
   color: var(--muted);
 }
-.board {
-  overflow-x: auto;
-}
-.board-grid {
-  display: grid;
-  grid-template-columns: 44px repeat(24, minmax(0, 1fr));
-  grid-template-rows: 20px repeat(14, 20px);
-  align-items: center;
-  justify-items: center;
-  min-width: 560px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.board-hour {
-  justify-self: start;
+.heat-hour {
   white-space: nowrap;
 }
-.board-day {
-  justify-self: start;
+.heat-day {
+  align-self: center;
+  line-height: 1;
   white-space: nowrap;
 }
-.board-day.board-today {
+.heat-today {
+  font-weight: 500;
   color: var(--hue);
 }
-.board-dot {
-  border-radius: 50%;
-  background: var(--ink);
-}
-.board-dot.board-today {
-  background: var(--hue);
-}
-
-@media (min-width: 960px) {
-  .empty-body {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
-  }
+.heat-cell {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--hue) var(--heat, 0%), var(--rule));
 }
 @media (max-width: 639px) {
-  .board-grid {
-    grid-template-rows: 20px repeat(14, 14px);
+  .heat {
+    grid-template-columns: 44px repeat(var(--hours), minmax(0, 1fr));
+    gap: 2px;
+    max-height: 440px;
+    font-size: 11px;
   }
 }
 .empty.offline .btn {

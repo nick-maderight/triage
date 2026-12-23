@@ -408,7 +408,7 @@
         if (url.origin === location.origin && method === 'GET' && url.pathname === '/v1/history') {
           historyRequests++;
           return Promise.resolve(
-            new Response(JSON.stringify({ cards: [], today_count: 0 }), {
+            new Response(JSON.stringify({ cards: [], today_count: 0, activity: [] }), {
               headers: { 'Content-Type': 'application/json' },
             }),
           );
@@ -427,7 +427,7 @@
           'successful history retry clears the empty-state error',
         );
         assert(
-          main.textContent.includes('Handled today: 0'),
+          main.textContent.includes('0 handled today'),
           'empty state displays history after a successful retry',
         );
         return { scenario: 'history-retry', passed: true };

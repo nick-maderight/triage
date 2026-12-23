@@ -1693,104 +1693,69 @@ const S = {
       dock(c),
     );
   }
-  const BOARD_OUTCOMES = ['closed', 'dispatched', 'answered', 'pane', 'skipped', 'later'];
-  const BOARD_WORDS = {
-    closed: 'closed',
-    dispatched: 'dispatched',
-    answered: 'answered',
-    pane: 'in the pane',
-    skipped: 'skipped',
-    later: 'for later',
-  };
   const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const hourLabel = (hour) =>
-    hour === 0 ? '12 AM' : hour < 12 ? `${hour} AM` : hour === 12 ? '12 PM' : `${hour - 12} PM`;
+  const hourLabel = (hour) => `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}`;
   // Buckets the server's hourly activity into the 14 local days ending on dayStart. Row 0 is 13
   // days back and row 13 is today. A row outside the window is dropped.
   function idleBoard(hours, dayStart) {
     const first = new Date(dayStart);
     first.setDate(first.getDate() - 13);
-    const firstStart = first.getTime(),
-      cells = new Map(),
-      outcomes = new Map(BOARD_OUTCOMES.map((name) => [name, 0]));
-    for (const row of hours) {
-      const count = Number(row.count) || 0,
-        at = new Date(row.hour_ms),
-        dayMs = new Date(row.hour_ms).setHours(0, 0, 0, 0),
-        index = Math.round((dayMs - firstStart) / 86400000),
-        hour = at.getHours();
-      if (count <= 0 || index < 0 || index > 13) continue;
-      if (dayMs === dayStart && outcomes.has(row.outcome)) outcomes.set(row.outcome, outcomes.get(row.outcome) + count);
-      const key = index * 24 + hour,
-        cell = cells.get(key) || { row: index, hour, count: 0 };
-      cell.count += count;
-      cells.set(key, cell);
+    const rows = Array.from({ length: 14 }, () => Array(24).fill(0)),
+      totals = Array(24).fill(0);
+    let total = 0;
+    for (const { hour_ms, count } of hours) {
+      const row = rows[Math.round((new Date(hour_ms).setHours(0, 0, 0, 0) - first) / 86400000)],
+        hour = new Date(hour_ms).getHours();
+      if (!row) continue;
+      row[hour] += count;
+      totals[hour] += count;
+      total += count;
     }
-    const dots = [...cells.values()];
-    return {
-      dots,
-      outcomes: BOARD_OUTCOMES.map((name) => [name, outcomes.get(name)]).filter(([, n]) => n > 0),
-      max: dots.reduce((m, d) => Math.max(m, d.count), 0),
+    // A few stray night cards would add hours of blank columns. Hours are cut from each end while
+    // the cut ones hold at most 0.5% of the cards and none of today's.
+    const trim = (hour, step, stop) => {
+      for (
+        let cut = totals[hour];
+        hour !== stop && !rows[13][hour] && cut <= total * 0.005;
+        cut += totals[hour]
+      )
+        hour += step;
+      return hour;
     };
-  }
-  // The dot's area follows its count against the busiest hour. A quiet hour keeps a quarter of
-  // the cell so it stays visible.
-  function boardDot(cell, max, first, rowHeight) {
-    const day = new Date(first);
-    day.setDate(day.getDate() + cell.row);
-    const size = rowHeight * Math.max(0.25, Math.sqrt(cell.count / max));
-    return el('span', {
-      class: cell.row === 13 ? 'board-dot board-today' : 'board-dot',
-      title: `${DAY_NAMES[day.getDay()]} ${hourLabel(cell.hour)}, ${cell.count} handled`,
-      style: `grid-row:${cell.row + 2};grid-column:${cell.hour + 2};width:${size}px;height:${size}px;`,
-    });
-  }
-  function outcomeBar(outcomes) {
-    const total = outcomes.reduce((n, [, count]) => n + count, 0);
-    return el(
-      'div',
-      'board-outcomes',
-      el(
-        'div',
-        { class: 'board-bar', 'aria-hidden': 'true' },
-        outcomes.map(([name, count]) =>
-          el('span', { class: `board-seg board-${name}`, style: `flex-grow:${count};` }),
-        ),
-      ),
-      el(
-        'p',
-        'board-legend',
-        outcomes.map(([name, count]) => `${count} ${BOARD_WORDS[name]}`).join(' · '),
-      ),
-    );
+    return { rows, from: trim(0, 1, 8), to: trim(23, -1, 17), max: Math.max(...rows.flat()) };
   }
   function idleBoardView(hours) {
     const dayStart = historyDayStart(),
-      board = idleBoard(hours, dayStart),
-      first = new Date(dayStart);
-    first.setDate(first.getDate() - 13);
-    const rows = Array.from({ length: 14 }, (_, i) => {
-      const day = new Date(first);
-      day.setDate(day.getDate() + i);
-      return el(
-        'span',
-        { class: i === 13 ? 'board-day board-today' : 'board-day', style: `grid-row:${i + 2};grid-column:1;` },
-        i === 13 ? 'Today' : `${DAY_NAMES[day.getDay()]} ${day.getDate()}`,
-      );
-    });
-    const hourHeads = [0, 6, 12, 18].map((hour) =>
-      el('span', { class: 'board-hour', style: `grid-row:1;grid-column:${hour + 2};` }, hourLabel(hour)),
-    );
+      { rows, from, to, max } = idleBoard(hours, dayStart);
+    if (!max) return null;
+    const shown = Array.from({ length: to - from + 1 }, (_, i) => from + i),
+      labelEvery = shown.length > 18 ? 6 : 3;
     return el(
       'div',
-      'board',
-      el(
-        'div',
-        { class: 'board-grid', role: 'img', 'aria-label': 'Cards handled by hour over the last 14 days' },
-        rows,
-        hourHeads,
-        board.dots.map((cell) => boardDot(cell, board.max, first, 20)),
-      ),
+      {
+        class: 'heat',
+        role: 'img',
+        'aria-label': 'Cards handled by hour over the last 14 days',
+        style: `--hours:${shown.length};`,
+      },
+      el('span'),
+      shown.map((hour) => el('span', 'heat-hour', hour % labelEvery === 0 && hourLabel(hour))),
+      rows.map((counts, i) => {
+        const day = new Date(dayStart);
+        day.setDate(day.getDate() - 13 + i);
+        const name = i === 13 ? 'Today' : `${DAY_NAMES[day.getDay()]} ${day.getDate()}`;
+        return [
+          el('span', i === 13 ? 'heat-day heat-today' : 'heat-day', name),
+          shown.map((hour) =>
+            el('span', {
+              class: 'heat-cell',
+              title: `${name} ${hourLabel(hour)}, ${counts[hour]} handled`,
+              // The square root keeps quiet hours apart when one hour is far busier than the rest.
+              style: counts[hour] ? `--heat:${Math.round(18 + 82 * Math.sqrt(counts[hour] / max))}%;` : null,
+            }),
+          ),
+        ];
+      }),
     );
   }
   function emptyView() {
@@ -1809,37 +1774,32 @@ const S = {
     if (S.history.error) kids.push(h('p', { role: 'status' }, `History unavailable: ${S.history.error}`));
     else if (!S.history.hours && S.history.loading) kids.push(el('p', null, 'Loading recent history…'));
     if (S.history.hours) {
-      const outcomes = idleBoard(S.history.hours, historyDayStart()).outcomes;
       kids.push(
         el(
-          'div',
-          'empty-body',
+          'p',
+          'idle-today',
+          el('b', null, String(S.history.today)),
+          ' ',
           el(
-            'div',
-            'empty-stats',
-            el('p', 'empty-count', String(S.history.today)),
-            el(
-              'p',
-              'empty-caption',
-              'handled today',
-              S.history.lastAt == null
-                ? null
-                : [
-                    ', last at ',
-                    h(
-                      'time',
-                      { datetime: new Date(S.history.lastAt).toISOString(), title: new Date(S.history.lastAt).toLocaleString() },
-                      clock(S.history.lastAt),
-                    ),
-                  ],
-            ),
-            S.history.today > 0 && outcomeBar(outcomes),
+            'span',
+            null,
+            'handled today',
+            S.history.lastAt == null
+              ? null
+              : [
+                  ', last at ',
+                  h(
+                    'time',
+                    { datetime: new Date(S.history.lastAt).toISOString(), title: new Date(S.history.lastAt).toLocaleString() },
+                    clock(S.history.lastAt),
+                  ),
+                ],
           ),
-          idleBoardView(S.history.hours),
         ),
+        idleBoardView(S.history.hours),
       );
     }
-    return h('section', { class: 'empty', 'aria-labelledby': 'empty-title' }, kids);
+    return h('section', { class: 'empty idle', 'aria-labelledby': 'empty-title' }, kids);
   }
   // Shown where a deep-linked card would be once that card is no longer queued.
   function answeredLinkView() {
