@@ -30,6 +30,7 @@ test('two outcomes in one hour sum into one cell', () => {
   );
   assert.equal(result.rows[13][16], 5);
   assert.equal(result.max, 5);
+  assert.equal(result.rowTotals[13], 5, 'the day total sums every hour of its row');
 });
 
 test('midnight of 2 January is row 0 hour 0, midnight today is row 13 hour 0', () => {
