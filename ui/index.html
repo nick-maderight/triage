@@ -35,7 +35,8 @@ try {
 <button type="button" class="count-toggle" id="count-toggle" aria-label="Toggle card counts" aria-controls="counts" aria-expanded="false" data-od-id="count-toggle">…</button>
 <div class="counts" id="counts" data-od-id="counts">
 <ul id="kind-counts" aria-label="Cards waiting by kind" data-od-id="kind-counts"></ul>
-<button type="button" class="field picker-field" id="status-filter" value="" aria-keyshortcuts="F" aria-label="Filter by status" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" hidden data-od-id="status-filter"></button>
+<span class="sr-only" id="status-filter-label">Status filter</span>
+<button type="button" class="field picker-field" id="status-filter" value="" aria-keyshortcuts="F" aria-labelledby="status-filter-label status-filter" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" hidden data-od-id="status-filter"></button>
 <button type="button" class="btn" id="close-finished" aria-keyshortcuts="Z" hidden data-od-id="close-finished"></button>
 </div>
 <div class="connection" id="connection" data-state="connecting" role="status" aria-live="polite" data-od-id="connection"><span class="connection-dot" aria-hidden="true"></span><span class="connection-label">Connecting</span></div>

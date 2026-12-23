@@ -1554,8 +1554,13 @@
     assert(visible(document.querySelector('#btn-settings')), 'the Settings button is visible');
     assert(document.documentElement.scrollWidth <= innerWidth, 'the page does not scroll sideways');
     assert(bar.scrollWidth <= bar.clientWidth, 'the header bar does not overflow');
+    const filter = document.querySelector('#status-filter');
+    assert(
+      filter.hidden || visible(filter) || visible(document.querySelector('#count-toggle')),
+      'the status filter or the button that opens it is visible',
+    );
     // Visually hidden labels are 1px wide on purpose. Every other header item must show its whole content.
-    for (const item of document.querySelectorAll('.bar > *, .top-actions > *')) {
+    for (const item of document.querySelectorAll('.bar > *, .counts > *, .bar .picker-value, .top-actions > *')) {
       if (!visible(item) || item.getBoundingClientRect().width <= 1) continue;
       assert(
         item.scrollWidth <= item.clientWidth + 1,
