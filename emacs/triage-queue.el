@@ -49,6 +49,9 @@ These close together with `triage-queue-close-done'.")
 (defvar triage-queue-client-stale nil
   "Non-nil when the daemon was built from other client code than Emacs loaded.")
 
+(defvar triage-queue--reload-tried nil
+  "Daemon client hash that Emacs last reloaded itself for.")
+
 (defvar triage-queue-update-hook nil
   "Hook run after every queue apply, local action and connection change.")
 
@@ -82,6 +85,26 @@ EDIT is the edit of the card's option draft saved from its edit buffer,
 or nil before the first save."
   (note "") (other "") (step 0) (answers nil) (executor "") (executor-thinking "")
   (edit nil))
+
+(defun triage-queue--draft-slots ()
+  "Return the slot names of `triage-draft' in order."
+  (mapcar #'car (cdr (cl-struct-slot-info 'triage-draft))))
+
+(defun triage-queue--update-drafts (old)
+  "Rebuild every draft made while `triage-draft' had the slots OLD.
+A reload can change the slots.  A draft of the old shape then breaks each
+queue update."
+  (let ((new (triage-queue--draft-slots)))
+    (unless (equal old new)
+      (maphash (lambda (id draft)
+                 (let ((fresh (triage-draft--make)))
+                   (cl-loop for slot in old
+                            for index from 1
+                            when (memq slot new)
+                            do (setf (cl-struct-slot-value 'triage-draft slot fresh)
+                                     (aref draft index)))
+                   (puthash id fresh triage-queue--drafts)))
+               triage-queue--drafts))))
 
 (defun triage-queue-draft (card)
   "Return the draft for CARD, creating an empty one on first use."
@@ -239,6 +262,24 @@ report whose step is closed and whose session has no question queued."
                                             (alist-get 'uri (alist-get 'source card)))))
                               incoming))))))
 
+(declare-function triage-reload "triage")
+
+(defun triage-queue--reload ()
+  "Reload the client, then refresh the queue to clear the stale warning."
+  (triage-reload)
+  (triage-queue-refresh))
+
+(defun triage-queue--reload-when-copied (built)
+  "Reload the client once its files on disk hash to BUILT, the daemon's copy.
+Each BUILT gets one try, so a client that fails to load does not loop."
+  (when (and (not (equal built triage-queue--reload-tried))
+             ;; A file can be missing for a moment while a sync replaces it.
+             (equal built (ignore-error file-error
+                            (triage-api-client-hash
+                             (file-name-directory (symbol-file 'triage-api-url 'defun))))))
+    (setq triage-queue--reload-tried built)
+    (run-with-idle-timer 1 nil #'triage-queue--reload)))
+
 (defun triage-queue--apply (body)
   "Replace the queue with the good queue response BODY and prune drafts."
   (let* ((incoming (alist-get 'cards body))
@@ -267,6 +308,8 @@ report whose step is closed and whose session has no question queued."
           triage-queue-unreachable-since nil
           triage-queue--retry-delay 1)
     (triage-queue--cancel-retry)
+    (when triage-queue-client-stale
+      (triage-queue--reload-when-copied (alist-get 'emacs body)))
     (run-hooks 'triage-queue-update-hook)))
 
 (defun triage-queue--refresh-failed (reason)

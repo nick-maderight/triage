@@ -46,6 +46,9 @@
 (defvar-local triage-inbox--width nil
   "Text width the deck was last drawn for.")
 
+(defvar-local triage-inbox--drawn-stale nil
+  "Value of `triage-queue-client-stale' the deck was last drawn with.")
+
 (defvar-local triage-inbox--top nil
   "First card of the queue at the last update, or nil when it was empty.")
 
@@ -200,7 +203,8 @@ Signal a `user-error' when CARD is no longer in the queue."
       (setq triage-queue--remote-until (+ (float-time) 0.5))
       (message "Handled elsewhere · %s" remote-title))
     (let ((new-id (alist-get 'id (nth idx cards))))
-      (if (and new-id (equal new-id old-id))
+      (if (and new-id (equal new-id old-id)
+               (eq triage-inbox--drawn-stale triage-queue-client-stale))
           ;; Card data never changes under an id, so the deck keeps its drawing.
           (progn
             (setq triage-inbox--shown-card (nth idx cards))
@@ -344,6 +348,7 @@ redraw starts at the top."
           triage-inbox--shown-id id
           triage-queue-shown-id id
           triage-inbox--shown-card card
+          triage-inbox--drawn-stale triage-queue-client-stale
           triage-inbox--width (triage-render--width))
     (let ((inhibit-read-only t))
       (erase-buffer)
