@@ -1,13 +1,12 @@
 /*
- * The Triage web inbox in the achromatic ledger style.
- * The chrome holds no color. Ink and grays carry the screen, and the one blue marks the shown card
- * on the deck rail. Status alone gets color, green or amber for the connection and red for errors.
- * A session report's outcome above the card title uses the same three status colors.
- * Geist sets the text and Geist Mono the keys, IDs and counts. The peek pane keeps the terminal face
- * so box drawing stays aligned. The top bar and the card share one centered column (`--col`), so the
- * mark sits on the card's left edge and the last header control ends on its right edge. From 1100px
- * the card body puts evidence (.evidence) in a wide left column and the answer (.action-block)
- * in a 360px rail on the right.
+ * The Triage web inbox in a calm, neutral product style.
+ * Cool grays carry the chrome. One blue (`--hue`) marks the primary action, the recommended option,
+ * focus, the shown card on the deck rail and activity in the heat map. Status alone gets green,
+ * amber or red, and always next to a word. Geist sets the text and Geist Mono the keys, IDs, times
+ * and counts. The peek pane keeps the terminal face so box drawing stays aligned.
+ * The top bar and the card share one centered column (`--col`). From 1100px the card body puts
+ * evidence (.evidence) in a wide left column and the answer (.action-block) in a 360px rail. The
+ * home view puts the Finished list beside a narrow activity rail.
  */
 @font-face {
   font-family: 'Geist';
@@ -25,59 +24,65 @@
 }
 :root {
   color-scheme: light;
-  --ground: #f2f4f7;
+  --ground: #f4f5f7;
   --surface: #ffffff;
-  --raised: #eeeeee;
-  --raised-hover: #e5e5e5;
-  --border: #e6e6e6;
-  --rule: #f0f0f0;
-  --control: #d4d4d4;
-  --fg: #0a0a0a;
-  --muted: #6b6b6b;
-  --ink: #141414;
-  --ink-hover: #333333;
+  --raised: #eef0f3;
+  --raised-hover: #e3e6ea;
+  --border: #e2e5e9;
+  --rule: #eceef1;
+  --control: #cdd2d9;
+  --fg: #111318;
+  --muted: #5d6470;
+  --ink: #1b1e24;
+  --ink-hover: #343943;
   --on-ink: #ffffff;
-  --hue: #1d5fbf;
-  --tick: #8a8a8a;
-  --positive: #2e7d32;
-  --warning: #92400e;
-  --negative: #c4242a;
-  --negative-bg: #ffedea;
-  --negative-fg: #831c1e;
+  --hue: #2f5bd3;
+  --hue-hover: #2449b5;
+  --hue-soft: #eef3fd;
+  --on-hue: #ffffff;
+  --tick: #a3a9b3;
+  --positive: #23753a;
+  --warning: #8f4a0c;
+  --negative: #c0262d;
+  --negative-bg: #fdecec;
+  --negative-fg: #8a1c21;
   --clear: rgb(0 0 0 / 0);
-  --backdrop: rgb(10 10 10 / 0.32);
-  --float: 0 12px 32px rgb(0 0 0 / 0.1);
-  --sans: 'Geist', 'Inter', system-ui, sans-serif;
+  --backdrop: rgb(17 19 24 / 0.32);
+  --float: 0 12px 32px rgb(27 34 48 / 0.12);
+  --sans: 'Geist', system-ui, sans-serif;
   --mono: 'Geist Mono', ui-monospace, 'DejaVu Sans Mono', monospace;
   --term: ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
   --col: 1120px;
   --gutter: 24px;
-  --bar: 52px;
+  --bar: 56px;
   --hit: 36px;
-  --r-panel: 8px;
+  --r-panel: 10px;
   --r-control: 6px;
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --ground: #0a0a0a;
-  --surface: #141414;
-  --raised: #232323;
-  --raised-hover: #2c2c2c;
-  --border: #262626;
-  --rule: #1f1f1f;
-  --control: #3d3d3d;
-  --fg: #ededed;
-  --muted: #a3a3a3;
-  --ink: #ededed;
+  --ground: #0e1013;
+  --surface: #16181c;
+  --raised: #212429;
+  --raised-hover: #2a2e34;
+  --border: #272a30;
+  --rule: #1f2227;
+  --control: #3b4048;
+  --fg: #e8eaed;
+  --muted: #9ba1ab;
+  --ink: #e8eaed;
   --ink-hover: #ffffff;
-  --on-ink: #0a0a0a;
-  --hue: #6aa1ff;
-  --tick: #737373;
-  --positive: #4caf50;
-  --warning: #e0a245;
-  --negative: #f87171;
-  --negative-bg: #3b1212;
-  --negative-fg: #fecaca;
+  --on-ink: #0e1013;
+  --hue: #7ea3f5;
+  --hue-hover: #9ab8f8;
+  --hue-soft: #1a2233;
+  --on-hue: #0b1220;
+  --tick: #5c626c;
+  --positive: #5cc073;
+  --warning: #e3a54f;
+  --negative: #f47c7c;
+  --negative-bg: #3a1517;
+  --negative-fg: #fdcaca;
   --backdrop: rgb(0 0 0 / 0.6);
   --float: 0 12px 32px rgb(0 0 0 / 0.5);
 }
@@ -151,7 +156,7 @@ button:disabled {
   transform: translateY(1px);
 }
 :focus-visible {
-  outline: 2px solid var(--fg);
+  outline: 2px solid var(--hue);
   outline-offset: 2px;
 }
 main:focus-visible,
@@ -184,7 +189,7 @@ kbd {
   border-radius: 4px;
   background: var(--surface);
   color: var(--muted);
-  font: 500 12px/1 var(--mono);
+  font: 500 11px/1 var(--mono);
 }
 .sr-only {
   position: absolute;
@@ -279,6 +284,10 @@ kbd {
 .counts .zero b {
   color: var(--muted);
 }
+/* Kinds with nothing waiting add no information to the bar. */
+.counts .zero {
+  display: none;
+}
 .count-toggle {
   display: none;
   flex: none;
@@ -359,18 +368,19 @@ kbd {
   padding: 0;
 }
 .btn.primary {
-  background: var(--ink);
-  color: var(--on-ink);
+  background: var(--hue);
+  color: var(--on-hue);
 }
 .btn.primary:hover:not(:disabled) {
-  background: var(--ink-hover);
+  background: var(--hue-hover);
 }
 .btn .hint {
   height: 18px;
   min-width: 18px;
   padding: 0 4px;
-  border-color: var(--border);
+  border-color: var(--clear);
   background: var(--clear);
+  opacity: 0.85;
 }
 .btn.primary .hint {
   border-color: currentColor;
@@ -399,6 +409,7 @@ main {
 .card {
   position: relative;
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-height: 0;
   border: 1px solid var(--border);
@@ -538,11 +549,12 @@ main {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  margin: 8px 0 0;
+  margin: 6px 0 0;
   overflow: hidden;
-  font-size: 28px;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
 }
 .title.open {
   display: block;
@@ -554,8 +566,8 @@ main {
   align-items: center;
   gap: 8px;
   margin: 8px 0 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.4;
 }
 .report-status::before {
@@ -589,21 +601,23 @@ main {
 .more:hover:not(:disabled) {
   color: var(--fg);
 }
+/* Facts read as one line of label and value pairs under the title. */
 .facts {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 32px;
-  margin: 14px 0 0;
-  padding: 0 0 18px;
+  gap: 6px 24px;
+  margin: 12px 0 0;
+  padding: 0 0 16px;
   border-bottom: 1px solid var(--rule);
 }
 .fact {
-  display: grid;
+  display: flex;
   flex: none;
-  align-content: start;
-  gap: 2px;
+  align-items: baseline;
+  gap: 6px;
 }
 .fact dt {
+  flex: none;
   color: var(--muted);
   font-size: 12px;
 }
@@ -613,11 +627,15 @@ main {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.fact-from {
+.fact-from,
+.fact-directory {
   flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
 }
-.fact-from dd {
+.fact-from dd,
+.fact-directory dd {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -693,6 +711,7 @@ main {
   padding-top: 2px;
   color: var(--muted);
   font-size: 12px;
+  font-weight: 500;
   line-height: 1.5;
 }
 /* A section with no label gives its text the label's column. */
@@ -745,26 +764,29 @@ main {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 56px;
+  min-height: 52px;
   padding: 10px 14px;
   border: 1px solid var(--border);
   border-radius: var(--r-control);
   background: var(--surface);
+  color: var(--fg);
   text-align: left;
   transition:
-    background-color 120ms,
-    border-color 120ms,
-    transform 120ms;
+    background-color 150ms,
+    border-color 150ms,
+    transform 150ms;
 }
 .option:hover:not(:disabled) {
   border-color: var(--control);
   background: var(--ground);
 }
 .option.rec {
-  border-color: var(--ink);
+  border-color: var(--hue);
+  background: var(--hue-soft);
 }
 .option.rec:hover:not(:disabled) {
-  border-color: var(--ink);
+  border-color: var(--hue);
+  background: var(--hue-soft);
 }
 .option .num {
   width: 24px;
@@ -774,9 +796,13 @@ main {
   color: var(--fg);
 }
 .option.rec .num {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--on-ink);
+  border-color: var(--hue);
+  background: var(--hue);
+  color: var(--on-hue);
+}
+.option.rec .tag {
+  color: var(--hue);
+  font-weight: 500;
 }
 .opt-label {
   display: block;
@@ -809,9 +835,9 @@ main {
   line-height: 1;
 }
 .option.rec .box {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--on-ink);
+  border-color: var(--hue);
+  background: var(--hue);
+  color: var(--on-hue);
 }
 .other-form,
 .field-row {
@@ -1047,8 +1073,8 @@ textarea.field {
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 16px 10px 20px;
+  gap: 8px 16px;
+  padding: 10px 16px;
   border-top: 1px solid var(--border);
   border-radius: 0 0 var(--r-panel) var(--r-panel);
   background: var(--surface);
@@ -1062,25 +1088,21 @@ textarea.field {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
+  gap: 6px;
   margin-left: auto;
 }
 .dock-group .btn {
-  gap: 7px;
+  gap: 6px;
   padding: 0 10px;
-  background: var(--clear);
-}
-.dock-group .btn:hover:not(:disabled) {
-  background: var(--raised);
 }
 .dock-group .pane-actions {
   display: contents;
 }
 
-/* The one-click suggestion sits on its own row above the lead. */
+/* The one-click suggestion and its explanation share the dock's first slot. */
 .quick {
   display: flex;
-  flex: 1 0 100%;
+  flex: 1 1 340px;
   align-items: center;
   gap: 12px;
 }
@@ -1088,17 +1110,23 @@ textarea.field {
   flex: none;
   max-width: 60%;
   overflow: hidden;
-  border: 1px solid var(--ink);
+  border: 1px solid var(--hue);
   background: var(--surface);
+  color: var(--hue);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.quick-btn:hover:not(:disabled) {
+  background: var(--hue-soft);
 }
 .quick-help {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+  max-width: 60ch;
   font-size: 12px;
+  line-height: 1.45;
   color: var(--muted);
 }
 
@@ -1116,9 +1144,9 @@ textarea.field {
 }
 .empty h2 {
   margin-bottom: 4px;
-  font-size: 28px;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
+  font-size: 22px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
 }
 .empty p {
   color: var(--muted);
@@ -1132,30 +1160,16 @@ textarea.field {
   flex-direction: column;
   min-height: 0;
 }
-.idle-today {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  margin-top: 20px;
-}
-.idle-today b {
-  font-size: 56px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.04em;
-  color: var(--fg);
-}
-/* One row per day and one column per hour. A busier hour takes more of the accent. */
+/* One row per day and one column per hour, in small fixed cells. A busier hour takes more of the accent. */
 .heat {
   display: grid;
-  flex: 1 0 240px;
-  grid-template-columns: 52px repeat(var(--hours), minmax(0, 1fr));
-  grid-template-rows: auto repeat(14, minmax(0, 1fr));
+  flex: none;
+  grid-template-columns: 48px repeat(var(--hours), 12px) 28px;
+  grid-template-rows: 16px repeat(14, 12px);
   gap: 3px;
-  max-height: 640px;
-  margin-top: 20px;
-  font-size: 12px;
+  justify-content: start;
+  font-size: 11px;
+  line-height: 12px;
   color: var(--muted);
 }
 .heat-hour {
@@ -1163,28 +1177,80 @@ textarea.field {
 }
 .heat-day {
   align-self: center;
-  line-height: 1;
   white-space: nowrap;
 }
 .heat-today {
   font-weight: 500;
-  color: var(--hue);
+  color: var(--fg);
 }
 .heat-cell {
-  border-radius: 3px;
+  border-radius: 2px;
   background: color-mix(in srgb, var(--hue) var(--heat, 0%), var(--rule));
 }
-@media (max-width: 639px) {
-  .heat {
-    grid-template-columns: 44px repeat(var(--hours), minmax(0, 1fr));
-    gap: 2px;
-    max-height: 440px;
-    font-size: 11px;
-  }
+.heat-total {
+  align-self: center;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .empty.offline .btn {
   justify-self: start;
   margin-top: 12px;
+}
+
+/* The home view leads with what needs nothing and shows the recent activity under it. */
+.empty.idle.home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: safe center;
+  gap: 28px;
+  padding: 28px 28px 40px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.home-head {
+  display: grid;
+  gap: 2px;
+}
+.home-head h2 {
+  margin: 0 0 4px;
+}
+/* The rail heading matches the Finished header, whose button sets its height. */
+.home-activity h3 {
+  min-height: calc(var(--hit) + 8px);
+}
+.home-head .empty-lead {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.home-snoozed {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.home-activity {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  margin: 0;
+}
+.home-activity :is(h3, figcaption) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (max-width: 639px) {
+  .empty.idle.home {
+    gap: 24px;
+    padding: 20px 16px 28px;
+  }
+  /* A phone gives the suggestion the dock's first row and the other verbs the second. */
+  .quick {
+    flex-basis: 100%;
+  }
 }
 
 /* toasts */
@@ -1557,6 +1623,10 @@ dialog.modal[open]:has(.compose) {
   grid-auto-flow: row;
   grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
 }
+/* A quick-choice group with no options leaves no empty bar beside its picker. */
+.quick-row .segmented:empty {
+  display: none;
+}
 .quick-row .seg {
   padding-inline: 6px;
   overflow-wrap: anywhere;
@@ -1733,17 +1803,30 @@ dialog.picker::backdrop {
 .done-title {
   display: block;
   width: 100%;
+  min-height: 0;
   margin: 0;
   padding: 0;
   border: 0;
+  border-radius: 2px;
   background: none;
   color: inherit;
   font: inherit;
+  font-weight: 500;
   text-align: start;
   cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: var(--rule);
-  text-underline-offset: 3px;
+  transition: color 150ms;
+}
+@media (hover: hover) {
+  .done-title:hover {
+    color: var(--hue);
+  }
+}
+@media (pointer: coarse) {
+  .done-title {
+    display: flex;
+    align-items: center;
+    min-height: var(--hit);
+  }
 }
 .h-result {
   color: var(--muted);
@@ -2511,6 +2594,7 @@ dialog.picker::backdrop {
   }
   /* A long path wraps to its own line instead of pushing the short facts apart. */
   .fact-directory {
+    flex-basis: 100%;
     order: 1;
   }
 }

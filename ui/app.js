@@ -1746,40 +1746,47 @@ const S = {
         hour += step;
       return hour;
     };
-    return { rows, from: trim(0, 1, 8), to: trim(23, -1, 17), max: Math.max(...rows.flat()) };
+    return { rows, rowTotals: rows.map((row) => row.reduce((a, b) => a + b, 0)), from: trim(0, 1, 8), to: trim(23, -1, 17), max: Math.max(...rows.flat()) };
   }
   function idleBoardView(hours) {
     const dayStart = historyDayStart(),
-      { rows, from, to, max } = idleBoard(hours, dayStart);
+      { rows, rowTotals, from, to, max } = idleBoard(hours, dayStart);
     if (!max) return null;
     const shown = Array.from({ length: to - from + 1 }, (_, i) => from + i),
       labelEvery = shown.length > 18 ? 6 : 3;
     return el(
-      'div',
-      {
-        class: 'heat',
-        role: 'img',
-        'aria-label': 'Cards handled by hour over the last 14 days',
-        style: `--hours:${shown.length};`,
-      },
-      el('span'),
-      shown.map((hour) => el('span', 'heat-hour', hour % labelEvery === 0 && hourLabel(hour))),
-      rows.map((counts, i) => {
-        const day = new Date(dayStart);
-        day.setDate(day.getDate() - 13 + i);
-        const name = i === 13 ? 'Today' : `${DAY_NAMES[day.getDay()]} ${day.getDate()}`;
-        return [
-          el('span', i === 13 ? 'heat-day heat-today' : 'heat-day', name),
-          shown.map((hour) =>
-            el('span', {
-              class: 'heat-cell',
-              title: `${name} ${hourLabel(hour)}, ${counts[hour]} handled`,
-              // The square root keeps quiet hours apart when one hour is far busier than the rest.
-              style: counts[hour] ? `--heat:${Math.round(18 + 82 * Math.sqrt(counts[hour] / max))}%;` : null,
-            }),
-          ),
-        ];
-      }),
+      'figure',
+      'home-activity',
+      el('figcaption', null, 'Last 14 days'),
+      el(
+        'div',
+        {
+          class: 'heat',
+          role: 'img',
+          'aria-label': 'Cards handled by hour over the last 14 days',
+          style: `--hours:${shown.length};`,
+        },
+        el('span'),
+        shown.map((hour) => el('span', 'heat-hour', hour % labelEvery === 0 && hourLabel(hour))),
+        el('span'),
+        rows.map((counts, i) => {
+          const day = new Date(dayStart);
+          day.setDate(day.getDate() - 13 + i);
+          const name = i === 13 ? 'Today' : `${DAY_NAMES[day.getDay()]} ${day.getDate()}`;
+          return [
+            el('span', i === 13 ? 'heat-day heat-today' : 'heat-day', name),
+            shown.map((hour) =>
+              el('span', {
+                class: 'heat-cell',
+                title: `${name} ${hourLabel(hour)}, ${counts[hour]} handled`,
+                // The square root keeps quiet hours apart when one hour is far busier than the rest.
+                style: counts[hour] ? `--heat:${Math.round(18 + 82 * Math.sqrt(counts[hour] / max))}%;` : null,
+              }),
+            ),
+            el('span', 'heat-total', rowTotals[i] ? String(rowTotals[i]) : ''),
+          ];
+        }),
+      ),
     );
   }
   function emptyView() {
@@ -1791,39 +1798,36 @@ const S = {
         h('p', { class: 'empty-lead', role: 'status' }, 'Retrying automatically.'),
         h('button', { type: 'button', class: 'btn', 'data-retry': true, 'aria-keyshortcuts': 'g' }, 'Retry now', h('kbd', { class: 'hint', 'aria-hidden': 'true' }, 'g')),
       );
-    const kids = [
-      h('h2', { id: 'empty-title' }, 'Inbox zero'),
-      el('p', 'empty-lead', 'Nothing is waiting on you.'),
-    ];
-    if (S.history.error) kids.push(h('p', { role: 'status' }, `History unavailable: ${S.history.error}`));
-    else if (!S.history.hours && S.history.loading) kids.push(el('p', null, 'Loading recent history…'));
-    if (S.history.hours) {
-      kids.push(
+    const head = [h('h2', { id: 'empty-title' }, 'Nothing needs you')];
+    if (S.history.error) head.push(h('p', { role: 'status' }, `History unavailable: ${S.history.error}`));
+    else if (!S.history.hours && S.history.loading) head.push(el('p', null, 'Loading recent history…'));
+    else if (S.history.loaded)
+      head.push(
         el(
           'p',
-          'idle-today',
-          el('b', null, String(S.history.today)),
-          ' ',
-          el(
-            'span',
-            null,
-            'handled today',
-            S.history.lastAt == null
-              ? null
-              : [
-                  ', last at ',
-                  h(
-                    'time',
-                    { datetime: new Date(S.history.lastAt).toISOString(), title: new Date(S.history.lastAt).toLocaleString() },
-                    clock(S.history.lastAt),
-                  ),
-                ],
-          ),
+          'empty-lead',
+          `${S.history.today} handled today`,
+          S.history.lastAt == null
+            ? null
+            : [
+                ', last at ',
+                h(
+                  'time',
+                  { datetime: new Date(S.history.lastAt).toISOString(), title: new Date(S.history.lastAt).toLocaleString() },
+                  clock(S.history.lastAt),
+                ),
+              ],
         ),
-        idleBoardView(S.history.hours),
       );
-    }
-    return h('section', { class: 'empty idle', 'aria-labelledby': 'empty-title' }, kids);
+    const next = (S.deferred || []).reduce((a, c) => (a == null || c.until_ms < a ? c.until_ms : a), null);
+    if (next != null) head.push(el('p', 'home-snoozed', `${S.deferred.length} snoozed, next back at ${clock(next)}`));
+    const board = S.history.hours && idleBoardView(S.history.hours);
+    return h(
+      'section',
+      { class: 'empty idle home', 'aria-labelledby': 'empty-title' },
+      h('header', { class: 'home-head' }, head),
+      board,
+    );
   }
   // Shown where a deep-linked card would be once that card is no longer queued.
   function answeredLinkView() {
@@ -1879,7 +1883,7 @@ const S = {
         ? `${c.kind}, ${S.idx + 1} of ${S.cards.length}, ${titleOf(c)}`
         : !S.initialized && S.connection === 'reconnecting'
           ? 'Daemon unreachable. Reconnecting to daemon.'
-          : 'Inbox zero. Nothing is waiting on you.';
+          : 'Nothing needs you.';
       announce(result ? `${result}. ${next}` : next);
     }
   }

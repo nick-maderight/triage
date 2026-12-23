@@ -57,6 +57,7 @@ function harness() {
     $: (selector) => (selector === '#connection' ? connection : label),
     h: node,
     el: (tag, props, ...children) => node(tag, props || {}, ...children),
+    clock: (ms) => new Date(ms).toISOString().slice(11, 16),
     chip: (kind) => node('span', `chip-${kind}`, kind),
     render: () => rendered.push(heading(context.emptyView())),
     setTimeout: (fn) => {
@@ -91,7 +92,7 @@ test('a drop that outlasts the grace period shows the offline view, and recovery
   flush();
   context.setConnection('connected');
 
-  assert.deepEqual(rendered, ['Daemon unreachable', 'Inbox zero'], 'empty view follows disconnect and recovery');
+  assert.deepEqual(rendered, ['Daemon unreachable', 'Nothing needs you'], 'empty view follows disconnect and recovery');
   assert.equal(connection.dataset.state, 'connected');
   assert.equal(label.textContent, 'Connected');
 });
@@ -135,4 +136,27 @@ test('the online inbox holds no Done button, even with finished cards waiting', 
   };
   visit(view);
   assert.deepEqual(buttons, [], 'finished cards live in History, not on the idle screen');
+});
+
+test('deferred cards show one line with their count and earliest return', () => {
+  const { context } = harness();
+  context.S.deferred = [
+    { id: 'a', until_ms: Date.UTC(2026, 0, 2, 9, 40) },
+    { id: 'b', until_ms: Date.UTC(2026, 0, 2, 8, 10) },
+  ];
+  const line = (node) => {
+    if (!node || typeof node !== 'object') return null;
+    if (String(node.props?.class || '').includes('home-snoozed')) return text(node);
+    for (const child of node.children || []) {
+      const found = line(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  assert.equal(line(context.emptyView()), '2 snoozed, next back at 08:10');
+});
+
+test('the home shows no snoozed line without deferred cards', () => {
+  const { context } = harness();
+  assert.equal(text(context.emptyView()).includes('snoozed'), false);
 });
