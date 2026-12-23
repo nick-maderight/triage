@@ -28,14 +28,17 @@
     "triage-inbox.el" "triage-context.el" "triage-clock.el" "triage.el")
   "Client source files, in the order the daemon hashes them.")
 
+(defun triage-api-client-hash (dir)
+  "Return the SHA-256 of the client source files in DIR."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (dolist (file triage-api-client-files)
+      (goto-char (point-max))
+      (insert-file-contents-literally (expand-file-name file dir)))
+    (secure-hash 'sha256 (buffer-string))))
+
 (defconst triage-api-client-sha
-  (let ((dir (file-name-directory (or load-file-name buffer-file-name))))
-    (with-temp-buffer
-      (set-buffer-multibyte nil)
-      (dolist (file triage-api-client-files)
-        (goto-char (point-max))
-        (insert-file-contents-literally (expand-file-name file dir)))
-      (secure-hash 'sha256 (buffer-string))))
+  (triage-api-client-hash (file-name-directory (or load-file-name buffer-file-name)))
   "SHA-256 of the client source files beside this one, read as it loads.
 `GET /v1/queue' names the hash of the daemon's own copy as `emacs'.")
 

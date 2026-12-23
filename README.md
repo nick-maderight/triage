@@ -308,7 +308,7 @@ The Emacs client uses `j`/`k` or Left/Right to switch cards. After a card action
 
 A card taller than its window keeps its Action section and key dock on screen. They show in a window of their own under the card, and the card scrolls above them. A key pressed in that lower window acts on the card, and the mouse wheel over it scrolls the card. An Action section taller than two thirds of the window is pinned from its first choice. When the choices are taller than that too, the whole card scrolls.
 
-Emacs loads the client from the directory on its `load-path`, which nothing updates when the daemon is deployed. The client hashes its source files as it loads and compares that hash with `emacs` from `/v1/queue`. When they differ, the deck opens with "Client differs from the daemon" and names the directory to update before `M-x triage-reload`. A stale client can otherwise offer actions the daemon refuses.
+Emacs loads the client from the directory on its `load-path`, which nothing updates when the daemon is deployed. The client hashes its source files as it loads and compares that hash with `emacs` from `/v1/queue`. When they differ, the deck opens with "Client differs from the daemon" and names the directory to update. Once the files in that directory match the daemon, Emacs reloads them the next time it is idle and the warning goes away. Each daemon build gets one automatic reload. Run `M-x triage-reload` if that one fails. A stale client can otherwise offer actions the daemon refuses.
 
 Card actions use Magit-style mnemonic keys, and every dock button prints its key: `d` Dispatch new session, `m` Send next prompt, `D` Do next step, `f` Fix, `A` Act, `p` Plan, `P` Plan into, `a` Acknowledge, `C` Acknowledge & close, `r` Request final report, `R` Restore run, `O` Open in CLI, `s` Skip, `l` Later, `t` Context, `v` Peek, `J` Jump, `n` Note, `o` Other, `w` Copy reply. `?` lists every key on the shown card. `m` sends one more turn to the card's own session, and `d` opens the launch sheet on the card and starts a fresh session.
 
@@ -340,7 +340,7 @@ To load changed Emacs files into a running Emacs, run `make -C emacs compile` an
 
 Every daemon deploy, even one that changed nothing under `emacs/`, runs `deploy/emacs-client.sh` from a worktree at the commit you built. It copies the client into the directory Emacs loads and removes `*.elc` there. Never copy single files by hand, because the daemon hashes all of them. `AGENTS.md` makes this step a requirement for every deploy.
 
-Then reload every Emacs that uses the daemon, and check the hashes.
+Every Emacs that uses the daemon then reloads itself at its next queue update. The two reload commands below do it at once. Then check the hashes.
 
 ```sh
 emacsclient --socket-name=$HOME/.emacs.d/server/default --eval '(progn (triage-reload) (triage-queue-refresh))'
@@ -352,7 +352,7 @@ ssh -o BatchMode=yes magicbook 'PATH=/opt/homebrew/bin:$PATH emacsclient -a fals
 
 Syncthing carries the directory to the Mac. If its files lag, run `scp -p ~/Documents/projects/triage/emacs/*.el magicbook:Documents/projects/triage/emacs/` first. The daemon's hash, the Fedora hash and the Mac hash must be the same value, and both stale flags must be `nil`. Put those three hashes in your worklog entry.
 
-When the deck already warns, start at the reload. If the hashes still differ after it, the directory holds the wrong commit. Find the commit the daemon was built from, usually `origin/master`, and run `deploy/emacs-client.sh` from there. The deck warns until each Emacs has loaded the same commit.
+A warning that stays on the deck means the directory holds the wrong commit or the reload failed. Evaluate `(triage-api-client-hash "~/Documents/projects/triage/emacs/")` in that Emacs and compare that hash with the one the daemon reports. If they match, run the reload and read its error. If they differ, find the commit the daemon was built from, usually `origin/master`, and run `deploy/emacs-client.sh` from there.
 
 ## License
 MIT. See `LICENSE`. The bundled Geist and Geist Mono fonts in `ui/fonts/` are under the SIL Open Font License 1.1, in `ui/fonts/OFL.txt`.
