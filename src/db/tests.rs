@@ -713,7 +713,7 @@ fn history_orders_latest_swipes_newest_first() {
     db.swipe(&swipe("first", "done", 10, None)).unwrap();
     db.swipe(&swipe("second", "skipped", 11, None)).unwrap();
     db.swipe(&swipe("first", "done", 12, None)).unwrap();
-    let (history, count) = db.history_with_count_between(10, None, None).unwrap();
+    let (history, count, _) = db.history_with_count_between(10, None, None, None).unwrap();
     assert_eq!(count, None);
     assert_eq!(
         history
@@ -733,9 +733,30 @@ fn plan_card_is_visible_in_queue_and_history_count() {
     assert_eq!(db.queue(100).unwrap()[0].id, "plan");
 
     db.swipe(&swipe(&plan.id, "done", 20, None)).unwrap();
-    let (history, count) = db.history_with_count_between(10, None, Some((20, 21))).unwrap();
+    let (history, count, _) = db.history_with_count_between(10, None, Some((20, 21)), None).unwrap();
     assert_eq!(history[0].0.id, "plan");
     assert_eq!(count, Some(1));
+}
+
+#[test]
+fn activity_buckets_newest_swipe_by_hour_and_sums_to_count() {
+    let db = db();
+    let hour = 3_600_000;
+    db.insert_card(&card("twice", 2, 1, "%1")).unwrap();
+    db.insert_card(&card("skipped", 2, 2, "%2")).unwrap();
+    db.swipe(&swipe("twice", "later", 9 * hour + 5, Some(10 * hour))).unwrap();
+    db.swipe(&swipe("twice", "done", 10 * hour + 7, None)).unwrap();
+    db.swipe(&swipe("skipped", "skipped", 11 * hour + 9, None)).unwrap();
+    let (_, count, activity) = db
+        .history_with_count_between(10, None, Some((0, 24 * hour)), Some(0))
+        .unwrap();
+    let activity = activity.unwrap();
+    let rows: Vec<(i64, &str, i64)> = activity
+        .iter()
+        .map(|row| (row.hour_ms, row.outcome.as_str(), row.count))
+        .collect();
+    assert_eq!(rows, [(10 * hour, "closed", 1), (11 * hour, "skipped", 1)]);
+    assert_eq!(activity.iter().map(|row| row.count).sum::<i64>(), count.unwrap());
 }
 
 #[test]

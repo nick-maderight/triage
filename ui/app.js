@@ -36,7 +36,7 @@ const S = {
   offlineTimer: 0,
   historyPromise: null,
   historyPromiseDate: null,
-  history: { loading: false, loaded: false, dayStart: null, error: null, today: 0, lastAt: null },
+  history: { loading: false, loaded: false, dayStart: null, error: null, today: 0, lastAt: null, hours: null },
   dialogFocus: new WeakMap(),
   sheetCardId: null,
   sheetEngine: '',
@@ -198,6 +198,15 @@ const S = {
   // one key, while a card that does not offer it answers neither. The keys match
   // triage-card-actions in emacs/triage-card.el.
   const ACTIONS = {
+    // The one-click suggestion. Its label and help come from quickOf, which answers null when the
+    // card offers none.
+    quick: {
+      key: 'x',
+      label: (c) => quickOf(c)?.label,
+      offered: (c) => Boolean(quickOf(c)),
+      help: (c) => quickOf(c)?.help,
+      run: (c) => quickOf(c)?.run(),
+    },
     // Plan keeps one shape wherever a card offers it. A report with an open step plans that step
     // in a session of its own when the report came from a tmux pane.
     plan: {
@@ -232,6 +241,7 @@ const S = {
     close: {
       key: 'C',
       label: 'Acknowledge & close',
+      help: 'Acknowledges the card and closes its session.',
       offered: paneOf,
       run: (c) => act(c, 'close', { note: noteValue(c) }, 'close'),
     },
@@ -251,13 +261,20 @@ const S = {
     ack: {
       key: 'a',
       label: 'Acknowledge',
+      help: 'Acknowledges the card and files it in History.',
       offered: (c) => c.kind === 'info',
       run: (c) => act(c, 'answer', { option: null, text: null, note: noteValue(c) }, 'ack'),
     },
     skip: { key: 's', label: 'Skip', run: (c) => act(c, 'skip', {}, 'skip') },
     context: { key: 't', label: 'Context', run: (c) => openContext(c.id) },
     later: { key: 'l', label: 'Later', run: (c) => act(c, 'later', { minutes: 60 }, 'later') },
-    peek: { key: 'v', label: 'Peek', offered: shownPane, run: (c) => openPeek(c) },
+    peek: {
+      key: 'v',
+      label: 'Peek',
+      offered: shownPane,
+      help: 'Shows the pane, where this prompt takes its answer.',
+      run: (c) => openPeek(c),
+    },
     jump: { key: 'J', label: 'Jump', offered: shownPane, run: (c) => jump(c) },
     note: { key: 'n', run: () => $('#note')?.focus() },
     other: { key: 'o', offered: (c) => otherAllowed(c), run: (c) => toggleOther(c) },
@@ -298,7 +315,55 @@ const S = {
   function optionTask(option) {
     const label = option.label.trimStart().toLowerCase();
     if (!label.startsWith('investigate')) return 'act';
-    return label.includes('fix') ? 'fix' : 'investigate';
+    // Alert findings say Investigate, but their direction asks for the fix to go out.
+    return label.includes('fix') || /ship the fix/i.test(option.direction || '') ? 'fix' : 'investigate';
+  }
+  // Returns the one-click suggestion for a card, or null. A launch sends the same fields as the
+  // session sheet, using the daemon's defaults for the rest.
+  function quickOf(c) {
+    // Record-only answers keep their own option button, because the producer may send mail.
+    if (c.record_only) return null;
+    const note = noteValue(c),
+      launch = (task, answer = null, picks = '') => ({
+        label: `Plan into + ${task[0].toUpperCase()}${task.slice(1)}`,
+        help: `${picks}${MODES['plan-into']} ${TASKS[task].help}`,
+        run: () =>
+          act(
+            c,
+            answer ? 'answer' : 'dispatch-new',
+            { ...answer, mode: 'plan-into', task, note, engine: ompsdkOf(c) ? 'ompsdk' : dshOf(c) ? 'dsh' : null },
+            'quick',
+          ),
+      });
+    if (c.kind === 'info') {
+      const notice = c.status === 'notice',
+        broken = notice && ['warn', 'warning', 'error'].includes(c.level);
+      if (!hasStep(c) && !note && !broken) return null;
+      return launch(notice && !hasStep(c) ? 'fix' : 'act');
+    }
+    if (!answerable(c)) return null;
+    if (c.questions?.length) {
+      const answers = c.questions.map((q, i) => {
+        const option = q.options.findIndex((o) => o.recommended);
+        return draft(c).answers?.[i] ?? (option < 0 ? null : { option });
+      });
+      if (answers.includes(null)) return null;
+      const picks = `Answers ${answers.map((a, i) => a.text || c.questions[i].options[a.option].label).join(', ')}. `;
+      return c.kind === 'finding'
+        ? launch('act', { answers }, picks)
+        : { label: 'Answer as recommended', help: picks.trim(), run: () => act(c, 'answer', { answers, note }, 'quick') };
+    }
+    const i = (c.options || []).findIndex((o) => o.recommended),
+      option = c.options?.[i];
+    if (!option) return null;
+    if (c.kind === 'finding') return launch(optionTask(option), { option: i, text: null }, `Answers ${option.label}. `);
+    return {
+      label: option.label,
+      help:
+        option.description ||
+        (c.kind === 'plan' ? 'Approves the plan, and the session runs it.' : 'Sends the recommended answer to the session.'),
+      run: () => pick(c, i),
+    };
   }
   const byPriority = (a, b) =>
     Number(a.priority || 5) - Number(b.priority || 5) ||
@@ -397,9 +462,10 @@ const S = {
     updateCounts();
     setConnection(S.connection);
     document.title = S.cards.length ? `(${S.cards.length}) triage` : 'triage — decision inbox';
-    $('#btn-done')?.toggleAttribute('hidden', !S.done.length);
-    if ($('#done-count')) $('#done-count').textContent = String(S.done.length);
-    if ($('#done')?.open) renderDone();
+    const open = $('#history-open-count');
+    open.textContent = String(S.done.length);
+    open.hidden = !S.done.length;
+    if ($('#history')?.open) renderDone();
   }
   function snapshot() {
     const d = S.shownId && S.drafts.get(S.shownId),
@@ -690,10 +756,13 @@ const S = {
     if (!S.historyPromise || S.historyPromiseDate !== todayStart) {
       const tomorrow = new Date(today);
       tomorrow.setDate(tomorrow.getDate() + 1);
+      const from = new Date(todayStart);
+      from.setDate(from.getDate() - 13);
       const params = new URLSearchParams({
         limit: '50',
         today_start_ms: String(todayStart),
         today_end_ms: String(tomorrow.getTime()),
+        activity_start_ms: String(from.getTime()),
       });
       const promise = api(`/v1/history?${params}`)
         .then((q) => {
@@ -702,6 +771,7 @@ const S = {
           const currentDay = todayStart === historyDayStart();
           if (currentDay) {
             S.history.today = q.today_count;
+            S.history.hours = q.activity ?? null;
             S.history.error = null;
           }
           if (!currentDay || S.historyPromise !== promise) return null;
@@ -1487,7 +1557,9 @@ const S = {
           value: oneLine(d.note),
           disabled: busy,
           oninput: (e) => {
+            const was = Boolean(draft(c).note);
             draft(c).note = e.target.value;
+            if (was !== Boolean(draft(c).note) && S.shownId === c.id) $('.dock')?.replaceWith(dock(c));
           },
         }),
         micButton('note', 'Dictate the note'),
@@ -1506,6 +1578,8 @@ const S = {
       return key;
     });
   }
+  // An action's help is a sentence, or a function of the card that returns one.
+  const labelHelp = (help, c) => (typeof help === 'function' ? help(c) : help);
   // The dock draws the card's actions from the table. The lead becomes the primary button. Every
   // other labeled action the card offers follows it.
   function dock(c) {
@@ -1529,11 +1603,38 @@ const S = {
           hint(key),
         );
       },
-      group = Object.keys(ACTIONS).filter((id) => id !== lead && labelOf(c, id)),
-      pane = group.filter((id) => id === 'peek' || id === 'jump');
+      group = Object.keys(ACTIONS).filter((id) => id !== lead && id !== 'quick' && labelOf(c, id)),
+      pane = group.filter((id) => id === 'peek' || id === 'jump'),
+      quickOffered = offers(c, 'quick') && ACTIONS.quick.run,
+      leadHelp = !quickOffered && lead && ACTIONS[lead].help ? el('p', { class: 'quick-help' }, labelHelp(ACTIONS[lead].help, c)) : null,
+      quick = quickOffered
+        ? el(
+            'div',
+            'quick',
+            el(
+              'button',
+              {
+                type: 'button',
+                class: 'btn quick-btn',
+                'aria-keyshortcuts': ACTIONS.quick.key,
+                'aria-describedby': 'quick-help',
+                'data-od-id': ident('button-quick', c),
+                disabled: S.pending?.id === c.id,
+                onclick: () => {
+                  if (!actionBlocked(c, 'quick')) ACTIONS.quick.run(c);
+                },
+              },
+              labelOf(c, 'quick'),
+              hint(ACTIONS.quick.key),
+            ),
+            el('p', { class: 'quick-help', id: 'quick-help' }, ACTIONS.quick.help(c)),
+          )
+        : null;
     return el(
       'footer',
       'dock',
+      quick,
+      leadHelp,
       lead && control(lead),
       el(
         'div',
@@ -1592,6 +1693,106 @@ const S = {
       dock(c),
     );
   }
+  const BOARD_OUTCOMES = ['closed', 'dispatched', 'answered', 'pane', 'skipped', 'later'];
+  const BOARD_WORDS = {
+    closed: 'closed',
+    dispatched: 'dispatched',
+    answered: 'answered',
+    pane: 'in the pane',
+    skipped: 'skipped',
+    later: 'for later',
+  };
+  const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const hourLabel = (hour) =>
+    hour === 0 ? '12 AM' : hour < 12 ? `${hour} AM` : hour === 12 ? '12 PM' : `${hour - 12} PM`;
+  // Buckets the server's hourly activity into the 14 local days ending on dayStart. Row 0 is 13
+  // days back and row 13 is today. A row outside the window is dropped.
+  function idleBoard(hours, dayStart) {
+    const first = new Date(dayStart);
+    first.setDate(first.getDate() - 13);
+    const firstStart = first.getTime(),
+      cells = new Map(),
+      outcomes = new Map(BOARD_OUTCOMES.map((name) => [name, 0]));
+    for (const row of hours) {
+      const count = Number(row.count) || 0,
+        at = new Date(row.hour_ms),
+        dayMs = new Date(row.hour_ms).setHours(0, 0, 0, 0),
+        index = Math.round((dayMs - firstStart) / 86400000),
+        hour = at.getHours();
+      if (count <= 0 || index < 0 || index > 13) continue;
+      if (dayMs === dayStart && outcomes.has(row.outcome)) outcomes.set(row.outcome, outcomes.get(row.outcome) + count);
+      const key = index * 24 + hour,
+        cell = cells.get(key) || { row: index, hour, count: 0 };
+      cell.count += count;
+      cells.set(key, cell);
+    }
+    const dots = [...cells.values()];
+    return {
+      dots,
+      outcomes: BOARD_OUTCOMES.map((name) => [name, outcomes.get(name)]).filter(([, n]) => n > 0),
+      max: dots.reduce((m, d) => Math.max(m, d.count), 0),
+    };
+  }
+  // The dot's area follows its count against the busiest hour. A quiet hour keeps a quarter of
+  // the cell so it stays visible.
+  function boardDot(cell, max, first, rowHeight) {
+    const day = new Date(first);
+    day.setDate(day.getDate() + cell.row);
+    const size = rowHeight * Math.max(0.25, Math.sqrt(cell.count / max));
+    return el('span', {
+      class: cell.row === 13 ? 'board-dot board-today' : 'board-dot',
+      title: `${DAY_NAMES[day.getDay()]} ${hourLabel(cell.hour)}, ${cell.count} handled`,
+      style: `grid-row:${cell.row + 2};grid-column:${cell.hour + 2};width:${size}px;height:${size}px;`,
+    });
+  }
+  function outcomeBar(outcomes) {
+    const total = outcomes.reduce((n, [, count]) => n + count, 0);
+    return el(
+      'div',
+      'board-outcomes',
+      el(
+        'div',
+        { class: 'board-bar', 'aria-hidden': 'true' },
+        outcomes.map(([name, count]) =>
+          el('span', { class: `board-seg board-${name}`, style: `flex-grow:${count};` }),
+        ),
+      ),
+      el(
+        'p',
+        'board-legend',
+        outcomes.map(([name, count]) => `${count} ${BOARD_WORDS[name]}`).join(' · '),
+      ),
+    );
+  }
+  function idleBoardView(hours) {
+    const dayStart = historyDayStart(),
+      board = idleBoard(hours, dayStart),
+      first = new Date(dayStart);
+    first.setDate(first.getDate() - 13);
+    const rows = Array.from({ length: 14 }, (_, i) => {
+      const day = new Date(first);
+      day.setDate(day.getDate() + i);
+      return el(
+        'span',
+        { class: i === 13 ? 'board-day board-today' : 'board-day', style: `grid-row:${i + 2};grid-column:1;` },
+        i === 13 ? 'Today' : `${DAY_NAMES[day.getDay()]} ${day.getDate()}`,
+      );
+    });
+    const hourHeads = [0, 6, 12, 18].map((hour) =>
+      el('span', { class: 'board-hour', style: `grid-row:1;grid-column:${hour + 2};` }, hourLabel(hour)),
+    );
+    return el(
+      'div',
+      'board',
+      el(
+        'div',
+        { class: 'board-grid', role: 'img', 'aria-label': 'Cards handled by hour over the last 14 days' },
+        rows,
+        hourHeads,
+        board.dots.map((cell) => boardDot(cell, board.max, first, 20)),
+      ),
+    );
+  }
   function emptyView() {
     if (S.connection === 'reconnecting' && (S.offline || !S.initialized))
       return h(
@@ -1605,40 +1806,39 @@ const S = {
       h('h2', { id: 'empty-title' }, 'Inbox zero'),
       el('p', 'empty-lead', 'Nothing is waiting on you.'),
     ];
-    if (S.history.loading) kids.push(el('p', null, 'Loading recent history…'));
-    else if (S.history.error)
-      kids.push(h('p', { role: 'status' }, `History unavailable: ${S.history.error}`));
-    else
+    if (S.history.error) kids.push(h('p', { role: 'status' }, `History unavailable: ${S.history.error}`));
+    else if (!S.history.hours && S.history.loading) kids.push(el('p', null, 'Loading recent history…'));
+    if (S.history.hours) {
+      const outcomes = idleBoard(S.history.hours, historyDayStart()).outcomes;
       kids.push(
-        el('p', null, `Handled today: ${S.history.today}`),
         el(
-          'p',
-          null,
-          'Last handled: ',
-          S.history.lastAt == null
-            ? 'No recent history.'
-            : h(
-                'time',
-                {
-                  datetime: new Date(S.history.lastAt).toISOString(),
-                  title: new Date(S.history.lastAt).toLocaleString(),
-                },
-                clock(S.history.lastAt),
-              ),
+          'div',
+          'empty-body',
+          el(
+            'div',
+            'empty-stats',
+            el('p', 'empty-count', String(S.history.today)),
+            el(
+              'p',
+              'empty-caption',
+              'handled today',
+              S.history.lastAt == null
+                ? null
+                : [
+                    ', last at ',
+                    h(
+                      'time',
+                      { datetime: new Date(S.history.lastAt).toISOString(), title: new Date(S.history.lastAt).toLocaleString() },
+                      clock(S.history.lastAt),
+                    ),
+                  ],
+            ),
+            S.history.today > 0 && outcomeBar(outcomes),
+          ),
+          idleBoardView(S.history.hours),
         ),
       );
-    if (S.done.length)
-      kids.push(h('button', { type: 'button', class: 'btn', onclick: openDoneList }, `Done list · ${S.done.length}`));
-    kids.push(
-      h(
-        'ul',
-        { class: 'empty-kinds', 'aria-label': 'Card types' },
-        el('li', null, chip('ask'), 'Choose an answer'),
-        el('li', null, chip('plan'), 'Review a plan'),
-        el('li', null, chip('finding'), 'Review suggested work'),
-        el('li', null, chip('info'), 'Read a result'),
-      ),
-    );
+    }
     return h('section', { class: 'empty', 'aria-labelledby': 'empty-title' }, kids);
   }
   // Shown where a deep-linked card would be once that card is no longer queued.
@@ -3409,6 +3609,7 @@ const S = {
   function openHistory() {
     const list = $('#history-list');
     list.replaceChildren(el('li', 'muted', 'Loading history…'));
+    renderDone();
     showDialog($('#history'));
     const loadRows = () => historyRows().then((rows) => rows ?? loadRows());
     return loadRows()
@@ -3429,25 +3630,20 @@ const S = {
       );
   }
 
-  // The Done list holds finished reports and Reading list cards. Z closes them all.
+  // Finished cards still open in the queue lead History. Z closes them all.
   function renderDone() {
+    $('#history-open').hidden = !S.done.length;
     $('#done-list').replaceChildren(
-      ...(S.done.length
-        ? S.done.map((c) =>
-            el(
-              'li',
-              'history-item',
-              el('div', 'h-meta', chip(c.kind), rowStatus({ card: c }), el('span', 'h-source', sourceName(c.source || {}))),
-              h('button', { type: 'button', class: 'h-title done-title', onclick: () => openDone(c.id) }, cardStatus(c).title),
-            ),
-          )
-        : [el('li', 'muted', 'Nothing left to close.')]),
+      ...S.done.map((c) =>
+        el(
+          'li',
+          'history-item',
+          el('div', 'h-meta', chip(c.kind), rowStatus({ card: c }), el('span', 'h-source', sourceName(c.source || {}))),
+          h('button', { type: 'button', class: 'h-title done-title', onclick: () => openDone(c.id) }, cardStatus(c).title),
+        ),
+      ),
     );
     $('#done-close-all').disabled = !S.done.length;
-  }
-  function openDoneList() {
-    renderDone();
-    showDialog($('#done'));
   }
   // Moves a Done card into the deck, in front of the card on show.
   function adoptDone(id) {
@@ -3462,7 +3658,7 @@ const S = {
   }
   function openDone(id) {
     if (!adoptDone(id)) return;
-    const d = $('#done');
+    const d = $('#history');
     if (d.open) {
       d.close();
       closeDialog(d);
@@ -3598,7 +3794,7 @@ const S = {
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     const t = e.target,
       // Peek, History and Context take the keys of their Emacs buffers. Context opens above History.
-      view = ['context', 'history', 'peek', 'done'].map((id) => $(`#${id}`)).find((d) => d?.open);
+      view = ['context', 'history', 'peek'].map((id) => $(`#${id}`)).find((d) => d?.open);
     if (view) {
       if (textField(t)) return;
       const shown = current(),
@@ -3615,8 +3811,8 @@ const S = {
               g: openHistory,
               t: () => row && $('.h-context', row)?.click(),
               r: () => row && $('.h-reload', row)?.click(),
+              Z: closeDone,
             },
-            done: { Z: closeDone },
             context: { g: () => openContext(S.contextId) },
           }[view.id][e.key] || (e.key === 'q' && (() => view.close()));
       if (fn) {
@@ -3650,7 +3846,6 @@ const S = {
       });
     if (key === '?') return run(() => showDialog($('#keys')));
     if (key === 'h') return run(openHistory);
-    if (key === 'z') return run(openDoneList);
     if (key === 'Z') return run(closeDone);
     if (key === 'c') return run(openCompose);
     if (key === 'S') return run(openSettings);
@@ -3717,7 +3912,6 @@ const S = {
     true,
   );
   $('#btn-history').addEventListener('click', openHistory);
-  $('#btn-done').addEventListener('click', openDoneList);
   $('#done-close-all').addEventListener('click', closeDone);
   $('#btn-compose').addEventListener('click', openCompose);
   $('#btn-keys').addEventListener('click', () => showDialog($('#keys')));
@@ -3816,10 +4010,12 @@ const S = {
       S.composeNote = e.target.value;
       return;
     }
-    const d = draft(c);
+    const d = draft(c),
+      was = Boolean(d.note);
     d.note = e.target.value;
     // The card's Note field shows the same note.
     if (S.shownId === c.id && $('#note')) $('#note').value = oneLine(d.note);
+    if (was !== Boolean(d.note) && S.shownId === c.id) $('.dock')?.replaceWith(dock(c));
   });
   wireSheetImage();
   // Mode, Task and Engine are radio groups. A click, an arrow key or the key each button shows picks it. A

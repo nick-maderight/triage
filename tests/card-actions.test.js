@@ -44,10 +44,10 @@ const calls = [],
     S: { pending: null, remoteSwapUntil: 0 },
     Date: { now: () => 1000 },
     enc: encodeURIComponent,
+    ident: (kind, card) => `${kind}-${String(card.id).replace(/[^a-zA-Z0-9_-]/g, '-')}`,
     h: node,
-    el: (tag, props, ...children) => node(tag, props || {}, ...children),
     button: (_card, _control, className, props, onClick, ...children) =>
-      node('button', { ...props, class: className, onClick }, ...children),
+      node('button', { ...props, class: className, onclick: onClick }, ...children),
     draft: () => ({ step: 0 }),
     noteValue: () => null,
     $: (selector) => (selector === '#note' ? { focus: () => calls.push(['focus note']) } : null),
@@ -66,7 +66,11 @@ const calls = [],
   });
 vm.runInContext(
   `${slice('  const answerable =', '  const current =')}\n` +
-    `${['otherAllowed', 'dock', 'primary', 'resultMessage'].map(functionSource).join('\n')}\n` +
+    `const node = (tag, props, ...children) => ({ tag, props: props || {}, children });\n` +
+    `const h = (tag, props, ...children) => node(tag, props || {}, ...children);\n` +
+    `const el = (tag, props, ...children) => h(tag, props || {}, ...children);\n` +
+    `const labelHelp = (help, c) => (typeof help === 'function' ? help(c) : help);\n` +
+    `${['otherAllowed', 'dock', 'primary', 'resultMessage', 'optionTask', 'quickOf'].map(functionSource).join('\n')}\n` +
     'Object.assign(globalThis, { ACTIONS, actionOf, dock, primary, resultMessage });',
   context,
 );
@@ -87,7 +91,7 @@ const buttonsOf = (card) =>
     key: item.children.find((child) => child.tag === 'kbd').children.join(''),
     shortcuts: item.props['aria-keyshortcuts'],
     primary: item.props['data-primary'] === 'true',
-    click: item.props.onClick,
+    click: item.props.onclick,
   }));
 
 const tmux = (pane) => ({ uri: `tmux://pane/${pane}`, pane }),
@@ -113,6 +117,9 @@ const SHAPES = {
   'ended session': { id: 'exited:%8:-', kind: 'info', source: tmux('%8') },
   notice: { id: 'notice', kind: 'info', source: { uri: 'urn:job' } },
   'notice with an open step': { id: 'notice-step', kind: 'info', source: { uri: 'urn:job' }, star: step },
+  'warning notice': { id: 'warn', kind: 'info', source: { uri: 'urn:job' }, status: 'notice', level: 'warn', star: step },
+  'record-only finding': { id: 'rec-finding', kind: 'finding', source: { uri: 'urn:rule' }, record_only: true, options },
+  'info with note': { id: 'info-note', kind: 'info', source: tmux('%9'), note: 'some note' },
 };
 
 // The buttons each card shows, in order, each with its key. `*` marks the primary, which Enter
@@ -122,18 +129,21 @@ const REST = ['Skip s', 'Context t', 'Later l'],
   REPLY = ['Acknowledge a', ...REST],
   STEP = (pane) => ['*Plan next step p', 'Dispatch new session d', ...(pane ? ['Send next prompt m'] : []), 'Do next step D'];
 const DOCKS = {
-  ask: [...PROMPT, 'Peek v', 'Jump J'],
-  'ask with questions': [...PROMPT, 'Peek v', 'Jump J'],
+  ask: ['Yes x', ...PROMPT, 'Peek v', 'Jump J'],
+  'ask with questions': ['Answer as recommended x', ...PROMPT, 'Peek v', 'Jump J'],
   'read-only ask': ['*Peek v', ...PROMPT, 'Jump J'],
-  plan: [...PROMPT, 'Peek v', 'Jump J'],
-  finding: ['Dispatch new session d', ...REST],
-  'finding with questions': ['Dispatch new session d', ...REST],
+  plan: ['Yes x', ...PROMPT, 'Peek v', 'Jump J'],
+  finding: ['Plan into + Act x', 'Dispatch new session d', ...REST],
+  'finding with questions': ['Plan into + Act x', 'Dispatch new session d', ...REST],
   reply: ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', ...REPLY, 'Peek v', 'Jump J'],
-  'report with an open step': [...STEP(true), 'Acknowledge & close C', ...REPLY, 'Peek v', 'Jump J'],
+  'report with an open step': ['Plan into + Act x', ...STEP(true), 'Acknowledge & close C', ...REPLY, 'Peek v', 'Jump J'],
   'reply without a final report': ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Request final report r', ...REPLY, 'Peek v', 'Jump J'],
   'ended session': ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Restore run R', ...REPLY, 'Peek v', 'Jump J'],
   notice: ['*Acknowledge a', 'Dispatch new session d', ...REST],
-  'notice with an open step': [...STEP(false), ...REPLY],
+  'notice with an open step': ['Plan into + Act x', ...STEP(false), ...REPLY],
+  'warning notice': ['Plan into + Act x', ...STEP(false), ...REPLY],
+  'record-only finding': ['Dispatch new session d', ...REST],
+  'info with note': ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Acknowledge a', ...REST, 'Peek v', 'Jump J'],
 };
 // Keys that work without a button. Every card takes the other Dispatch modes and the Note
 // field. The rest work only on the shapes listed beside them.
@@ -146,6 +156,7 @@ const KEYS_WITHOUT_BUTTON = ['p', 'f', 'A', 'P', 'n'],
 
 // Pinned on purpose, because a key that moves makes the user relearn it.
 const KEYS = {
+  quick: 'x',
   plan: 'p',
   dispatchNew: 'd',
   nextPrompt: 'm',

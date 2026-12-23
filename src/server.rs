@@ -344,6 +344,8 @@ struct HistoryQuery {
     #[serde(default)]
     today_end_ms: Option<i64>,
     #[serde(default)]
+    activity_start_ms: Option<i64>,
+    #[serde(default)]
     source: Option<String>,
 }
 
@@ -1577,11 +1579,12 @@ async fn history(
             query.limit.min(MAX_HISTORY_LIMIT),
             query.source.as_deref().filter(|source| !source.is_empty()),
             query.today_start_ms.zip(query.today_end_ms),
+            query.activity_start_ms,
         )
     })
     .await;
     match result {
-        Ok(Ok((cards, today_count))) => {
+        Ok(Ok((cards, today_count, activity))) => {
             let cards: Vec<_> = cards
                 .into_iter()
                 // The history list shows a title, a source and an option label; bodies stay here.
@@ -1598,6 +1601,9 @@ async fn history(
             response.insert("cards".into(), serde_json::json!(cards));
             if let Some(today_count) = today_count {
                 response.insert("today_count".into(), serde_json::json!(today_count));
+            }
+            if let Some(activity) = activity {
+                response.insert("activity".into(), serde_json::json!(activity));
             }
             axum::Json(response).into_response()
         }

@@ -2201,6 +2201,9 @@ async fn history_filters_rows_by_source_uri() {
     assert_eq!(rows[0]["card"]["title"], "a");
     let all = http_request(address, "GET", "/v1/history?limit=50", "").await;
     assert_eq!(all.body["cards"].as_array().unwrap().len(), 2);
+    assert!(all.body.get("activity").is_none());
+    let asked = http_request(address, "GET", "/v1/history?limit=50&activity_start_ms=0", "").await;
+    assert_eq!(asked.body["activity"], serde_json::json!([{"hour_ms": 0, "outcome": "closed", "count": 2}]));
     server.abort();
 }
 
