@@ -2059,14 +2059,14 @@ dialog.picker::backdrop {
     line-height: 1.3;
     letter-spacing: -0.015em;
   }
-  /* The toggle covers a clamped title and takes no row of its own. A tap anywhere on the title opens it. */
+  /* The toggle covers the title and takes no row of its own. A tap anywhere on the title opens or closes it.
+     Its label has no size, because a hidden color comes back on hover and paints over the title. */
   .card-head > .title-more {
     align-self: stretch;
     justify-self: stretch;
     margin: 0;
     padding: 0;
-    color: var(--clear);
-    text-decoration: none;
+    font-size: 0;
   }
   .card-head > .title-more:hover:not(:disabled) {
     background: var(--clear);
