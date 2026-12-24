@@ -9201,6 +9201,63 @@ fn ompsdk_ask_question_becomes_a_card_and_answers_back() {
 }
 
 #[test]
+fn ompsdk_working_lists_a_session_whose_turn_runs() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(scratch.path(), "brief.md", "SCENARIO hold");
+    ompsdk_track::launch_new(
+        &db,
+        &launch,
+        "/work/project",
+        &brief,
+        Start::Goal,
+        None,
+        "Hold it",
+    )
+    .unwrap();
+    let working: Vec<_> = ompsdk_track::working(&db, &launch)
+        .into_iter()
+        .map(|source| (source.uri, source.label, source.cwd))
+        .collect();
+    assert_eq!(
+        working,
+        [(
+            "ompsdk://session/sid-1".to_owned(),
+            "Hold it".to_owned(),
+            "/work/project".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn ompsdk_working_leaves_out_a_session_that_waits_on_an_answer() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(scratch.path());
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(scratch.path(), "brief.md", "SCENARIO ask");
+    ompsdk_track::launch_new(
+        &db,
+        &launch,
+        "/work/project",
+        &brief,
+        Start::Goal,
+        None,
+        "Ask it",
+    )
+    .unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+        db.card("ask:ompsdk:sid-1:ask-1").unwrap().is_some()
+    });
+    assert!(ompsdk_track::working(&db, &launch).is_empty());
+}
+
+#[test]
 fn ompsdk_form_ask_shows_each_question_with_its_own_context() {
     let _lock = ompsdk_lock();
     let scratch = Scratch::new();
