@@ -6,7 +6,7 @@
  * the terminal face so box drawing stays aligned.
  * The top bar and the card share one centered column (`--col`). From 1100px the card body puts
  * evidence (.evidence) in a wide left column and the answer (.action-block) in a 360px rail. The
- * home view puts three counts above the list of sessions at work.
+ * home view puts the snoozed and handled counts under its headline.
  */
 @font-face {
   font-family: 'Geist';
@@ -297,7 +297,8 @@ kbd {
   text-transform: capitalize;
   white-space: nowrap;
 }
-.counts b {
+.counts b,
+#working-count {
   color: var(--fg);
   font: 500 13px/1 var(--mono);
   font-variant-numeric: tabular-nums;
@@ -411,7 +412,8 @@ kbd {
 .btn svg {
   flex: none;
 }
-.compose-icon {
+.compose-icon,
+.working-icon {
   display: none;
 }
 
@@ -1206,7 +1208,7 @@ textarea.field {
   margin-top: 12px;
 }
 
-/* The home view leads with what needs nothing, then counts and names the sessions at work. */
+/* The home view leads with what needs nothing, then counts the snoozed and handled cards. */
 .empty.idle.home {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1250,43 +1252,6 @@ textarea.field {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.home-working {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-.home-working h3 {
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  font-weight: 600;
-}
-.home-working ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.home-working li {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  border-bottom: 1px solid var(--rule);
-  font-size: 14px;
-}
-.home-working-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.home-working-meta {
-  flex: none;
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
 @media (max-width: 639px) {
   .empty.idle.home {
     gap: 24px;
@@ -1295,18 +1260,6 @@ textarea.field {
   /* A phone gives the suggestion the dock's first row and the other verbs the second. */
   .quick {
     flex-basis: 100%;
-  }
-  /* A phone gives the session name a line of its own, above its engine and the Peek button. */
-  .home-working li {
-    flex-wrap: wrap;
-    gap: 2px 12px;
-    padding: 8px 0;
-  }
-  .home-working-title {
-    flex-basis: 100%;
-  }
-  .home-working-meta {
-    flex: 1;
   }
 }
 
@@ -1839,7 +1792,7 @@ dialog.picker::backdrop {
   display: flex;
   align-items: center;
 }
-.h-foot .h-result {
+.h-foot :is(.h-result, .h-meta) {
   flex: 1;
   min-width: 0;
 }
@@ -2056,6 +2009,12 @@ dialog.picker::backdrop {
   }
   .top-actions .btn {
     padding-inline: 8px;
+  }
+  .working-label {
+    display: none;
+  }
+  .working-icon {
+    display: block;
   }
   .connection {
     margin: 0;

@@ -42,7 +42,7 @@ const S = {
   historyNext: null,
   startRequest: null,
   history: { loading: false, loaded: false, dayStart: null, error: null, today: null, lastAt: null },
-  working: null,
+  working: undefined,
   dialogFocus: new WeakMap(),
   sheetCardId: null,
   sheetEngine: '',
@@ -501,7 +501,7 @@ const S = {
     const d = S.shownId && S.drafts.get(S.shownId),
       other = $('#other-text'),
       active = document.activeElement,
-      inside = Boolean($('.card, .home-working')?.contains(active));
+      inside = Boolean($('.card')?.contains(active));
     if (d && other) d.other = other.value;
     const selection =
       inside && typeof active?.selectionStart === 'number'
@@ -1815,23 +1815,54 @@ const S = {
       dock(c),
     );
   }
-  // The queue stream does not say when a session starts or stops working. The page asks on a
-  // timer. An open dialog holds the list still, which keeps the button that opened it in place.
+  // The queue stream does not say when a session starts or stops working. The page asks on a timer.
   function loadWorking() {
     if (document.hidden) return;
-    const show = (sessions) => {
-      if ($('dialog[open]')) return;
-      const changed = JSON.stringify(sessions) !== JSON.stringify(S.working);
-      S.working = sessions;
-      if (!changed || !S.initialized || S.cards.length) return;
-      const top = $('.home')?.scrollTop;
-      render();
-      if (top) $('.home').scrollTop = top;
-    };
     api('/v1/working').then(
-      (q) => show(Array.isArray(q?.sessions) ? q.sessions : null),
-      () => show(null),
+      (q) => showWorking(Array.isArray(q?.sessions) ? q.sessions : null),
+      () => showWorking(null),
     );
+  }
+  // An open Peek holds the list still. The count in the bar still follows.
+  function showWorking(sessions) {
+    $('#working-count').textContent = sessions ? String(sessions.length) : '';
+    if ($('#peek').open || JSON.stringify(sessions) === JSON.stringify(S.working)) return;
+    S.working = sessions;
+    const list = $('#working-list'),
+      active = document.activeElement,
+      focused = list.contains(active) && active.id;
+    list.replaceChildren(
+      ...(sessions?.length
+        ? sessions.map(workingItem)
+        : [h('li', { class: 'muted', role: 'status' }, sessions ? 'No session is at work.' : 'Sessions could not be loaded.')]),
+    );
+    if (focused) (document.getElementById(focused) || $('#working [data-close]')).focus({ preventScroll: true });
+  }
+  function workingItem(s) {
+    const name = sourceName(s),
+      row = { engine: String(s.uri).split(':')[0], source: s },
+      pane = peekable(row);
+    return el(
+      'li',
+      'history-item',
+      h('p', { class: 'h-title', title: name }, name),
+      el(
+        'div',
+        'h-foot',
+        // A pane's source names no engine, because omp is the harness in a pane.
+        el('div', 'h-meta', el('span', 'h-source', [s.pane ? 'omp' : row.engine, s.target].filter(Boolean).join(' · '))),
+        pane &&
+          h(
+            'button',
+            { type: 'button', id: `peek-${pane}`, class: 'btn ghost', 'aria-label': `Peek at ${name}`, onclick: () => openPeek(row) },
+            'Peek',
+          ),
+      ),
+    );
+  }
+  function openWorking() {
+    showDialog($('#working'));
+    loadWorking();
   }
   function emptyView() {
     if (S.connection === 'reconnecting' && (S.offline || !S.initialized))
@@ -1856,7 +1887,6 @@ const S = {
       el(
         'div',
         'home-stats',
-        S.working && stat(S.working.length, 'in flight'),
         next != null && stat(S.deferred.length, 'snoozed', `next back at ${clock(next)}`),
         !S.history.error &&
           S.history.today != null &&
@@ -1869,38 +1899,6 @@ const S = {
             ],
           ),
       ),
-      S.working?.length > 0 &&
-        el(
-          'section',
-          'home-working',
-          el('h3', null, 'In flight'),
-          el(
-            'ul',
-            null,
-            S.working.map((s) => {
-              const name = sourceName(s),
-                row = { engine: String(s.uri).split(':')[0], source: s },
-                pane = peekable(row);
-              return el(
-                'li',
-                null,
-                h('span', { class: 'home-working-title', title: name }, name),
-                // A pane's source names no engine, because omp is the harness in a pane.
-                el(
-                  'span',
-                  'home-working-meta',
-                  [s.pane ? 'omp' : row.engine, s.target].filter(Boolean).join(' · '),
-                ),
-                pane &&
-                  h(
-                    'button',
-                    { type: 'button', id: `peek-${pane}`, class: 'btn ghost', 'aria-label': `Peek at ${name}`, onclick: () => openPeek(row) },
-                    'Peek',
-                  ),
-              );
-            }),
-          ),
-        ),
     );
   }
   // Shown where a deep-linked card would be once that card is no longer queued.
@@ -3942,8 +3940,8 @@ const S = {
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     const t = e.target,
-      // Peek, History and Context take the keys of their Emacs buffers. Context opens above History.
-      view = ['context', 'history', 'peek'].map((id) => $(`#${id}`)).find((d) => d?.open);
+      // Peek, History, In flight and Context take the keys of their Emacs buffers. Context opens above History.
+      view = ['context', 'history', 'peek', 'working'].map((id) => $(`#${id}`)).find((d) => d?.open);
     if (view) {
       if (textField(t)) return;
       const shown = current(),
@@ -3962,6 +3960,7 @@ const S = {
               r: () => row && $('.h-reload', row)?.click(),
               Z: closeFinished,
             },
+            working: { g: loadWorking },
             context: { g: () => openContext(S.contextId) },
           }[view.id][e.key] || (e.key === 'q' && (() => view.close()));
       if (fn) {
@@ -3995,6 +3994,7 @@ const S = {
       });
     if (key === '?') return run(() => showDialog($('#keys')));
     if (key === 'h') return run(openHistory);
+    if (key === 'i') return run(openWorking);
     if (key === 'Z') return run(closeFinished);
     if (key === 'F' && S.cards.length)
       return run(() => {
@@ -4074,6 +4074,7 @@ const S = {
     true,
   );
   $('#btn-history').addEventListener('click', openHistory);
+  $('#btn-working').addEventListener('click', openWorking);
   $('#close-finished').addEventListener('click', closeFinished);
   $('#history-more').addEventListener('click', loadOlder);
   $('#btn-compose').addEventListener('click', openCompose);
@@ -4139,6 +4140,7 @@ const S = {
     closeDialog($('#context'));
   });
   $('#history').addEventListener('close', () => closeDialog($('#history')));
+  $('#working').addEventListener('close', () => closeDialog($('#working')));
   $('#keys').addEventListener('close', () => closeDialog($('#keys')));
   $('#compose').addEventListener('close', () => {
     S.sheetCardId = null;

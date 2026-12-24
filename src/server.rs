@@ -1305,7 +1305,7 @@ async fn tmux_sessions(State(state): State<Arc<AppState>>) -> axum::response::Re
     }
 }
 
-/// The sessions at work, which the home view counts and lists.
+/// The sessions at work, which the In flight view lists.
 async fn working(State(state): State<Arc<AppState>>) -> axum::response::Response {
     match tokio::task::spawn_blocking(move || crate::cards::working(&state.db, &state.launch)).await {
         Ok(sessions) => axum::Json(serde_json::json!({"sessions": sessions})).into_response(),
