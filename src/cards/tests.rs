@@ -11625,6 +11625,7 @@ fn ompsdk_next_prompt_sends_the_text_once_as_a_prompt() {
     let card = ompsdk_card(&db, "done:ompsdk:sid-1:next", Kind::Info);
     let text = "line one\n  keep: café 名前\tend";
     next_prompt(&db, &card, &launch, text).unwrap();
+    wait_for(&fake, |m| m["method"] == "session/prompt" && m["params"]["prompt"][0]["text"] == text);
     assert_eq!(ompsdk_prompts(&fake, text), [text], "the exact text is sent once as a prompt");
     assert_eq!(current_swipe(&db, &card.id).reason.as_deref(), Some("prompted ompsdk:sid-1"));
 }
