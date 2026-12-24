@@ -27,6 +27,15 @@
         (triage-inbox--apply))
       (should (= triage-inbox--idx 1)))))
 
+(ert-deftest triage-inbox-test-peek-without-a-size-wraps ()
+  "A peek with no screen size wraps its lines."
+  (with-temp-buffer
+    (triage-peek-mode)
+    (triage-peek--show '((text . "x") (state . "waiting") (width . 0) (height . 0)))
+    (should-not truncate-lines)
+    (triage-peek--show '((text . "x") (state . "waiting") (width . 80) (height . 24)))
+    (should truncate-lines)))
+
 (ert-deftest triage-inbox-test-later-defers-an-hour-without-asking ()
   "Later defers the shown card for 60 minutes and asks nothing."
   (with-temp-buffer
