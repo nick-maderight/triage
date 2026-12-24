@@ -189,6 +189,7 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/cards/{id}/restore", axum::routing::post(restore))
         .route("/v1/cards/{id}/cli", axum::routing::post(open_cli))
         .route("/v1/cards/{id}/close", axum::routing::post(close))
+        .route("/v1/cards/{id}/remind", axum::routing::post(remind))
         .route("/v1/cards/{id}/reload", axum::routing::post(reload))
         .route("/v1/sessions", axum::routing::post(start_session))
         .route("/v1/tmux-sessions", axum::routing::get(tmux_sessions))
@@ -1359,7 +1360,32 @@ async fn start_session(
     };
     // A slow session start must not hold the response. A worker sends its outcome once; the
     // handler waits LAUNCH_GRACE for it, and a watcher turns a later failure into a card.
+    // shortcut: a restart forgets the ids, so a retry after a restart launches again.
     let (tx, mut rx) = tokio::sync::watch::channel::<Option<Result<String, String>>>(None);
+    if let Some(id) = request.request_id.clone() {
+        let known = {
+            let mut starts = STARTS.lock().unwrap();
+            match starts.get(&id).cloned() {
+                Some(existing) => Some(existing),
+                None => {
+                    starts.insert(id, rx.clone());
+                    None
+                }
+            }
+        };
+        if let Some(mut existing) = known {
+            if tokio::time::timeout(LAUNCH_GRACE, existing.wait_for(Option::is_some)).await.is_ok() {
+                let outcome = existing.borrow().clone();
+                return match outcome {
+                    Some(Ok(pane)) => axum::Json(serde_json::json!({"ok": true, "pane": pane})).into_response(),
+                    Some(Err(error)) => error_response(axum::http::StatusCode::BAD_REQUEST, &error),
+                    None => internal_error("launch answered nothing"),
+                };
+            }
+            return (axum::http::StatusCode::ACCEPTED, axum::Json(serde_json::json!({"ok": true, "starting": true}))).into_response();
+        }
+    }
+    let request_id = request.request_id.clone();
     let action_state = Arc::clone(&state);
     let prompt = request.prompt.clone();
     tokio::task::spawn_blocking(move || {
@@ -1401,6 +1427,9 @@ async fn start_session(
                 ),
             }
         })();
+        if let (Err(_), Some(id)) = (&outcome, &request_id) {
+            STARTS.lock().unwrap().remove(id);
+        }
         let _ = tx.send(Some(outcome));
     });
     if tokio::time::timeout(LAUNCH_GRACE, rx.changed()).await.is_ok() {
@@ -1426,6 +1455,10 @@ async fn start_session(
 /// How long Start waits for the engine before it answers "still starting". Shorter than a slow
 /// launch, longer than a healthy one, which answers in well under a second.
 const LAUNCH_GRACE: std::time::Duration = std::time::Duration::from_millis(2000);
+
+// Start ids in flight or answered this run. A failed launch removes its id so a retry launches again.
+static STARTS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, tokio::sync::watch::Receiver<Option<Result<String, String>>>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
 /// Tell the inbox a launch it had already accepted failed, so a background failure is never
 /// silent. The card carries the engine's error and the prompt that was not started.
@@ -1573,6 +1606,109 @@ async fn write_swipe(
         Ok(Ok(Err((status, message)))) => Err(Box::new(error_response(status, message))),
         Ok(Err(error)) => Err(Box::new(internal_error(error))),
         Err(error) => Err(Box::new(internal_error(error))),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct RemindRequest {
+    check: Option<usize>,
+    minutes: i64,
+}
+
+/// Hide a pending-verification report for `minutes` and return its checks as a reminder card.
+async fn remind(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    axum::Json(request): axum::Json<RemindRequest>,
+) -> axum::response::Response {
+    if !(1..=525_600).contains(&request.minutes) {
+        return error_response(axum::http::StatusCode::BAD_REQUEST, "invalid minutes");
+    }
+    let write_state = Arc::clone(&state);
+    let result = tokio::task::spawn_blocking(move || {
+        let lock = write_state.db.answer_lock(&id);
+        let _guard = lock.lock().unwrap();
+        let Some((report, swipe)) = write_state.db.card(&id)? else {
+            return Ok::<_, rusqlite::Error>(Err((axum::http::StatusCode::NOT_FOUND, "card not found")));
+        };
+        if !crate::cards::queued_for_answer(swipe.as_ref()) {
+            return Ok(Err((axum::http::StatusCode::CONFLICT, "card is not queued")));
+        }
+        if report.checks.is_empty() {
+            return Ok(Err((axum::http::StatusCode::BAD_REQUEST, "card has no pending check")));
+        }
+        let chosen: Vec<String> = match request.check {
+            None => report.checks.clone(),
+            Some(index) => match report.checks.get(index) {
+                Some(check) => vec![check.clone()],
+                None => return Ok(Err((axum::http::StatusCode::BAD_REQUEST, "invalid check"))),
+            },
+        };
+        let now = crate::events::now_ms();
+        let reminder = crate::events::Card {
+            id: format!("reminder:{}:{now}", report.id),
+            kind: crate::events::Kind::Info,
+            priority: 3,
+            created_ms: now,
+            source: crate::events::Source {
+                uri: "triage://reminder".to_owned(),
+                label: report.source.label.clone(),
+                cwd: report.source.cwd.clone(),
+                ..crate::events::Source::default()
+            },
+            title: format!("Check: {}", chosen[0]),
+            star: crate::events::Star::default(),
+            options: vec![crate::events::CardOption {
+                label: "Acknowledge".to_owned(),
+                recommended: true,
+                ..crate::events::CardOption::default()
+            }],
+            allow_other: false,
+            questions: Vec::new(),
+            body: Some(format!("From: {}\n\n{}", report.title, chosen.join("\n"))),
+            refs: Vec::new(),
+            level: Some("info".to_owned()),
+            tool_call_id: None,
+            record_only: false,
+            report_due: false,
+            engine: None,
+            status: Some(crate::events::CardStatus::Notice),
+            checks: Vec::new(),
+        };
+        write_state.db.insert_card(&reminder)?;
+        write_state.db.swipe(&crate::events::Swipe {
+            card: reminder.id.clone(),
+            action: "later".to_owned(),
+            option: None,
+            text: None,
+            note: None,
+            draft: None,
+            until_ms: Some(now + request.minutes * 60_000),
+            reason: Some("reminder".to_owned()),
+            at_ms: now,
+        })?;
+        write_state.db.swipe(&crate::events::Swipe {
+            card: id,
+            action: "done".to_owned(),
+            option: None,
+            text: None,
+            note: None,
+            draft: None,
+            until_ms: None,
+            reason: Some("reminder set".to_owned()),
+            at_ms: now,
+        })?;
+        Ok(Ok(reminder.id))
+    })
+    .await;
+    match result {
+        Ok(Ok(Ok(reminder))) => {
+            broadcast(&state).await;
+            axum::Json(serde_json::json!({"ok": true, "card": reminder})).into_response()
+        }
+        Ok(Ok(Err((status, message)))) => error_response(status, message),
+        Ok(Err(error)) => internal_error(error),
+        Err(error) => internal_error(error),
     }
 }
 

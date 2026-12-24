@@ -2035,6 +2035,7 @@ fn queue_turn_card(
     written: &mut usize,
 ) -> bool {
     let (trail, investigation) = pane_trail(db, pane);
+    let mut checks: Vec<String> = Vec::new();
     let (entry_id, turn) = match end {
         omp::TurnEnd::Aborted | omp::TurnEnd::Running => return true,
         omp::TurnEnd::Error { entry_id, message } => {
@@ -2057,20 +2058,25 @@ fn queue_turn_card(
             (entry_id, turn)
         }
         omp::TurnEnd::Reply { entry_id, text, report, owed } => {
+            let pending: Vec<String> = if owed { Vec::new() } else { omp::verification_items(&text).into_iter().map(str::to_owned).collect() };
             let mut turn = reply_turn(text, report, investigation, owed);
             if omp::goal_active(path).unwrap_or(false) {
                 turn.report_due = false;
             }
+            checks = pending;
             (entry_id, turn)
         }
     };
-    let card = turn_card(
+    let mut card = turn_card(
         format!("done:{}:{entry_id}", pane.id),
         pane_source(pane),
         vec![path.display().to_string()],
         trail,
         turn,
     );
+    if card.status == Some(events::CardStatus::CompletePendingVerification) {
+        card.checks = checks;
+    }
     if !hold {
         release_grace(db, &card.id, written);
     }
@@ -4025,6 +4031,45 @@ fn release_grace(db: &Db, card: &str, written: &mut usize) {
     });
     if released.is_ok() {
         *written += 1;
+    }
+}
+
+#[cfg(test)]
+mod grace_tests {
+    use super::*;
+
+    #[test]
+    fn a_grace_hold_hides_a_card_until_its_window_ends() {
+        let dir = std::env::temp_dir().join(format!("triage-grace-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("triage.sqlite")).unwrap();
+        let card = Card {
+            id: "done:%9:held".to_owned(),
+            kind: Kind::Info,
+            priority: 1,
+            created_ms: events::now_ms(),
+            source: events::Source { uri: "urn:test:grace".to_owned(), label: "grace".to_owned(), ..events::Source::default() },
+            title: "Held".to_owned(),
+            star: events::Star::default(),
+            options: vec![events::CardOption { label: "Acknowledge".to_owned(), ..events::CardOption::default() }],
+            allow_other: false,
+            questions: Vec::new(),
+            body: Some("The index is available.".to_owned()),
+            refs: Vec::new(),
+            level: Some("info".to_owned()),
+            tool_call_id: None,
+            record_only: false,
+            report_due: true,
+            engine: None,
+            status: Some(events::CardStatus::NoFinalReport),
+            checks: Vec::new(),
+        };
+        db.insert_card(&card).unwrap();
+        hold_for_grace(&db, &card.id);
+        let now = events::now_ms();
+        assert!(!db.queue(now).unwrap().iter().any(|c| c.id == card.id), "a held card stays out of the queue");
+        assert!(db.queue(now + NO_REPORT_GRACE.as_millis() as i64 + 1_000).unwrap().iter().any(|c| c.id == card.id), "the card shows once the window ends");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 fn truncate_chars(mut text: String, limit: usize) -> String {

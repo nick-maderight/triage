@@ -252,6 +252,86 @@ fn state(db: Db, launch_session: Option<&str>) -> Arc<AppState> {
     )
 }
 
+fn pending_report(id: &str, checks: &[&str]) -> crate::events::Card {
+    crate::events::Card {
+        id: id.to_owned(),
+        kind: crate::events::Kind::Info,
+        priority: 1,
+        created_ms: 1_000,
+        source: crate::events::Source {
+            uri: "urn:test:remind".to_owned(),
+            label: "remind".to_owned(),
+            ..crate::events::Source::default()
+        },
+        title: "Shipped".to_owned(),
+        star: crate::events::Star::default(),
+        options: vec![crate::events::CardOption {
+            label: "Acknowledge".to_owned(),
+            recommended: true,
+            ..crate::events::CardOption::default()
+        }],
+        allow_other: false,
+        questions: Vec::new(),
+        body: Some("R: Shipped.".to_owned()),
+        refs: Vec::new(),
+        level: Some("info".to_owned()),
+        tool_call_id: None,
+        record_only: false,
+        report_due: false,
+        engine: None,
+        status: Some(crate::events::CardStatus::CompletePendingVerification),
+        checks: checks.iter().map(|check| (*check).to_owned()).collect(),
+    }
+}
+
+#[tokio::test]
+async fn remind_moves_the_report_out_and_returns_a_reminder_card() {
+    let directory = TestDir::new("triage-remind");
+    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+    let report = pending_report("done:%1:remind", &["Smoke test", "Mirror sync"]);
+    db.insert_card(&report).unwrap();
+    let state = state(db, None);
+
+    let response = super::remind(
+        axum::extract::State(state.clone()),
+        axum::extract::Path("done:%1:remind".to_owned()),
+        axum::Json(super::RemindRequest { check: Some(0), minutes: 60 }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let queued = state.db.queue(crate::events::now_ms()).unwrap();
+    assert!(!queued.iter().any(|card| card.id == "done:%1:remind"), "the report left the queue");
+    let deferred = state.db.deferred(crate::events::now_ms()).unwrap();
+    assert!(
+        deferred.iter().any(|(id, _)| id.starts_with("reminder:done:%1:remind:")),
+        "the reminder waits in deferred"
+    );
+}
+
+#[tokio::test]
+async fn remind_refuses_bad_input_with_contract_errors() {
+    let directory = TestDir::new("triage-remind-errors");
+    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+    db.insert_card(&pending_report("done:%2:checks", &["Smoke test"])).unwrap();
+    db.insert_card(&pending_report("done:%2:none", &[])).unwrap();
+    let state = state(db, None);
+    let call = |id: &str, check: Option<usize>, minutes: i64| {
+        super::remind(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(id.to_owned()),
+            axum::Json(super::RemindRequest { check, minutes }),
+        )
+    };
+    assert_eq!(call("done:%2:checks", None, 0).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(call("done:%2:checks", None, 525_601).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(call("done:%2:checks", Some(5), 60).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(call("done:%2:none", None, 60).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(call("done:%2:missing", None, 60).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(call("done:%2:checks", None, 60).await.status(), StatusCode::OK);
+    assert_eq!(call("done:%2:checks", None, 60).await.status(), StatusCode::CONFLICT);
+}
+
 struct TestDir(PathBuf);
 
 impl TestDir {
@@ -407,7 +487,6 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
             ),
         "{launch}"
     );
-
     let second_db = Db::open(&directory.0.join("second.sqlite")).unwrap();
     let bare = state(second_db, None);
     let request = super::SessionRequest {
@@ -432,6 +511,47 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         launch.contains("-t triage:") && launch.contains(" omp --goal 'Reply pong."),
         "{launch}"
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn retried_start_with_one_request_id_launches_once() {
+    if run_with_fake_tmux_child("server::tests::retried_start_with_one_request_id_launches_once") {
+        return;
+    }
+    let directory = TestDir::new("triage-request-id");
+    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+    let mut args = std::env::var_os("TRIAGE_BUGHUNT_1792294661_TMUX_LOG").unwrap();
+    args.push(".args");
+    let launches = || {
+        std::fs::read_to_string(&args)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.starts_with("new-window"))
+            .count()
+    };
+    let before = launches();
+    let state = state(db, None);
+    let request = || super::SessionRequest {
+        prompt: "Reply pong.".to_owned(),
+        cwd: Some("/tmp".to_owned()),
+        session: None,
+        model: None,
+        thinking: None,
+        mode: Some("goal".to_owned()),
+        task: None,
+        note: None,
+        executor: None,
+        executor_thinking: None,
+        engine: None,
+        image: None,
+        request_id: Some("retry-1".to_owned()),
+    };
+    let first = super::start_session(axum::extract::State(state.clone()), axum::Json(request())).await;
+    let second = super::start_session(axum::extract::State(state), axum::Json(request())).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(launches() - before, 1, "one request id launches one session");
 }
 
 #[cfg(unix)]

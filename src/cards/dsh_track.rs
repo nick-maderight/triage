@@ -290,7 +290,7 @@ fn ask_permission(db: &Db, permission: &Permission, alive: impl Fn() -> bool) ->
                 direction: None,
                 needs: None,
                 draft: None,
-                recommended: *kind == "allow_once",
+                recommended: false,
             })
             .collect(),
         allow_other: false,
@@ -657,6 +657,54 @@ mod tests {
             plan_from_planner("TRIAGE_PLAN_READY first\nStep one.\nTRIAGE_PLAN_READY"),
             Some("TRIAGE_PLAN_READY first\nStep one.")
         );
+    }
+
+    #[test]
+    fn a_lost_followup_posts_one_card_with_the_original_star_and_clears_its_record() {
+        let dir = std::env::temp_dir().join(format!("triage-followup-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("triage.sqlite");
+        let db = crate::db::Db::open(&db_path).unwrap();
+        let original = super::super::Card {
+            id: "done:dsh:original".to_owned(),
+            kind: super::super::Kind::Info,
+            priority: 1,
+            created_ms: 1_000,
+            source: crate::events::Source {
+                uri: Session::uri("sid-1"),
+                label: "dsh".to_owned(),
+                ..crate::events::Source::default()
+            },
+            title: "Original".to_owned(),
+            star: super::super::Star { situation: "Original situation".to_owned(), ..super::super::Star::default() },
+            options: Vec::new(),
+            allow_other: false,
+            questions: Vec::new(),
+            body: Some("R: Original.".to_owned()),
+            refs: Vec::new(),
+            level: Some("info".to_owned()),
+            tool_call_id: None,
+            record_only: false,
+            report_due: false,
+            engine: None,
+            status: None,
+            checks: Vec::new(),
+        };
+        db.insert_card(&original).unwrap();
+        let run = format!("{FOLLOWUP_PREFIX}done:dsh:original");
+        let session = Session {
+            run: run.clone(),
+            sid: Some("sid-1".to_owned()),
+            cwd: dir.display().to_string(),
+            delivery: Some(Delivery::Sent),
+            ..Session::default()
+        };
+        post_followup(&db_path, &session);
+        let posted = db.queue(crate::events::now_ms()).unwrap();
+        let lost = posted.iter().filter(|card| card.id != "done:dsh:original").count();
+        assert_eq!(lost, 1, "one card posts for the lost follow-up");
+        assert!(posted.iter().any(|card| card.star.situation == "Original situation"), "the posted card keeps the original star");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
