@@ -279,3 +279,13 @@ test('an action announces the same result on every kind of card', () => {
     assert.equal(said('dispatch', { mode: 'plan', task: 'act' }), 'Planning · Title', kind);
   }
 });
+
+test('the primary and the other dock buttons wrap as one row', () => {
+  for (const [name, card] of Object.entries(SHAPES)) {
+    const isButton = (item) => item.tag === 'button' && !/\bquick-btn\b/.test(item.props.class),
+      dock = context.dock(card),
+      row = dock.children.find((child) => child.props.class === 'dock-verbs');
+    assert.ok(row, `${name}: the dock has a button row`);
+    assert.deepEqual(findNodes(row, isButton), findNodes(dock, isButton), `${name}: no button wraps apart from the row`);
+  }
+});
