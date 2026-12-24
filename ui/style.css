@@ -1100,7 +1100,15 @@ textarea.field {
   border-radius: 0 0 var(--r-panel) var(--r-panel);
   background: var(--surface);
 }
-.dock > .btn.primary {
+/* The primary action and the other buttons are one flex item. When the text and the buttons do not fit side by side, the whole button row moves below the text. */
+.dock-verbs {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: 8px;
+}
+.dock-verbs > .btn.primary {
+  flex: none;
   margin-right: auto;
   padding: 0 14px;
 }
@@ -1123,7 +1131,7 @@ textarea.field {
 /* The one-click suggestion and its explanation share the dock's first slot. */
 .quick {
   display: flex;
-  flex: 1 1 340px;
+  flex: 999 1 340px;
   align-items: center;
   gap: 12px;
 }
@@ -1141,14 +1149,26 @@ textarea.field {
   background: var(--hue-soft);
 }
 .quick-help {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  max-width: 60ch;
-  font-size: 12px;
-  line-height: 1.45;
   color: var(--muted);
+}
+/* Buttons that wrap under a suggestion start at its left edge. */
+.quick + .dock-verbs > .dock-group:only-child {
+  margin-left: 0;
+}
+/* Touch screens and phones keep the buttons in one row. Those past the edge scroll sideways and fade out. The block padding leaves room for the focus ring. */
+@media (max-width: 639px), (pointer: coarse) {
+  .dock-group {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    margin-block: -4px;
+    padding: 4px 16px 4px 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
+  }
+  .dock-group .btn {
+    flex: none;
+  }
 }
 
 /* With no cards waiting, the card frame stays and reports inbox zero. */
@@ -2165,37 +2185,25 @@ dialog.picker::backdrop {
     align-items: center;
     column-gap: 8px;
   }
-  /* The dock wraps. Each line of text takes a row of its own above the buttons. The primary action
-     stays at the right of the button row, and the others scroll sideways beside it. */
+  /* Each line of text takes a row of its own above the buttons. The primary action stays at the right of the button row, and the others scroll sideways beside it. */
   .dock {
-    flex-wrap: wrap;
     padding: 6px 8px max(6px, env(safe-area-inset-bottom));
     border-radius: 0;
   }
-  .dock > :not(.btn, .dock-group) {
+  .dock > * {
     flex-basis: 100%;
     max-width: none;
   }
   .dock .hint {
     display: none;
   }
-  .dock > .btn.primary {
-    flex: none;
+  .dock-verbs > .btn.primary {
     order: 1;
     margin: 0;
   }
   .dock-group {
     flex: 1 1 0;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    margin: 0;
-    padding-right: 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
-  }
-  .dock-group .btn {
-    flex: none;
+    margin-left: 0;
   }
   .empty {
     min-height: 100%;
@@ -2477,7 +2485,7 @@ dialog.picker::backdrop {
     overflow: visible;
   }
   .dock {
-    padding: 6px 8px 6px 12px;
+    padding: 6px 4px 6px 20px;
   }
 }
 /* A window at least 640px wide and 481px tall fills the sheet to the window height. Its text field takes the height the options leave and never shrinks below its four rows. The option fields sit three to a row, and the rows keep only the form's gap. */
