@@ -440,7 +440,7 @@
         if (url.origin === location.origin && method === 'GET' && url.pathname === '/v1/history') {
           historyRequests++;
           return Promise.resolve(
-            new Response(JSON.stringify({ cards: [], today_count: 0, activity: [] }), {
+            new Response(JSON.stringify({ cards: [], today_count: 0 }), {
               headers: { 'Content-Type': 'application/json' },
             }),
           );
@@ -1272,7 +1272,7 @@
     );
     assert(!rendered.length, `closed dialogs take no room (${rendered.map((d) => d.id)})`);
     assert(frame.getBoundingClientRect().bottom <= innerHeight + 1, 'the card ends inside the window');
-    // A full day of hour cells must narrow to fit the empty inbox.
+    // A long session name must be cut to fit the empty inbox.
     if (frame.matches('.empty'))
       assert(
         frame.scrollWidth <= frame.clientWidth,

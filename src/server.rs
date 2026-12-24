@@ -193,6 +193,7 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/cards/{id}/reload", axum::routing::post(reload))
         .route("/v1/sessions", axum::routing::post(start_session))
         .route("/v1/tmux-sessions", axum::routing::get(tmux_sessions))
+        .route("/v1/working", axum::routing::get(working))
         .route("/v1/models", axum::routing::get(models))
         .route("/v1/history", axum::routing::get(history))
         .route("/v1/dictation", axum::routing::get(dictation_settings).post(save_dictation))
@@ -344,8 +345,6 @@ struct HistoryQuery {
     today_start_ms: Option<i64>,
     #[serde(default)]
     today_end_ms: Option<i64>,
-    #[serde(default)]
-    activity_start_ms: Option<i64>,
     #[serde(default)]
     source: Option<String>,
     #[serde(default)]
@@ -1306,6 +1305,14 @@ async fn tmux_sessions(State(state): State<Arc<AppState>>) -> axum::response::Re
     }
 }
 
+/// The sessions at work, which the home view counts and lists.
+async fn working(State(state): State<Arc<AppState>>) -> axum::response::Response {
+    match tokio::task::spawn_blocking(move || crate::cards::working(&state.db, &state.launch)).await {
+        Ok(sessions) => axum::Json(serde_json::json!({"sessions": sessions})).into_response(),
+        Err(error) => internal_error(error),
+    }
+}
+
 /// Distinct pane working directories, those most panes share first and ties in path order,
 /// so the New session sheet can offer the places sessions already run.
 fn pane_directories<'a>(cwds: impl IntoIterator<Item = &'a str>) -> Vec<String> {
@@ -1724,12 +1731,11 @@ async fn history(
             query.source.as_deref().filter(|source| !source.is_empty()),
             query.before,
             query.today_start_ms.zip(query.today_end_ms),
-            query.activity_start_ms,
         )
     })
     .await;
     match result {
-        Ok(Ok((cards, today_count, next_before, activity))) => {
+        Ok(Ok((cards, today_count, next_before))) => {
             let cards: Vec<_> = cards
                 .into_iter()
                 // The history list shows a title, a source and an option label; bodies stay here.
@@ -1746,9 +1752,6 @@ async fn history(
             response.insert("cards".into(), serde_json::json!(cards));
             if let Some(today_count) = today_count {
                 response.insert("today_count".into(), serde_json::json!(today_count));
-            }
-            if let Some(activity) = activity {
-                response.insert("activity".into(), serde_json::json!(activity));
             }
             if let Some(next_before) = next_before {
                 response.insert("next_before".into(), serde_json::json!(next_before));

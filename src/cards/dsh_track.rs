@@ -561,6 +561,31 @@ impl Store {
     }
 }
 
+/// The runs at work. The prompt is out and no turn end is recorded. The label is the heading of
+/// the run's brief.
+pub(super) fn working(db_path: &std::path::Path) -> Vec<crate::events::Source> {
+    let Ok(store) = Store::load(db_path) else {
+        return Vec::new();
+    };
+    store
+        .sessions
+        .into_iter()
+        .filter(|session| session.delivery == Some(Delivery::Sent))
+        .map(|session| crate::events::Source {
+            uri: Session::uri(session.sid.as_deref().unwrap_or(&session.run)),
+            label: session
+                .brief
+                .as_deref()
+                .and_then(|brief| super::brief_heading(std::path::Path::new(brief), 120).ok())
+                .map(|heading| heading.trim_start_matches('#').trim().to_owned())
+                .filter(|heading| !heading.is_empty())
+                .unwrap_or_else(|| "dsh".to_owned()),
+            cwd: session.cwd,
+            ..crate::events::Source::default()
+        })
+        .collect()
+}
+
 /// Recover the dsh record after a restart and return how many cut runs it found. A run whose
 /// launch saved what a resume needs continues at once on its own thread, in its saved session,
 /// with a prompt that says what the restart did. Every other run posts a card that keeps the

@@ -52,7 +52,7 @@ test('history summary uses today_count beyond page limit', async () => {
 
   assert.equal(state.history.today, 51, 'Handled today uses server today_count');
   assert.equal(state.history.loaded, true);
-  assert.deepEqual([...params.keys()].sort(), ['activity_start_ms', 'limit', 'today_end_ms', 'today_start_ms']);
+  assert.deepEqual([...params.keys()].sort(), ['limit', 'today_end_ms', 'today_start_ms']);
   assert.equal(Number(params.get('today_start_ms')), localStart.getTime());
   assert.equal(Number(params.get('today_end_ms')), localEnd.getTime());
 });

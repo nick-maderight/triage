@@ -41,7 +41,8 @@ const S = {
   historyCursor: null,
   historyNext: null,
   startRequest: null,
-  history: { loading: false, loaded: false, dayStart: null, error: null, today: 0, lastAt: null, hours: null },
+  history: { loading: false, loaded: false, dayStart: null, error: null, today: null, lastAt: null },
+  working: null,
   dialogFocus: new WeakMap(),
   sheetCardId: null,
   sheetEngine: '',
@@ -499,7 +500,7 @@ const S = {
     const d = S.shownId && S.drafts.get(S.shownId),
       other = $('#other-text'),
       active = document.activeElement,
-      inside = Boolean($('.card')?.contains(active));
+      inside = Boolean($('.card, .home-working')?.contains(active));
     if (d && other) d.other = other.value;
     const selection =
       inside && typeof active?.selectionStart === 'number'
@@ -797,13 +798,10 @@ const S = {
     if (!S.historyPromise || S.historyPromiseDate !== todayStart) {
       const tomorrow = new Date(today);
       tomorrow.setDate(tomorrow.getDate() + 1);
-      const from = new Date(todayStart);
-      from.setDate(from.getDate() - 13);
       const params = new URLSearchParams({
         limit: '50',
         today_start_ms: String(todayStart),
         today_end_ms: String(tomorrow.getTime()),
-        activity_start_ms: String(from.getTime()),
       });
       const promise = api(`/v1/history?${params}`)
         .then((q) => {
@@ -812,7 +810,6 @@ const S = {
           const currentDay = todayStart === historyDayStart();
           if (currentDay) {
             S.history.today = q.today_count;
-            S.history.hours = q.activity ?? null;
             S.history.error = null;
           }
           if (!currentDay || S.historyPromise !== promise) return null;
@@ -1812,76 +1809,22 @@ const S = {
       dock(c),
     );
   }
-  const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const hourLabel = (hour) => `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}`;
-  // Buckets the server's hourly activity into the 14 local days ending on dayStart. Row 0 is 13
-  // days back and row 13 is today. A row outside the window is dropped.
-  function idleBoard(hours, dayStart) {
-    const first = new Date(dayStart);
-    first.setDate(first.getDate() - 13);
-    const rows = Array.from({ length: 14 }, () => Array(24).fill(0)),
-      totals = Array(24).fill(0);
-    let total = 0;
-    for (const { hour_ms, count } of hours) {
-      const row = rows[Math.round((new Date(hour_ms).setHours(0, 0, 0, 0) - first) / 86400000)],
-        hour = new Date(hour_ms).getHours();
-      if (!row) continue;
-      row[hour] += count;
-      totals[hour] += count;
-      total += count;
-    }
-    // A few stray night cards would add hours of blank columns. Hours are cut from each end while
-    // the cut ones hold at most 0.5% of the cards and none of today's.
-    const trim = (hour, step, stop) => {
-      for (
-        let cut = totals[hour];
-        hour !== stop && !rows[13][hour] && cut <= total * 0.005;
-        cut += totals[hour]
-      )
-        hour += step;
-      return hour;
+  // The queue stream does not say when a session starts or stops working. The page asks on a
+  // timer. An open dialog holds the list still, which keeps the button that opened it in place.
+  function loadWorking() {
+    if (document.hidden) return;
+    const show = (sessions) => {
+      if ($('dialog[open]')) return;
+      const changed = JSON.stringify(sessions) !== JSON.stringify(S.working);
+      S.working = sessions;
+      if (!changed || !S.initialized || S.cards.length) return;
+      const top = $('.home')?.scrollTop;
+      render();
+      if (top) $('.home').scrollTop = top;
     };
-    return { rows, rowTotals: rows.map((row) => row.reduce((a, b) => a + b, 0)), from: trim(0, 1, 8), to: trim(23, -1, 17), max: Math.max(...rows.flat()) };
-  }
-  function idleBoardView(hours) {
-    const dayStart = historyDayStart(),
-      { rows, rowTotals, from, to, max } = idleBoard(hours, dayStart);
-    if (!max) return null;
-    const shown = Array.from({ length: to - from + 1 }, (_, i) => from + i),
-      labelEvery = shown.length > 18 ? 6 : 3;
-    return el(
-      'figure',
-      'home-activity',
-      el('figcaption', null, 'Last 14 days'),
-      el(
-        'div',
-        {
-          class: 'heat',
-          role: 'img',
-          'aria-label': 'Cards handled by hour over the last 14 days',
-          style: `--hours:${shown.length};`,
-        },
-        el('span'),
-        shown.map((hour) => el('span', 'heat-hour', hour % labelEvery === 0 && hourLabel(hour))),
-        el('span'),
-        rows.map((counts, i) => {
-          const day = new Date(dayStart);
-          day.setDate(day.getDate() - 13 + i);
-          const name = i === 13 ? 'Today' : `${DAY_NAMES[day.getDay()]} ${day.getDate()}`;
-          return [
-            el('span', i === 13 ? 'heat-day heat-today' : 'heat-day', name),
-            shown.map((hour) =>
-              el('span', {
-                class: 'heat-cell',
-                title: `${name} ${hourLabel(hour)}, ${counts[hour]} handled`,
-                // The square root keeps quiet hours apart when one hour is far busier than the rest.
-                style: counts[hour] ? `--heat:${Math.round(18 + 82 * Math.sqrt(counts[hour] / max))}%;` : null,
-              }),
-            ),
-            el('span', 'heat-total', rowTotals[i] ? String(rowTotals[i]) : ''),
-          ];
-        }),
-      ),
+    api('/v1/working').then(
+      (q) => show(Array.isArray(q?.sessions) ? q.sessions : null),
+      () => show(null),
     );
   }
   function emptyView() {
@@ -1895,33 +1838,61 @@ const S = {
       );
     const head = [h('h2', { id: 'empty-title' }, 'Nothing needs you')];
     if (S.history.error) head.push(h('p', { role: 'status' }, `History unavailable: ${S.history.error}`));
-    else if (!S.history.hours && S.history.loading) head.push(el('p', null, 'Loading recent history…'));
-    else if (S.history.hours)
-      head.push(
-        el(
-          'p',
-          'empty-lead',
-          `${S.history.today} handled today`,
-          S.history.lastAt == null
-            ? null
-            : [
-                ', last at ',
-                h(
-                  'time',
-                  { datetime: new Date(S.history.lastAt).toISOString(), title: new Date(S.history.lastAt).toLocaleString() },
-                  clock(S.history.lastAt),
-                ),
-              ],
-        ),
-      );
-    const next = (S.deferred || []).reduce((a, c) => (a == null || c.until_ms < a ? c.until_ms : a), null);
-    if (next != null) head.push(el('p', 'home-snoozed', `${S.deferred.length} snoozed, next back at ${clock(next)}`));
-    const board = S.history.hours && idleBoardView(S.history.hours);
+    else if (S.history.today == null && S.history.loading) head.push(el('p', null, 'Loading recent history…'));
+    const stat = (count, label, note) =>
+        el('p', 'home-stat', el('b', null, String(count)), ` ${label} `, note && el('small', null, note)),
+      next = (S.deferred || []).reduce((a, c) => (a == null || c.until_ms < a ? c.until_ms : a), null),
+      last = S.history.lastAt;
     return h(
       'section',
       { class: 'empty idle home', 'aria-labelledby': 'empty-title' },
       h('header', { class: 'home-head' }, head),
-      board,
+      el(
+        'div',
+        'home-stats',
+        S.working && stat(S.working.length, 'in flight'),
+        next != null && stat(S.deferred.length, 'snoozed', `next back at ${clock(next)}`),
+        !S.history.error &&
+          S.history.today != null &&
+          stat(
+            S.history.today,
+            'handled today',
+            last != null && [
+              'last at ',
+              h('time', { datetime: new Date(last).toISOString(), title: new Date(last).toLocaleString() }, clock(last)),
+            ],
+          ),
+      ),
+      S.working?.length > 0 &&
+        el(
+          'section',
+          'home-working',
+          el('h3', null, 'In flight'),
+          el(
+            'ul',
+            null,
+            S.working.map((s) => {
+              const name = sourceName(s);
+              return el(
+                'li',
+                null,
+                h('span', { class: 'home-working-title', title: name }, name),
+                // A pane's source names no engine, because omp is the harness in a pane.
+                el(
+                  'span',
+                  'home-working-meta',
+                  [s.pane ? 'omp' : String(s.uri).split(':')[0], s.target].filter(Boolean).join(' · '),
+                ),
+                s.pane &&
+                  h(
+                    'button',
+                    { type: 'button', id: `peek-${s.pane}`, class: 'btn ghost', 'aria-label': `Peek at ${name}`, onclick: () => openPeek({ source: s }) },
+                    'Peek',
+                  ),
+              );
+            }),
+          ),
+        ),
     );
   }
   // Shown where a deep-linked card would be once that card is no longer queued.
@@ -4348,6 +4319,8 @@ const S = {
   $('#announcer')?.setAttribute('aria-live', 'polite');
   $('#announcer')?.setAttribute('aria-atomic', 'true');
   setInterval(updateAges, 30000);
+  setInterval(loadWorking, 5000);
+  loadWorking();
 
   // #card=<encoded card id> opens that card, as the link leadflow posts to the CRM does.
   function selectHashCard() {
@@ -4415,7 +4388,10 @@ const S = {
   window.addEventListener('online', resumeStream);
   window.addEventListener('hashchange', selectHashCard);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') resumeStream();
+    if (document.visibilityState === 'visible') {
+      resumeStream();
+      loadWorking();
+    }
     // WebKit refuses speech recognition while the page is not visible, so a hidden inbox drops the run instead
     // of leaving a microphone that can never come back.
     else if (S.dictating) cancelDictation(S.dictating);

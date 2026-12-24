@@ -330,6 +330,28 @@ fn card_source(entry: &Entry) -> Source {
     }
 }
 
+/// The tracked sessions at work. A turn runs and no question waits on the user.
+pub(super) fn working(db: &Db, launch: &Launch) -> Vec<Source> {
+    let Some(socket) = launch.ompsdk_socket.as_deref() else {
+        return Vec::new();
+    };
+    let Ok(state) = load(db) else {
+        return Vec::new();
+    };
+    let live: Vec<&Entry> = state.sessions.iter().filter(|entry| entry.polled() && !entry.closing).collect();
+    // Only a tracked session needs the daemon. An inbox with none opens no connection here.
+    if live.is_empty() {
+        return Vec::new();
+    }
+    let Ok(client) = ompsdk::client(socket) else {
+        return Vec::new();
+    };
+    live.into_iter()
+        .filter(|entry| client.turn(&entry.sid) == Turn::Running && client.elicitations(&entry.sid).is_empty())
+        .map(card_source)
+        .collect()
+}
+
 fn prompt_blocks(text: &str, image: Option<&Upload>) -> Value {
     let mut blocks = vec![json!({"type": "text", "text": text})];
     if let Some(image) = image {
