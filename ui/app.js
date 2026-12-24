@@ -2737,6 +2737,7 @@ const S = {
         height = Number(data.height),
         content = peekContent(pre),
         text = String(data.text ?? '');
+      if (content.textContent !== text) content.textContent = text;
       if (content.style) {
         content.style.whiteSpace = width > 0 ? 'pre' : 'pre-wrap';
         content.style.overflowWrap = width > 0 ? '' : 'anywhere';
