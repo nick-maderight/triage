@@ -2774,6 +2774,50 @@ esac
     server.abort();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn working_route_lists_spinning_panes_and_dsh_runs_but_no_waiting_pane() {
+    if run_with_fake_tmux_child(
+        "server::tests::working_route_lists_spinning_panes_and_dsh_runs_but_no_waiting_pane",
+    ) {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmux = PathBuf::from(std::env::var_os("PATH").unwrap()).join("tmux");
+    std::fs::write(
+        &tmux,
+        r#"#!/bin/sh
+case "$1" in
+list-panes)
+  printf '%%11\tπ ⠋ Lead lanes\tomp\t/dev/pts/11\twork:1.0\t/tmp\twork\t80\t24\t0\t\n'
+  printf '%%12\tπ > waiting\tomp\t/dev/pts/12\twork:2.0\t/tmp\twork\t80\t24\t0\t\n'
+  ;;
+esac
+"#,
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&tmux).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&tmux, permissions).unwrap();
+
+    let directory = TestDir::new("triage-working-route");
+    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+    std::fs::write(
+        directory.0.join("triage.dsh-sessions.json"),
+        r#"{"sessions":[{"run":"r1","phase":"executor","sid":"sid-1","cwd":"/tmp","brief":null,"attachment":null,"plan":null,"planner_sid":null,"executor_sid":null,"route":null,"effort":null,"turn":1,"delivery":"sent","stop_reason":null}]}"#,
+    )
+    .unwrap();
+    let (address, server) = start_http_server(state(db, None)).await;
+    let response = http_request(address, "GET", "/v1/working", "").await;
+    assert_eq!(response.status, StatusCode::OK);
+    let sessions = response.body["sessions"].as_array().unwrap();
+    let uris: Vec<_> = sessions.iter().map(|session| session["uri"].as_str().unwrap()).collect();
+    assert_eq!(uris, ["tmux://pane/%11", "dsh://session/sid-1"]);
+    assert_eq!(sessions[0]["target"], "work:1.0");
+    server.abort();
+}
+
 // The inbox asks for a new window from a report card, so the daemon must not type the brief
 // into the session that just finished.
 #[cfg(unix)]

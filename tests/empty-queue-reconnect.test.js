@@ -11,7 +11,9 @@ const functionSource = (name) => {
   return source;
 };
 
-const methods = ['setConnection', 'emptyView', 'retryNow'].map(functionSource).join('\n');
+const methods = ['setConnection', 'emptyView', 'retryNow', 'sourceName', 'loadWorking', 'snapshot', 'restore']
+  .map(functionSource)
+  .join('\n');
 
 function node(tag, props = {}, ...children) {
   return {
@@ -23,6 +25,14 @@ function node(tag, props = {}, ...children) {
 
 const text = (value) =>
   typeof value === 'string' ? value : value?.children?.map(text).join('') || '';
+
+// Every node in the view that `match` picks, in page order.
+const all = (view, match) =>
+  view && typeof view === 'object'
+    ? [...(match(view) ? [view] : []), ...view.children.flatMap((child) => all(child, match))]
+    : [];
+const rows = (view) => all(view, (part) => part.tag === 'li').map(text);
+const settled = () => new Promise(setImmediate);
 
 function heading(view) {
   if (!view) return null;
@@ -57,6 +67,9 @@ function harness() {
     h: node,
     el: (tag, props, ...children) => node(tag, props || {}, ...children),
     clock: (ms) => new Date(ms).toISOString().slice(11, 16),
+    document: { hidden: false },
+    api: () => Promise.resolve({ sessions: [] }),
+    openPeek() {},
     chip: (kind) => node('span', `chip-${kind}`, kind),
     render: () => rendered.push(heading(context.emptyView())),
     setTimeout: (fn) => {
@@ -71,7 +84,7 @@ function harness() {
     },
   });
   vm.runInContext(
-    `${methods}\nglobalThis.setConnection = setConnection; globalThis.emptyView = emptyView; globalThis.retryNow = retryNow;`,
+    `${methods}\nObject.assign(globalThis, { setConnection, emptyView, retryNow, loadWorking, snapshot, restore });`,
     context,
   );
   const flush = () => {
@@ -149,4 +162,111 @@ test('the handled line stays while a known history reloads', () => {
   const { context } = harness();
   Object.assign(context.S.history, { loading: true, loaded: false, today: 3 });
   assert.match(text(context.emptyView()), /3 handled today/);
+});
+
+const pane = { uri: 'tmux://pane/%6', label: 'random:6 🐛 NAME: Fix greeting', cwd: '/home/u/leadflow', pane: '%6', target: 'random:6.0' };
+
+test('the home counts the sessions at work and names each one', () => {
+  const { context } = harness();
+  context.S.working = [pane, { uri: 'ompsdk://session/abc', label: 'new print skill', cwd: '/home/u' }];
+  const view = context.emptyView();
+  assert.match(text(view), /2 in flight/);
+  assert.deepEqual(rows(view), ['NAME: Fix greetingomp · random:6.0Peek', 'new print skillompsdk']);
+});
+
+test('Peek in a row opens the pane of that row', () => {
+  const { context } = harness();
+  const opened = [];
+  context.openPeek = (card) => opened.push(card.source.pane);
+  context.S.working = [{ ...pane, pane: '%5' }, pane];
+  all(context.emptyView(), (part) => part.tag === 'button')[1].props.onclick();
+  assert.deepEqual(opened, ['%6']);
+});
+
+test('the home says zero in flight and lists nothing when no session works', () => {
+  const { context } = harness();
+  context.S.working = [];
+  const view = context.emptyView();
+  assert.match(text(view), /0 in flight/);
+  assert.deepEqual(rows(view), []);
+});
+
+test('the home leaves the count out until the daemon has answered', () => {
+  const { context } = harness();
+  context.S.working = null;
+  assert.equal(text(context.emptyView()).includes('in flight'), false);
+});
+
+test('a changed list of working sessions redraws the home once', async () => {
+  const { context, rendered } = harness();
+  const asked = [];
+  context.$ = () => null;
+  context.api = (url) => {
+    asked.push(url);
+    return Promise.resolve({ sessions: [{ uri: 'dsh://session/a', label: 'A' }] });
+  };
+  for (let i = 0; i < 2; i++) {
+    context.loadWorking();
+    await settled();
+  }
+  assert.deepEqual(asked, ['/v1/working', '/v1/working']);
+  assert.equal(rendered.length, 1);
+  assert.deepEqual(rows(context.emptyView()), ['Adsh']);
+});
+
+test('a failed request drops the count instead of keeping a stale one', async () => {
+  const { context } = harness();
+  context.S.working = [{ uri: 'dsh://session/a', label: 'A' }];
+  context.$ = () => null;
+  context.api = () => Promise.reject(new Error('down'));
+  context.loadWorking();
+  await settled();
+  assert.equal(context.S.working, null);
+  assert.equal(text(context.emptyView()).includes('in flight'), false);
+});
+
+test('a dialog that opens while the request is out holds the list still', async () => {
+  const { context, rendered } = harness();
+  let open = null;
+  context.$ = (selector) => (selector.includes('dialog') ? open : null);
+  context.S.working = [];
+  context.api = () => Promise.resolve({ sessions: [pane] });
+  context.loadWorking();
+  open = {};
+  await settled();
+  assert.equal(rendered.length, 0);
+  open = null;
+  context.loadWorking();
+  await settled();
+  assert.equal(rendered.length, 1, 'the list catches up once the dialog is closed');
+});
+
+test('focus on a Peek button neither stops the refresh nor moves when the list redraws', async () => {
+  const { context, rendered } = harness();
+  const focused = [];
+  context.S.working = [pane];
+  context.S.drafts = new Map();
+  const button = () => {
+    const { id } = all(context.emptyView(), (part) => part.tag === 'button')[0].props;
+    return { id, focus: () => focused.push(id) };
+  };
+  const active = button();
+  context.document = {
+    hidden: false,
+    activeElement: active,
+    querySelector: () => null,
+    getElementById: (id) => (id === button().id ? button() : null),
+  };
+  const list = { contains: (part) => part === active };
+  context.$ = (selector) => (selector.includes('.home-working') ? list : null);
+  context.render = () => {
+    const view = context.snapshot();
+    rendered.push('home');
+    context.restore(view, false);
+  };
+  context.api = () => Promise.resolve({ sessions: [pane, { uri: 'dsh://session/a', label: 'A' }] });
+  context.loadWorking();
+  await settled();
+  assert.deepEqual(rendered, ['home']);
+  assert.deepEqual(focused, [active.id]);
 });

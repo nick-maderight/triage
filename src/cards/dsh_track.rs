@@ -881,6 +881,32 @@ mod tests {
     }
 
     #[test]
+    fn working_lists_a_run_whose_prompt_is_out_under_its_brief_heading() {
+        let dir = std::env::temp_dir().join(format!("triage-dsh-working-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("triage.sqlite");
+        let brief = dir.join("brief.md");
+        std::fs::write(&brief, "# Plan into + Act: tidy the logs\n").unwrap();
+        let mut store = Store::default();
+        {
+            let session = store.entry("running");
+            session.sid = Some("sid-1".to_owned());
+            session.cwd = "/work/project".to_owned();
+            session.brief = Some(brief.display().to_string());
+            session.delivery = Some(Delivery::Sent);
+        }
+        store.entry("finished").delivery = Some(Delivery::Ended);
+        store.entry("cut").delivery = Some(Delivery::Interrupted);
+        store.save(&db_path).unwrap();
+        let sources = working(&db_path);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].uri, "dsh://session/sid-1");
+        assert_eq!(sources[0].label, "Plan into + Act: tidy the logs");
+        assert_eq!(sources[0].cwd, "/work/project");
+    }
+
+    #[test]
     fn a_restart_marks_a_sent_run_interrupted_and_never_marks_an_ended_one() {
         let dir = std::env::temp_dir().join(format!("triage-dsh-recover-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
