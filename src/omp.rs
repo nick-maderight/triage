@@ -2568,6 +2568,23 @@ mod tests {
         assert_eq!(turn_end_of(&[user, no_reason]), Some(TurnEnd::Running));
     }
 
+    #[test]
+    fn turn_end_keeps_a_report_with_its_status_last_when_a_bare_status_follows() {
+        let user = r#"{"type":"message","id":"u1","message":{"role":"user","content":[{"type":"text","text":"go"}]}}"#;
+        let star = r#"{"type":"message","id":"a1","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"S: Asked.\nR: Shipped.\nENVOY_STATUS: complete"}]}}"#;
+        let todo = r#"{"type":"message","id":"d1","message":{"role":"developer","content":[{"type":"text","text":"You stopped with 1 incomplete todo item(s)"}]}}"#;
+        let bare = r#"{"type":"message","id":"a2","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ENVOY_STATUS: complete"}]}}"#;
+        assert_eq!(
+            turn_end_of(&[user, star, todo, bare]),
+            Some(TurnEnd::Reply {
+                entry_id: "a2".into(),
+                text: "S: Asked.\nR: Shipped.\nENVOY_STATUS: complete".into(),
+                report: None,
+                owed: false,
+            })
+        );
+    }
+
     fn open_todos_of(lines: &[&str]) -> Vec<String> {
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(

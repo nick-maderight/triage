@@ -1361,7 +1361,7 @@ async fn start_session(
     // A slow session start must not hold the response. A worker sends its outcome once; the
     // handler waits LAUNCH_GRACE for it, and a watcher turns a later failure into a card.
     // shortcut: a restart forgets the ids, so a retry after a restart launches again.
-    let (tx, mut rx) = tokio::sync::watch::channel::<Option<Result<String, String>>>(None);
+    let (tx, mut rx) = tokio::sync::watch::channel::<LaunchOutcome>(None);
     if let Some(id) = request.request_id.clone() {
         let known = {
             let mut starts = STARTS.lock().unwrap();
@@ -1456,8 +1456,10 @@ async fn start_session(
 /// launch, longer than a healthy one, which answers in well under a second.
 const LAUNCH_GRACE: std::time::Duration = std::time::Duration::from_millis(2000);
 
+type LaunchOutcome = Option<Result<String, String>>;
+
 // Start ids in flight or answered this run. A failed launch removes its id so a retry launches again.
-static STARTS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, tokio::sync::watch::Receiver<Option<Result<String, String>>>>>> =
+static STARTS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, tokio::sync::watch::Receiver<LaunchOutcome>>>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
 /// Tell the inbox a launch it had already accepted failed, so a background failure is never
