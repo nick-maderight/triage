@@ -130,14 +130,14 @@ test('deferred cards show one line with their count and earliest return', () => 
   ];
   const line = (node) => {
     if (!node || typeof node !== 'object') return null;
-    if (String(node.props?.class || '').includes('home-snoozed')) return text(node);
+    if (node.props?.class === 'home-stat' && text(node).includes('snoozed')) return text(node);
     for (const child of node.children || []) {
       const found = line(child);
       if (found) return found;
     }
     return null;
   };
-  assert.equal(line(context.emptyView()), '2 snoozed, next back at 08:10');
+  assert.equal(line(context.emptyView()), '2 snoozed next back at 08:10');
 });
 
 test('the home shows no snoozed line without deferred cards', () => {
@@ -147,7 +147,6 @@ test('the home shows no snoozed line without deferred cards', () => {
 
 test('the handled line stays while a known history reloads', () => {
   const { context } = harness();
-  context.idleBoardView = () => null;
-  Object.assign(context.S.history, { loading: true, loaded: false, hours: [], today: 3 });
+  Object.assign(context.S.history, { loading: true, loaded: false, today: 3 });
   assert.match(text(context.emptyView()), /3 handled today/);
 });

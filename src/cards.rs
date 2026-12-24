@@ -1498,6 +1498,20 @@ pub struct Peek {
     pub height: u16,
 }
 
+/// The sessions at work right now, which the home view counts and lists. A session has no card
+/// while it works, which leaves it out of the queue.
+pub fn working(db: &Db, launch: &Launch) -> Vec<Source> {
+    let mut sessions: Vec<Source> = tmux::list_panes()
+        .unwrap_or_default()
+        .iter()
+        .filter(|pane| omp::classify(&pane.title) == PaneState::Working)
+        .map(pane_source)
+        .collect();
+    sessions.extend(ompsdk_track::working(db, launch));
+    sessions.extend(dsh_track::working(db.path()));
+    sessions
+}
+
 pub fn peek(pane: &str) -> Result<Peek, String> {
     let panes = tmux::list_panes().map_err(|error| error.to_string())?;
     let target = panes

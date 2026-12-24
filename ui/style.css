@@ -1,12 +1,12 @@
 /*
  * The Triage web inbox in a calm, neutral product style.
  * Cool grays carry the chrome. One blue (`--hue`) marks the primary action, the recommended option,
- * focus, the shown card on the deck rail and activity in the heat map. Status alone gets green,
- * amber or red, and always next to a word. Geist sets the text and Geist Mono the keys, IDs, times
- * and counts. The peek pane keeps the terminal face so box drawing stays aligned.
+ * focus and the shown card on the deck rail. Status alone gets green, amber or red, and always next
+ * to a word. Geist sets the text and Geist Mono the keys, IDs, times and counts. The peek pane keeps
+ * the terminal face so box drawing stays aligned.
  * The top bar and the card share one centered column (`--col`). From 1100px the card body puts
  * evidence (.evidence) in a wide left column and the answer (.action-block) in a 360px rail. The
- * home view puts the Finished list beside a narrow activity rail.
+ * home view puts three counts above the list of sessions at work.
  */
 @font-face {
   font-family: 'Geist';
@@ -1181,48 +1181,16 @@ textarea.field {
   flex-direction: column;
   min-height: 0;
 }
-/* One row per day and one column per hour. Cells are 12px wide and shrink when the hours do not fit the card. More accent means a busier hour. */
-.heat {
-  display: grid;
-  flex: none;
-  grid-template-columns: 48px repeat(var(--hours), minmax(0, 12px)) 28px;
-  grid-template-rows: 16px repeat(14, 12px);
-  gap: 3px;
-  justify-content: start;
-  font-size: 12px;
-  line-height: 12px;
-  color: var(--muted);
-}
-.heat-hour {
-  white-space: nowrap;
-}
-.heat-day {
-  align-self: center;
-  white-space: nowrap;
-}
-.heat-today {
-  font-weight: 500;
-  color: var(--fg);
-}
-.heat-cell {
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--hue) var(--heat, 0%), var(--rule));
-}
-.heat-total {
-  align-self: center;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
 .empty.offline .btn {
   justify-self: start;
   margin-top: 12px;
 }
 
-/* The home view leads with what needs nothing and shows the recent activity under it. */
+/* The home view leads with what needs nothing, then counts and names the sessions at work. */
 .empty.idle.home {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-content: safe center;
+  align-content: start;
   gap: 28px;
   padding: 28px 28px 40px;
   overflow-y: auto;
@@ -1236,28 +1204,68 @@ textarea.field {
 .home-head h2 {
   margin: 0 0 4px;
 }
-.home-head .empty-lead {
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
+/* Each count stands over its label. Its detail sits under both. */
+.home-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 40px;
 }
-.home-snoozed {
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
+.home-stats:empty {
+  display: none;
 }
-.home-activity {
+.home-stat {
   display: grid;
   align-content: start;
-  gap: 12px;
-  margin: 0;
+  font-size: 13px;
 }
-.home-activity figcaption {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.home-stat b {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.home-stat small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.home-working {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.home-working h3 {
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
   font-size: 13px;
   font-weight: 600;
+}
+.home-working ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.home-working li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 14px;
+}
+.home-working-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-working-meta {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 @media (max-width: 639px) {
   .empty.idle.home {
@@ -1267,6 +1275,18 @@ textarea.field {
   /* A phone gives the suggestion the dock's first row and the other verbs the second. */
   .quick {
     flex-basis: 100%;
+  }
+  /* A phone gives the session name a line of its own, above its engine and the Peek button. */
+  .home-working li {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    padding: 8px 0;
+  }
+  .home-working-title {
+    flex-basis: 100%;
+  }
+  .home-working-meta {
+    flex: 1;
   }
 }
 
