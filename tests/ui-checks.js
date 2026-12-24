@@ -1149,7 +1149,7 @@
         );
       assert(tops.size <= 1, `the dock holds one row of buttons (${[...tops]})`);
       assert(
-        [...card.querySelectorAll('.dock > :not(.btn, .dock-group)')].every(
+        [...card.querySelectorAll('.dock > :not(.dock-verbs)')].every(
           (e) => e.getBoundingClientRect().bottom <= Math.min(...tops) + 1,
         ),
         'every other dock line has a row of its own above the buttons',

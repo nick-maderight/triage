@@ -1688,14 +1688,15 @@ const S = {
   // An action's help is a sentence, or a function of the card that returns one.
   const labelHelp = (help, c) => (typeof help === 'function' ? help(c) : help);
   // The dock draws the card's actions from the table. The lead becomes the primary button. Every
-  // other labeled action the card offers follows it.
+  // other labeled action the card offers follows it. The primary and the rest share .dock-verbs.
+  // The text wraps above that row as one piece.
   function dock(c) {
     if (c.id === S.stale)
       return el(
         'footer',
         'dock',
         el('p', 'quick-help', 'Handled elsewhere. Your text is kept here. Copy it, then press Next.'),
-        h('button', { type: 'button', class: 'btn primary', 'data-primary': 'true', onclick: () => move(1) }, 'Next'),
+        el('div', 'dock-verbs', h('button', { type: 'button', class: 'btn primary', 'data-primary': 'true', onclick: () => move(1) }, 'Next')),
       );
     const lead = leadOf(c),
       hint = (text) => h('kbd', { class: 'hint', 'aria-hidden': 'true' }, text),
@@ -1749,12 +1750,16 @@ const S = {
       'dock',
       quick,
       leadHelp,
-      lead && control(lead),
       el(
         'div',
-        'dock-group',
-        group.filter((id) => !pane.includes(id)).map((id) => control(id)),
-        pane.length > 0 && el('div', 'pane-actions', pane.map((id) => control(id))),
+        'dock-verbs',
+        lead && control(lead),
+        el(
+          'div',
+          'dock-group',
+          group.filter((id) => !pane.includes(id)).map((id) => control(id)),
+          pane.length > 0 && el('div', 'pane-actions', pane.map((id) => control(id))),
+        ),
       ),
     );
   }
