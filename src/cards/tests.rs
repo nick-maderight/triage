@@ -9979,13 +9979,32 @@ fn ompsdk_reply_without_status_continues_five_times_then_reports() {
 
 #[test]
 fn ompsdk_continuation_child() {
-    let Some(root) = child_root("ompsdk_continuation_child") else {
+    continuation_child("ompsdk_continuation_child", "Done, with no status line.");
+}
+
+#[test]
+fn ompsdk_bare_status_reply_continues_five_times_then_reports() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_bare_status_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_bare_status_child() {
+    continuation_child("ompsdk_bare_status_child", "ENVOY_STATUS: complete");
+}
+
+/// Runs one ompsdk session whose only reply is `reply`, then counts the continuation prompts.
+fn continuation_child(name: &str, reply: &str) {
+    let Some(root) = child_root(name) else {
         return;
     };
-    write_ompsdk_transcript(
-        &root.join("home"),
-        &[ompsdk_entry("e1", "Done, with no status line.")],
-    );
+    write_ompsdk_transcript(&root.join("home"), &[ompsdk_entry("e1", reply)]);
     let db = Db::open(&root.join("triage.db")).unwrap();
     let fake = FakeOmpsdk::start(&root);
     let launch = ompsdk_launch(&fake);

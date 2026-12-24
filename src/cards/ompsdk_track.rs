@@ -1172,8 +1172,9 @@ fn settle(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
             publish(memo, db, entry, card)
         }
         omp::TurnEnd::Reply { entry_id, text, report, .. } => {
-            let status = report.is_some() || omp::final_report(&text).is_some();
-            if !status && entry.continues < MAX_CONTINUES {
+            let card = report_card(db, entry, &entry_id, &transcript, text, report, false);
+            // A bare status line is no report. It gets the same request as a reply with no status line.
+            if card.report_due && entry.continues < MAX_CONTINUES {
                 let at = if entry.brief.is_empty() { String::new() } else { format!(" at {}", entry.brief) };
                 let prompt = format!(
                     "Continue the triage brief{at}. Finish every open part, then reply with the final report its format describes, starting with the ENVOY_STATUS line."
@@ -1187,7 +1188,6 @@ fn settle(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
                 }
                 return 0;
             }
-            let card = report_card(db, entry, &entry_id, &transcript, text, report, false);
             // A report that leaves a step open goes back to its session once. The session then
             // finishes what it can before Nick reads a card about unfinished work.
             if recheck_due(db, entry, &card) {

@@ -1336,11 +1336,11 @@ pub fn last_assistant_text(transcript: &std::path::Path) -> std::io::Result<Opti
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnEnd {
     /// `stopReason` `stop` or `length` with non-blank text. `report` is the latest
-    /// earlier assistant text since the last user message whose first line is a
-    /// status line, set only when `text` has none. A `text` that has one but only
-    /// points back to a fuller report, with the same status and no `R:` line, is
-    /// replaced by that report, and `entry_id` still names the last message.
-    /// `owed` means the latest brief has not received a report with a body.
+    /// earlier final report since the last user message, kept only when `text` is not a
+    /// final report itself. A final report that only points back to a fuller report with
+    /// the same status and no `R:` line is replaced by that report, and `entry_id` still
+    /// names the last message. A reply omp cut off is never a report. `owed` means the
+    /// latest brief has not received a report with a body.
     Reply { entry_id: String, text: String, report: Option<String>, owed: bool },
     /// `stopReason` `error`. `message` is `errorMessage`, empty when absent.
     Error { entry_id: String, message: String },
@@ -1390,11 +1390,11 @@ pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
                     return true;
                 };
                 let text = text_blocks(message).filter(|text| !text.trim().is_empty());
-                if let Some(text) = text.as_deref()
+                if !cut_off(message)
+                    && let Some(text) = text.as_deref()
                     && let Some((status, body)) = final_report(text)
                 {
                     // A todo reminder after the report draws a bare status reply that points back to it.
-                    let has_result = |body: &str| body.lines().any(|line| line.trim_start_matches(['*', ' ']).starts_with("R:"));
                     let points_back = !has_result(body)
                         && report.as_deref().and_then(final_report).is_some_and(|(kept, body)| kept == status && has_result(body));
                     if !points_back {
@@ -1937,13 +1937,11 @@ pub enum FinalStatus {
     Incomplete,
 }
 
-/// Splits a final report into its status and body. The first non-empty line must be a
-/// `*_STATUS: complete|agent-done|incomplete` line. Markdown emphasis, code ticks or a
-/// heading mark around it still count, because omp renders them away and the pane shows
-/// a plain status line. Text after the status word on the same line starts the body.
-pub fn final_report(text: &str) -> Option<(FinalStatus, &str)> {
+/// A `*_STATUS: complete|agent-done|incomplete` line, as its status and the text after the
+/// status word. Markdown emphasis, code ticks or a heading mark around it still count,
+/// because omp renders them away and the pane shows a plain status line.
+fn status_line(line: &str) -> Option<(FinalStatus, &str)> {
     let markup = |c: char| c.is_whitespace() || matches!(c, '*' | '_' | '`' | '#');
-    let line = text.lines().find(|line| !line.trim().is_empty())?;
     let (key, value) = line.split_once(':')?;
     let key = key.trim_matches(markup);
     if !key.ends_with("_STATUS")
@@ -1965,8 +1963,43 @@ pub fn final_report(text: &str) -> Option<(FinalStatus, &str)> {
     };
     let rest = value[word.len()..]
         .trim_start_matches(|c: char| markup(c) || matches!(c, '.' | ',' | ';' | ':' | '-' | '–' | '—'));
-    let start = text.find(line).unwrap_or_default() + line.len() - rest.len();
-    Some((status, text[start..].trim()))
+    Some((status, rest))
+}
+
+/// Whether a text carries the `R:` line of a STAR report.
+fn has_result(text: &str) -> bool {
+    text.lines().any(|line| line.trim_start_matches(['*', ' ']).starts_with("R:"))
+}
+
+/// Splits a final report into its status and body. A status line that opens the reply
+/// counts alone. A STAR report with an `R:` line also counts when a status line closes it
+/// or sits just above its `S:` line.
+pub fn final_report(text: &str) -> Option<(FinalStatus, &str)> {
+    let first = text.lines().find(|line| !line.trim().is_empty())?;
+    if let Some((status, rest)) = status_line(first) {
+        let start = text.find(first).unwrap_or_default() + first.len() - rest.len();
+        return Some((status, text[start..].trim()));
+    }
+    if !has_result(text) {
+        return None;
+    }
+    let trimmed = text.trim_end();
+    if let Some((body, line)) = trimmed.rsplit_once('\n')
+        && let Some((status, "")) = status_line(line)
+    {
+        return Some((status, body.trim()));
+    }
+    let mut start = 0;
+    while let Some(end) = text[start..].find('\n').map(|index| start + index) {
+        let (line, after) = (&text[start..end], &text[end + 1..]);
+        if let Some((status, _)) = status_line(line)
+            && after.trim_start().lines().next().is_some_and(|next| labelled(next, "s").is_some())
+        {
+            return Some((status, after.trim()));
+        }
+        start = end + 1;
+    }
+    None
 }
 
 const ACTION_LABEL: &str = "recommended action";
@@ -2133,8 +2166,8 @@ fn hands_over_brief(message: &Value) -> bool {
 
 /// A session is dispatched from triage when a message hands it a brief (see
 /// [`hands_over_brief`]). `reported` means some assistant reply after the latest such
-/// message opens with a `*_STATUS` line (see [`final_report`]). `entry_id` and `last_text`
-/// are the last reply.
+/// message is a final report (see [`final_report`]) that omp did not cut off. `entry_id`
+/// and `last_text` are the last reply.
 pub fn dispatch_audit(transcript: &Path) -> io::Result<DispatchAudit> {
     let mut audit = DispatchAudit::default();
     scan_jsonl(transcript, |value| {
@@ -2147,7 +2180,7 @@ pub fn dispatch_audit(transcript: &Path) -> io::Result<DispatchAudit> {
         } else if message.get("role").and_then(Value::as_str) == Some("assistant")
             && let (Some(id), Some(text)) = (value.get("id").and_then(Value::as_str), text_blocks(message))
         {
-            if final_report(&text).is_some() {
+            if !cut_off(message) && final_report(&text).is_some() {
                 audit.reported = true;
             }
             audit.entry_id = Some(id.to_owned());
@@ -2156,6 +2189,12 @@ pub fn dispatch_audit(transcript: &Path) -> io::Result<DispatchAudit> {
         true
     })?;
     Ok(audit)
+}
+
+/// Whether omp stopped an assistant message mid-stream, as an interrupt or an error does. Its
+/// text is a fragment, so it is no report even when it reached the status line.
+fn cut_off(message: &Value) -> bool {
+    matches!(message.get("stopReason").and_then(Value::as_str), Some("aborted" | "error"))
 }
 
 /// Open todo items from the transcript's last todo HUD state, as `status: content (phase)`.
@@ -2497,6 +2536,23 @@ mod tests {
                 report: None,
                 owed: false,
             })
+        );
+        // An interrupted reply stops mid-stream. Its status line ends nothing.
+        let cut = r#"{"type":"message","id":"x2","message":{"role":"assistant","stopReason":"aborted","errorMessage":"Interrupted by user","content":[{"type":"text","text":"ENVOY_STATUS: complete"}]}}"#;
+        let closing = r#"{"type":"message","id":"a5","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Closing note."}]}}"#;
+        let star = r#"{"type":"message","id":"a6","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"S: Shipped.\nR: Gate passed.\nENVOY_STATUS: complete"}]}}"#;
+        assert_eq!(
+            turn_end_of(&[user, star, cut, closing]),
+            Some(TurnEnd::Reply {
+                entry_id: "a5".into(),
+                text: "Closing note.".into(),
+                report: Some("S: Shipped.\nR: Gate passed.\nENVOY_STATUS: complete".into()),
+                owed: false,
+            })
+        );
+        assert_eq!(
+            turn_end_of(&[user, cut, closing]),
+            Some(TurnEnd::Reply { entry_id: "a5".into(), text: "Closing note.".into(), report: None, owed: false })
         );
         assert_eq!(
             turn_end_of(&[user, length]),
@@ -3021,6 +3077,28 @@ mod tests {
     }
 
     #[test]
+    fn final_report_reads_a_status_line_closing_a_star_report() {
+        assert_eq!(
+            final_report("S: Shipped.\nR: Gate passed.\nENVOY_STATUS: complete"),
+            Some((FinalStatus::Complete, "S: Shipped.\nR: Gate passed."))
+        );
+    }
+
+    #[test]
+    fn final_report_reads_a_status_line_above_s_after_a_preamble() {
+        assert_eq!(
+            final_report("Preamble from the model.\nENVOY_STATUS: complete\nS: Shipped.\nR: Gate passed."),
+            Some((FinalStatus::Complete, "S: Shipped.\nR: Gate passed."))
+        );
+    }
+
+    #[test]
+    fn final_report_ignores_a_bare_status_line_with_no_star_report() {
+        assert_eq!(final_report("Done.\nENVOY_STATUS: complete"), None);
+        assert_eq!(final_report("Note: sent ENVOY_STATUS: complete\nS: x\nR: y"), None);
+    }
+
+    #[test]
     fn final_report_reads_markdown_wrapped_and_run_on_status_lines() {
         assert_eq!(
             final_report("**ENVOY_STATUS: complete**\n\nDraft created: \"Weekly fixes\" for the caller."),
@@ -3049,6 +3127,7 @@ mod tests {
         );
         assert_eq!(final_report("ENVOY_STATUS: completed\nx"), None);
     }
+
     #[test]
     fn remaining_items_lists_each_open_item_and_none_names_no_item() {
         let report = "S: Hook refused the push.\nT: Ship the fix.\nA: Fixed it in 4f1c2aa.\nR: Suite passes on 4f1c2aa.\nRemaining: Push 4f1c2aa, which waits on Nick removing an untracked file.\n**Remaining:** Test a first sign-up live, which waits on the next sign-up.\nRecommended action: none";
@@ -3168,6 +3247,10 @@ mod tests {
 
         fs::write(&path, "\n").unwrap();
         assert_eq!(dispatch_audit(&path).unwrap(), DispatchAudit::default());
+
+        let cut = r#"{"type":"message","id":"a3","message":{"role":"assistant","stopReason":"aborted","content":[{"type":"text","text":"ENVOY_STATUS: complete"}]}}"#;
+        fs::write(&path, format!("{brief}\n{cut}\n")).unwrap();
+        assert!(!dispatch_audit(&path).unwrap().reported);
 
         fs::remove_file(path).unwrap();
     }
