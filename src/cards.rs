@@ -1063,13 +1063,28 @@ pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str) -> Result<
         let cwd = PathBuf::from(workdir(&card.source.cwd)?);
         // A dsh turn lasts as long as its tools. The card resolves now, and the turn runs on a
         // thread of its own, which posts the reply or the error that stopped it as a new card.
+        // The follow-up record lands before the swipe. A restart then repeats a card that was lost.
+        // The thread removes the record once its card is stored.
+        let run = format!("followup:{}", card.id);
+        let mut store = dsh_track::Store::default();
+        *store.entry(&run) = dsh_track::Session {
+            run: run.clone(),
+            sid: Some(sid.to_owned()),
+            cwd: cwd.display().to_string(),
+            delivery: Some(dsh_track::Delivery::Sent),
+            ..dsh_track::Session::default()
+        };
+        store.save_run(db.path(), &run).map_err(|error| format!("could not save the follow-up: {error}"))?;
         if !record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(format!("prompted dsh:{sid}"))) {
+            let _ = dsh_track::Store::remove_run(db.path(), &run);
             return Err("could not record swipe".to_owned());
         }
         let (db_path, card, sid, text) = (db.path().to_owned(), card.clone(), sid.to_owned(), text.to_owned());
         std::thread::spawn(move || match Db::open(&db_path) {
             Ok(db) => {
-                let _ = dsh_track::prompt(&db, &card, &sid, &dsh_bin, &route_dir, &cwd, &text);
+                if dsh_track::prompt(&db, &card, &sid, &dsh_bin, &route_dir, &cwd, &text) {
+                    let _ = dsh_track::Store::remove_run(&db_path, &run);
+                }
             }
             Err(error) => eprintln!("triage: dsh: next prompt for {sid}: {error}"),
         });
@@ -1737,6 +1752,7 @@ fn add_ask_card(
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Waiting),
+        checks: Vec::new(),
     };
     match db.insert_card(&card) {
         Ok(inserted) => {
@@ -1767,6 +1783,10 @@ fn card_options(question: &omp::Question) -> Vec<CardOption> {
 /// from the transcript's last change. omp's TUI starts that turn 800 ms after a settled one
 /// unless a gate it keeps only in memory skips it.
 const GOAL_CONTINUATION_GRACE: Duration = Duration::from_secs(30);
+
+/// How long a card for a run that owes a final report and ended without one waits before it shows.
+/// A session that resumes inside this window never shows the card.
+const NO_REPORT_GRACE: Duration = Duration::from_secs(30);
 
 /// How long a reply last seen with omp's wait or retry row stays held once the row is
 /// gone. omp drops the row as a background job finishes before its result reaches the
@@ -1857,7 +1877,7 @@ fn add_info_card(
     }
     let succeeded = match end {
         None => true,
-        Some(end) => queue_turn_card(db, pane, panes, &path, end, written),
+        Some(end) => queue_turn_card(db, pane, panes, &path, end, true, written),
     };
     if succeeded {
         stalled.insert(pane.id.clone(), (path, length));
@@ -1920,6 +1940,7 @@ fn queue_startup_card(db: &Db, pane: &tmux::Pane, entry: &Startup, written: &mut
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Notice),
+        checks: Vec::new(),
     };
     match db.insert_card(&card) {
         Ok(inserted) => {
@@ -1989,6 +2010,7 @@ fn recover_no_model_launch(db: &Db, pane: &tmux::Pane, relaunched: &mut HashSet<
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Notice),
+        checks: Vec::new(),
     };
     match db.insert_card(&card) {
         Ok(inserted) => {
@@ -2000,13 +2022,16 @@ fn recover_no_model_launch(db: &Db, pane: &tmux::Pane, relaunched: &mut HashSet<
 }
 
 /// Queue the card a live pane gets when its run ends as `end`: a reply card, a
-/// `Stopped with error` card, or nothing for an interrupt or a run still going.
+/// `Stopped with error` card, or nothing for an interrupt or a run still going. `hold` holds a
+/// card that owes a report for `NO_REPORT_GRACE`, which a session that resumes inside the window
+/// clears without a card. The session's exit does not hold.
 fn queue_turn_card(
     db: &Db,
     pane: &tmux::Pane,
     panes: &[tmux::Pane],
     path: &Path,
     end: omp::TurnEnd,
+    hold: bool,
     written: &mut usize,
 ) -> bool {
     let (trail, investigation) = pane_trail(db, pane);
@@ -2046,17 +2071,26 @@ fn queue_turn_card(
         trail,
         turn,
     );
-    let succeeded = supersede_info_cards(db, &card.id, &card.refs[0], Some(pane), written);
-    match reply_has_card(db, panes, "done", &entry_id, &card.id, written) {
+    if !hold {
+        release_grace(db, &card.id, written);
+    }
+    let known = match reply_has_card(db, panes, "done", &entry_id, &card.id, written) {
         None => return false,
-        Some(true) => return succeeded,
-        Some(false) => {}
+        Some(known) => known,
+    };
+    // The card is stored before its predecessors close. A failed insert then leaves them queued.
+    if !known {
+        match db.insert_card(&card) {
+            Ok(inserted) => {
+                *written += usize::from(inserted);
+                if inserted && hold && card.status == Some(events::CardStatus::NoFinalReport) {
+                    hold_for_grace(db, &card.id);
+                }
+            }
+            Err(_) => return false,
+        }
     }
-    match db.insert_card(&card) {
-        Ok(inserted) => *written += usize::from(inserted),
-        Err(_) => return false,
-    }
-    succeeded
+    supersede_info_cards(db, &card.id, &card.refs[0], Some(pane), written)
 }
 
 /// The card title from `source`. A STAR report gives its `R:` result and any other reply its
@@ -2199,6 +2233,7 @@ fn turn_card(id: String, source: Source, refs: Vec<String>, trail: Star, turn: T
         report_due: turn.report_due,
         engine: None,
         status: Some(turn.status),
+        checks: Vec::new(),
     }
 }
 
@@ -2381,9 +2416,10 @@ fn supersede_info_cards(
     pane: Option<&tmux::Pane>,
     written: &mut usize,
 ) -> bool {
-    let Ok(open) = db.queue(events::now_ms()) else {
+    let Ok(open) = db.unresolved_cards() else {
         return false;
     };
+    let now = events::now_ms();
     let mut succeeded = true;
     let born = pane.and_then(tmux::Pane::pty_born_ms);
     for older in open.iter().filter(|older| {
@@ -2401,7 +2437,12 @@ fn supersede_info_cards(
             succeeded = false;
             continue;
         };
-        if !queued_for_answer(swipe.as_ref()) {
+        let grace_hold = swipe.as_ref().is_some_and(|swipe| {
+            swipe.action == "later"
+                && swipe.reason.as_deref() == Some("grace")
+                && swipe.until_ms.is_some_and(|until| until > now)
+        });
+        if !queued_for_answer(swipe.as_ref()) && !grace_hold {
             continue;
         }
         let same_pane = pane.is_some_and(|pane| older.source.pane.as_deref() == Some(pane.id.as_str()));
@@ -2453,7 +2494,7 @@ fn audit_ended_session(
         Ok(Some(omp::TurnEnd::Running)) => {
             queue_ended_card(db, pane, panes, path, "Ended mid-turn", audit.entry_id, audit.last_text, written)
         }
-        Ok(Some(end)) => queue_turn_card(db, pane, panes, path, end, written),
+        Ok(Some(end)) => queue_turn_card(db, pane, panes, path, end, false, written),
     }
 }
 
@@ -2512,24 +2553,24 @@ fn queue_ended_card(
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::NoFinalReport),
+        checks: Vec::new(),
     };
-    if entry != "-" {
+    let known = if entry == "-" {
+        false
+    } else {
         match reply_has_card(db, panes, "exited", &entry, &card.id, written) {
             None => return false,
-            Some(true) => return true,
-            Some(false) => {}
+            Some(known) => known,
+        }
+    };
+    // The card is stored before its predecessors close. A failed insert then leaves them queued.
+    if !known {
+        match db.insert_card(&card) {
+            Ok(inserted) => *written += usize::from(inserted),
+            Err(_) => return false,
         }
     }
-    if !supersede_info_cards(db, &card.id, &card.refs[0], Some(pane), written) {
-        return false;
-    }
-    match db.insert_card(&card) {
-        Ok(inserted) => {
-            *written += usize::from(inserted);
-            true
-        }
-        Err(_) => false,
-    }
+    supersede_info_cards(db, &card.id, &card.refs[0], Some(pane), written)
 }
 
 /// The newest plan file in the session's `local/` directory.
@@ -2588,6 +2629,7 @@ fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Notice),
+        checks: Vec::new(),
     };
     if let Ok(inserted) = db.insert_card(&card) {
         *written += usize::from(inserted);
@@ -2647,6 +2689,7 @@ fn add_plan_card(
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::PlanReady),
+        checks: Vec::new(),
     };
     match db.insert_card(&card) {
         Ok(inserted) => *written += usize::from(inserted),
@@ -2713,6 +2756,16 @@ fn finish_cards(db: &Db, cards: Vec<Card>, reason: &str, written: &mut usize) ->
         {
             continue;
         }
+        let reason = if reason == "resumed in pane"
+            && swipe.as_ref().is_some_and(|swipe| {
+                swipe.action == "later"
+                    && swipe.reason.as_deref() == Some("grace")
+                    && swipe.until_ms.is_some_and(|until| until > events::now_ms())
+            }) {
+            "resumed before shown"
+        } else {
+            reason
+        };
         if record_swipe(
             db,
             &card.id,
@@ -3932,7 +3985,48 @@ fn record_swipe(
     })
     .is_ok()
 }
+/// Hold a card that owes a report. Its session stays hidden while it resumes inside
+/// `NO_REPORT_GRACE`. A failed write leaves the card visible at once, the safe fallback.
+fn hold_for_grace(db: &Db, card: &str) {
+    let at_ms = events::now_ms();
+    let _ = db.swipe(&Swipe {
+        card: card.to_owned(),
+        action: "later".to_owned(),
+        option: None,
+        text: None,
+        note: None,
+        draft: None,
+        until_ms: Some(at_ms + NO_REPORT_GRACE.as_millis() as i64),
+        reason: Some("grace".to_owned()),
+        at_ms,
+    });
+}
 
+/// End a grace hold on `card` now. The card then shows without waiting out the window. The write
+/// counts in `written` so the stream broadcasts it.
+fn release_grace(db: &Db, card: &str, written: &mut usize) {
+    let Ok(Some((_, Some(swipe)))) = db.card(card) else {
+        return;
+    };
+    if swipe.action != "later" || swipe.reason.as_deref() != Some("grace") || swipe.until_ms.is_none_or(|until| until <= events::now_ms()) {
+        return;
+    }
+    let at_ms = events::now_ms();
+    let released = db.swipe(&Swipe {
+        card: card.to_owned(),
+        action: "later".to_owned(),
+        option: None,
+        text: None,
+        note: None,
+        draft: None,
+        until_ms: Some(at_ms),
+        reason: Some("grace".to_owned()),
+        at_ms,
+    });
+    if released.is_ok() {
+        *written += 1;
+    }
+}
 fn truncate_chars(mut text: String, limit: usize) -> String {
     if let Some((index, _)) = text.char_indices().nth(limit) {
         text.truncate(index);

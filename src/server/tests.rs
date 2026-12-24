@@ -226,6 +226,7 @@ fn test_plan_card(pane: &str) -> crate::events::Card {
         report_due: false,
         engine: None,
         status: None,
+        checks: Vec::new(),
     }
 }
 
@@ -364,6 +365,7 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         executor_thinking: None,
         engine: None,
         image: None,
+        request_id: None,
     };
     let response = super::start_session(
         axum::extract::State(daemon_state.clone()),
@@ -387,6 +389,7 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         executor_thinking: None,
         engine: None,
         image: None,
+        request_id: None,
     };
     let response =
         super::start_session(axum::extract::State(daemon_state.clone()), axum::Json(request)).await;
@@ -420,6 +423,7 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         executor_thinking: None,
         engine: None,
         image: None,
+        request_id: None,
     };
     let response = super::start_session(axum::extract::State(bare), axum::Json(request)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -456,6 +460,7 @@ async fn new_session_plan_mode_launches_with_config_overlay() {
         executor_thinking: None,
         engine: None,
         image: None,
+        request_id: None,
     };
     let response = super::start_session(axum::extract::State(state), axum::Json(request)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -638,6 +643,7 @@ async fn new_plan_session_keeps_daemon_default_model_in_plan_mode() {
         executor_thinking: None,
         engine: None,
         image: None,
+        request_id: None,
     };
     let response = super::start_session(axum::extract::State(state), axum::Json(request)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -690,6 +696,7 @@ async fn new_session_plan_into_applies_effort_to_default_execution_model() {
         executor_thinking: Some("medium".to_owned()),
         engine: None,
         image: None,
+        request_id: None,
     };
     let response = super::start_session(axum::extract::State(state), axum::Json(request)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -1048,6 +1055,7 @@ async fn new_session_stores_an_image_and_hands_it_to_omp() {
             media_type: "image/png".to_owned(),
             data: base64::engine::general_purpose::STANDARD.encode(PNG),
         }),
+        request_id: None,
     };
     let response =
         super::start_session(axum::extract::State(daemon_state), axum::Json(request)).await;
@@ -1087,6 +1095,7 @@ async fn new_session_stores_an_image_and_hands_it_to_omp() {
             media_type: "image/png".to_owned(),
             data: "not base64".to_owned(),
         }),
+        request_id: None,
     };
     let bad_state = state(Db::open(&directory.0.join("second.sqlite")).unwrap(), None);
     let rejected = super::start_session(axum::extract::State(bad_state), axum::Json(bad)).await;
@@ -1114,6 +1123,7 @@ async fn new_session_rejects_plan_into_effort_the_engine_cannot_take() {
             executor: executor.map(str::to_owned),
             executor_thinking: effort.map(str::to_owned),
             image: None,
+            request_id: None,
         })
     };
     for (engine, executor, effort) in [("omp", Some("provider/executor"), Some("sideways"))] {
@@ -3586,7 +3596,7 @@ fn pause_after_history_rows(event: rusqlite::trace::TraceEvent<'_>) {
     let rusqlite::trace::TraceEvent::Profile(statement, _) = event else {
         return;
     };
-    if !statement.sql().starts_with("SELECT c.data, s.data") {
+    if !statement.sql().starts_with("SELECT s.rowid, c.data, s.data") {
         return;
     }
     let gate = history_trace_slot().lock().unwrap().clone();

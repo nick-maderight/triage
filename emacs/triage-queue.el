@@ -271,19 +271,19 @@ A saved edit of its option draft goes to the kill ring, so the words survive."
 
 (defun triage-queue--finished-p (card incoming)
   "Return non-nil when CARD of INCOMING needs nothing more.
-A priority 5 card does.  So does a finished Fix or Act report whose
-step is closed and whose session has no question queued."
+A finished report whose step is closed and whose session has no question
+queued.  A priority 5 card is acknowledged with its list instead."
   (and (equal (alist-get 'kind card) "info")
-       (or (eql (alist-get 'priority card) 5)
-           (and (member (alist-get 'status card) '("complete" "complete-pending-verification"))
-                (string-match-p "\\`Plan into \\+ \\(Fix\\|Act\\)\\b"
-                                (or (alist-get 'task (alist-get 'star card)) ""))
-                (not (alist-get 'action (alist-get 'star card)))
-                (not (cl-some (lambda (other)
-                                (and (not (equal (alist-get 'kind other) "info"))
-                                     (equal (alist-get 'uri (alist-get 'source other))
-                                            (alist-get 'uri (alist-get 'source card)))))
-                              incoming))))))
+       (not (eql (alist-get 'priority card) 5))
+       (member (alist-get 'status card) '("complete" "complete-pending-verification"))
+       (string-match-p "\\`Plan into \\+ \\(Fix\\|Act\\)\\b"
+                       (or (alist-get 'task (alist-get 'star card)) ""))
+       (not (alist-get 'action (alist-get 'star card)))
+       (not (cl-some (lambda (other)
+                       (and (not (equal (alist-get 'kind other) "info"))
+                            (equal (alist-get 'uri (alist-get 'source other))
+                                   (alist-get 'uri (alist-get 'source card)))))
+                     incoming))))
 
 (defun triage-queue--status-p (card)
   "Return non-nil when CARD belongs in the deck under the status filter."
@@ -437,11 +437,9 @@ step is closed and whose session has no question queued."
     (cl-remove-if-not (lambda (card) (triage-queue--finished-p card present))
                       triage-queue-cards)))
 
-(defun triage-queue-close-finished ()
-  "Close the finished cards on show, one request at a time, then refresh the queue.
-Priority 5 cards are acknowledged.  The rest are closed with their session.
-A card the daemon already dropped counts as closed."
-  (let ((cards (triage-queue-finished)))
+(defun triage-queue-close-cards (cards)
+  "Close CARDS one request at a time, then refresh the queue."
+  (let ((cards (copy-sequence cards)))
     (dolist (card cards)
       (puthash (alist-get 'id card) t triage-queue--inflight))
     (setq triage-queue-cards (cl-remove-if (lambda (card) (memq card cards)) triage-queue-cards)
@@ -449,6 +447,13 @@ A card the daemon already dropped counts as closed."
     (triage-queue--filter triage-queue-status)
     (run-hooks 'triage-queue-update-hook)
     (triage-queue--close-next cards)))
+
+(defun triage-queue-close-finished ()
+  "Close the finished cards on show, one request at a time, then refresh."
+  (let ((cards (triage-queue-finished)))
+    (if cards
+        (triage-queue-close-cards cards)
+      (user-error "No finished cards on show"))))
 
 (defun triage-queue--close-next (cards)
   "Close the first of CARDS, then the rest in order."

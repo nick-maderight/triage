@@ -749,6 +749,7 @@ test('plan approval sends chosen role while Default and Refine keep their reques
       act: (...args) => actions.push(args),
       toast() {},
       announce() {},
+      choiceOf: (item) => item.kind === 'info' && (item.options?.length ?? 0) >= 2,
       toggleOther() {},
       $: () => null,
     });

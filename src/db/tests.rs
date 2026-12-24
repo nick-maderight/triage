@@ -180,6 +180,7 @@ fn card(id: &str, priority: u8, created_ms: i64, pane: &str) -> Card {
         report_due: false,
         engine: None,
         status: None,
+        checks: Vec::new(),
     }
 }
 
@@ -230,6 +231,7 @@ fn thread_card(
         report_due: false,
         engine: None,
         status: None,
+        checks: Vec::new(),
     }
 }
 
@@ -711,7 +713,7 @@ fn history_orders_latest_swipes_newest_first() {
     db.swipe(&swipe("first", "done", 10, None)).unwrap();
     db.swipe(&swipe("second", "skipped", 11, None)).unwrap();
     db.swipe(&swipe("first", "done", 12, None)).unwrap();
-    let (history, count, _) = db.history_with_count_between(10, None, None, None).unwrap();
+    let (history, count, _, _) = db.history_with_count_between(10, None, None, None, None).unwrap();
     assert_eq!(count, None);
     assert_eq!(
         history
@@ -731,7 +733,7 @@ fn plan_card_is_visible_in_queue_and_history_count() {
     assert_eq!(db.queue(100).unwrap()[0].id, "plan");
 
     db.swipe(&swipe(&plan.id, "done", 20, None)).unwrap();
-    let (history, count, _) = db.history_with_count_between(10, None, Some((20, 21)), None).unwrap();
+    let (history, count, _, _) = db.history_with_count_between(10, None, None, Some((20, 21)), None).unwrap();
     assert_eq!(history[0].0.id, "plan");
     assert_eq!(count, Some(1));
 }
@@ -745,8 +747,8 @@ fn activity_buckets_newest_swipe_by_hour_and_sums_to_count() {
     db.swipe(&swipe("twice", "later", 9 * hour + 5, Some(10 * hour))).unwrap();
     db.swipe(&swipe("twice", "done", 10 * hour + 7, None)).unwrap();
     db.swipe(&swipe("skipped", "skipped", 11 * hour + 9, None)).unwrap();
-    let (_, count, activity) = db
-        .history_with_count_between(10, None, Some((0, 24 * hour)), Some(0))
+    let (_, count, _, activity) = db
+        .history_with_count_between(10, None, None, Some((0, 24 * hour)), Some(0))
         .unwrap();
     let activity = activity.unwrap();
     let rows: Vec<(i64, &str, i64)> = activity

@@ -417,6 +417,7 @@ fn ask_card(pane: &str, call_id: &str) -> Card {
         report_due: false,
         engine: None,
         status: None,
+        checks: Vec::new(),
     }
 }
 
@@ -449,6 +450,7 @@ fn finding_card(root: &Path) -> Card {
         report_due: false,
         engine: None,
         status: None,
+        checks: Vec::new(),
     }
 }
 
@@ -482,6 +484,7 @@ fn plan_card(pane: &tmux::Pane, index: usize) -> Card {
         report_due: false,
         engine: None,
         status: None,
+        checks: Vec::new(),
     }
 }
 
@@ -526,6 +529,7 @@ fn info_card(id: &str, pane: &str) -> Card {
         report_due: false,
         engine: None,
         status: None,
+        checks: Vec::new(),
     }
 }
 
@@ -3655,6 +3659,7 @@ fn pane_closed_from_its_card_is_not_audited() {
         let mut tracker = Tracker::default();
         tracker.tick(&db);
         let (card, _) = db.card("done:%12:a1").unwrap().unwrap();
+        super::release_grace(&db, &card.id, &mut 0);
         let closed = close(&db, &card, None);
         assert_eq!(current_swipe(&db, &card.id).reason.as_deref(), Some("closed %12"));
         fs::write(root.join("tmux-missing-pane"), b"").unwrap();
@@ -4849,7 +4854,7 @@ fn status_only_report_warns_and_preserves_info_ack() {
             && warning.0.body.as_deref() == Some("Status received without a final report.")
             && warning.0.level.as_deref() == Some("warn")
             && warning.0.report_due
-            && warning.1.is_none();
+            && warning.1.as_ref().is_some_and(|swipe| swipe.reason.as_deref() == Some("grace"));
         let warning_contract = ack.is_ok()
             && inserted
             && written == 1
@@ -7859,9 +7864,11 @@ fn dead_pane_whose_session_runs_elsewhere_makes_no_card() {
             .iter()
             .filter(|card| card.id.starts_with("exited:"))
             .count();
-        // The live pane that resumed the session now earns a plain-reply
-        // card; the dead pane itself still raises no exit card.
-        assert!(written == 1 && queued.iter().any(|card| card.id == "done:%13:a1") && exited == 0);
+        // The live pane that resumed the session holds its reply card for the no-report grace. The
+        // dead pane raises no exit card.
+        let held = db.card("done:%13:a1").unwrap().and_then(|(_, swipe)| swipe);
+        assert!(written == 1 && exited == 0, "written {written}, exited {exited}");
+        assert!(held.is_some_and(|swipe| swipe.reason.as_deref() == Some("grace")));
         return;
     }
 
@@ -10290,6 +10297,7 @@ fn ompsdk_card(db: &Db, id: &str, kind: Kind) -> Card {
         report_due: false,
         engine: Some("ompsdk".to_owned()),
         status: None,
+        checks: Vec::new(),
     };
     db.insert_card(&card).unwrap();
     card

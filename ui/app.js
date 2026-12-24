@@ -22,6 +22,7 @@ const S = {
   shakeId: null,
   shakeTimer: 0,
   remoteSwapUntil: 0,
+  stale: null,
   advance: { until: 0, id: null, run: null },
   countsExpanded: false,
   openBlocks: new Set(),
@@ -37,6 +38,9 @@ const S = {
   offlineTimer: 0,
   historyPromise: null,
   historyPromiseDate: null,
+  historyCursor: null,
+  historyNext: null,
+  startRequest: null,
   history: { loading: false, loaded: false, dayStart: null, error: null, today: 0, lastAt: null, hours: null },
   dialogFocus: new WeakMap(),
   sheetCardId: null,
@@ -203,7 +207,7 @@ const S = {
     quick: {
       key: 'x',
       label: (c) => quickOf(c)?.label,
-      offered: (c) => Boolean(quickOf(c)),
+      offered: (c) => !choiceOf(c) && Boolean(quickOf(c)),
       help: (c) => quickOf(c)?.help,
       run: (c) => quickOf(c)?.run(),
     },
@@ -262,12 +266,18 @@ const S = {
       key: 'a',
       label: 'Acknowledge',
       help: 'Acknowledges the card and files it in History.',
-      offered: (c) => c.kind === 'info',
+      offered: (c) => c.kind === 'info' && !choiceOf(c),
       run: (c) => act(c, 'answer', { option: null, text: null, note: noteValue(c) }, 'ack'),
+    },
+    remind: {
+      key: 'M',
+      label: 'Remind me',
+      offered: (c) => Boolean(c.checks?.length),
+      run: () => $('.remind button')?.focus({ preventScroll: true }),
     },
     skip: { key: 's', label: 'Skip', run: (c) => act(c, 'skip', {}, 'skip') },
     context: { key: 't', label: 'Context', run: (c) => openContext(c.id) },
-    later: { key: 'l', label: 'Later', run: (c) => act(c, 'later', { minutes: 60 }, 'later') },
+    later: { key: 'l', label: 'Later', offered: (c) => !choiceOf(c), run: (c) => act(c, 'later', { minutes: 60 }, 'later') },
     peek: {
       key: 'v',
       label: 'Peek',
@@ -282,6 +292,7 @@ const S = {
     executor: { key: 'e', offered: planFields, run: () => keyPicker('plan-executor') },
   };
   function actionBlocked(c, action) {
+    if (c.id === S.stale) return action !== 'copy';
     if (action === 'other') return false;
     const now = Date.now(),
       advance = S.advance;
@@ -301,7 +312,9 @@ const S = {
     // The action a card's dock leads with, which Enter runs as well. A report leads with its
     // open step, else with closing its session, else with a plain acknowledge. Every other
     // card's primary is an option.
-    leadOf = (c) => (c.kind === 'info' ? ['plan', 'close', 'ack'].find((id) => labelOf(c, id)) : null),
+    leadOf = (c) => (c.kind === 'info' && !choiceOf(c) ? ['plan', 'close', 'ack'].find((id) => labelOf(c, id)) : null),
+    // A choice card is an info card with two or more options. It asks one of them.
+    choiceOf = (c) => c.kind === 'info' && (c.options?.length ?? 0) >= 2,
     // The rows a question recommends. On a multi-select they are the rows it opens with ticked.
     recommendedRows = (question) => question.options.flatMap((o, i) => (o.recommended ? [i] : []));
   // What an answer says. A multi-select answer joins its ticked labels and its custom text.
@@ -547,6 +560,15 @@ const S = {
       { ask: 0, plan: 0, finding: 0, info: 0 },
     );
   }
+  // Text typed on a card: a focused field on it, or a draft with words in it.
+  function unsent(c) {
+    const field = document.activeElement,
+      d = S.drafts.get(c.id);
+    return (
+      Boolean(field?.matches?.('input, textarea, select, [contenteditable]') && $('.card')?.contains(field)) ||
+      Boolean(d && (d.other.trim() || d.note.trim()))
+    );
+  }
   function applyQueue(q) {
     if (!Array.isArray(q?.cards)) throw new Error('Unexpected queue response');
     const view = snapshot(),
@@ -555,7 +577,16 @@ const S = {
       shownId = S.shownId,
       shown = S.cards.find((c) => c.id === shownId),
       incomingIds = new Set(q.cards.map((c) => c.id)),
-      remoteRemoved = Boolean(shown && !incomingIds.has(shownId) && !S.pending);
+      shownGone = Boolean(shown && !incomingIds.has(shownId) && !S.pending),
+      keepStale = shownGone && (S.stale === shownId || unsent(shown)),
+      remoteRemoved = shownGone && !keepStale,
+      staleNow = keepStale && S.stale !== shownId;
+    // Text typed on a card that another client handled stays on screen until the user moves on.
+    if (keepStale) {
+      q = { ...q, cards: [...q.cards, shown] };
+      incomingIds.add(shownId);
+    }
+    S.stale = keepStale ? shownId : null;
     S.version = q.version ?? S.version;
     const byId = new Map(q.cards.map((c) => [c.id, c])),
       deck = S.cards.map((c) => byId.get(c.id)).filter((c) => c && !S.inflight.has(c.id)),
@@ -593,6 +624,9 @@ const S = {
       if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
         setTimeout(() => render(view, message), 150);
       else render(view, message);
+    } else if (staleNow) {
+      announce(`Handled elsewhere · ${titleOf(shown)}`);
+      render(view);
     } else if (shownId && keep >= 0) {
       // Card data never changes under an id, so the shown card keeps its DOM, focus and scroll.
       updateHeader();
@@ -782,6 +816,7 @@ const S = {
             S.history.error = null;
           }
           if (!currentDay || S.historyPromise !== promise) return null;
+          S.historyCursor = q.next_before ?? null;
           return q.cards;
         })
         .catch((e) => {
@@ -886,6 +921,32 @@ const S = {
           }),
       },
       ...kids,
+    );
+  }
+  // Pending checks. The report leaves the queue, and its checks return at the chosen time.
+  function remindRows(c) {
+    const checks = c.checks || [];
+    if (!checks.length) return null;
+    const spans = [
+      ['Tomorrow', 1440],
+      ['In 3 days', 4320],
+      ['In a week', 10080],
+    ];
+    const row = (label, check, r) =>
+      el(
+        'div',
+        'remind-row',
+        el('span', 'remind-label', label),
+        spans.map(([text, minutes], i) =>
+          button(c, `remind-${r}-${i}`, 'btn', { 'data-remind': String(minutes) }, () => act(c, 'remind', { check, minutes }, 'remind'), text),
+        ),
+      );
+    return el(
+      'section',
+      'remind',
+      el('h3', null, 'Pending checks'),
+      checks.map((text, i) => row(text, i, i)),
+      checks.length > 1 && row('All checks', null, 'all'),
     );
   }
   function queueLine(c) {
@@ -1297,7 +1358,7 @@ const S = {
     return Boolean(c.allow_other && question?.allow_other !== false && (c.kind === 'ask' || c.kind === 'plan' || c.kind === 'finding'));
   }
   function optionsView(c) {
-    if (c.kind === 'info') return null;
+    if (c.kind === 'info' && !choiceOf(c)) return null;
     if (c.questions?.length) {
       const { step } = draft(c);
       return step >= c.questions.length ? reviewView(c) : questionView(c, step);
@@ -1632,6 +1693,13 @@ const S = {
   // The dock draws the card's actions from the table. The lead becomes the primary button. Every
   // other labeled action the card offers follows it.
   function dock(c) {
+    if (c.id === S.stale)
+      return el(
+        'footer',
+        'dock',
+        el('p', 'quick-help', 'Handled elsewhere. Your text is kept here. Copy it, then press Next.'),
+        h('button', { type: 'button', class: 'btn primary', 'data-primary': 'true', onclick: () => move(1) }, 'Next'),
+      );
     const lead = leadOf(c),
       hint = (text) => h('kbd', { class: 'hint', 'aria-hidden': 'true' }, text),
       control = (id) => {
@@ -1732,7 +1800,9 @@ const S = {
         'aria-busy': busy ? 'true' : null,
         tabindex: '-1',
       },
+      listPanel(c),
       el('header', 'card-head', queueLine(c), ...titleRow(c), facts(c)),
+      remindRows(c),
       el(
         'div',
         split ? 'card-scroll split' : 'card-scroll',
@@ -1916,6 +1986,24 @@ const S = {
   // actions
   function move(n) {
     if (S.pending || !S.cards.length) return;
+    if (S.stale) {
+      // The handled card stays until a move. The move drops it and shows its next neighbor.
+      const gone = S.cards.findIndex((c) => c.id === S.stale);
+      S.drafts.delete(S.stale);
+      S.stale = null;
+      S.cards.splice(gone, 1);
+      S.counts = countsFrom([...S.cards, ...S.hidden]);
+      if (!S.cards.length && S.hidden.length) filterDeck('');
+      S.idx = Math.max(0, Math.min(n < 0 ? gone - 1 : gone, S.cards.length - 1));
+      S.direction = n;
+      if (!S.cards.length) {
+        S.history.loaded = false;
+        S.history.error = null;
+      }
+      render();
+      if (!S.cards.length) emptyHistory();
+      return;
+    }
     // Leaving the answered line renders the card even when the index stays put.
     const wasAnswered = S.linkAnswered;
     if (wasAnswered) S.linkDeferred = null;
@@ -1959,18 +2047,23 @@ const S = {
       return `${
         body.mode === 'plan' || body.mode === 'plan-into' ? 'Planning' : TASKS[body.task]?.doing ?? 'Launching'
       } · ${c.title}`;
+    if (verb === 'remind') return `Reminder set · ${c.title}`;
     if (verb === 'close') return `Closed · ${c.title}`;
     if (verb === 'report') return `Requested report · ${c.title}`;
     if (verb === 'restore') return `Restoring run · ${c.title}`;
     if (verb === 'cli') return `Opened in CLI · ${c.title}`;
-    if (c.kind === 'info') return `Acknowledged · ${c.title}`;
+    if (c.kind === 'info' && !choiceOf(c)) return `Acknowledged · ${c.title}`;
     if (body.answers)
       return `Sent ${body.answers.map((answer, i) => answerLabel(c.questions?.[i], answer)).join(', ')} · ${c.title}`;
     return `${c.kind === 'finding' ? 'Launched' : 'Sent'} ${body.text || c.options?.[body.option]?.label || 'Custom answer'} · ${c.title}`;
   }
   async function act(c, verb, body, control) {
     const guard = control === 'other' ? 'other-submit' : control;
-    if (actionBlocked(c, guard) || S.pending || !S.cards.some((x) => x.id === c.id)) return;
+    if (actionBlocked(c, guard) || S.pending || !S.cards.some((x) => x.id === c.id)) {
+      if (c.id === S.stale && ['other-submit', 'record-text'].includes(guard))
+        toast('Handled elsewhere. Copy your text first.', true);
+      return;
+    }
     S.pending = { id: c.id, control };
     S.inflight.add(c.id);
     // The card leaves now; settle reports the daemon's result, which can take seconds of tmux typing.
@@ -2069,7 +2162,7 @@ const S = {
     // The Other row follows the last option; its digit opens it for an ask or plan card.
     if (i === options.length && otherAllowed(c)) return toggleOther(c);
     const option = options[i];
-    if (!option || c.kind === 'info') return;
+    if (!option || (c.kind === 'info' && !choiceOf(c))) return;
     if (c.kind === 'finding' && c.record_only) {
       // A choice that reads typed words waits for them. Without them the producer can only ask again.
       const missing =
@@ -2095,7 +2188,7 @@ const S = {
       announce(`Error: ${message}`);
       return;
     }
-    const body = { option: i, text, note: noteValue(c) };
+    const body = choiceOf(c) ? { option: i } : { option: i, text, note: noteValue(c) };
     if (c.kind === 'plan' && option.label === 'Approve') {
       body.executor = draft(c).executor || null;
       body.executor_thinking = draft(c).executorThinking || null;
@@ -2120,7 +2213,10 @@ const S = {
   // An empty Other is a slip, not a submit: keep the field open and say what it wants.
   function sendOther(c) {
     const text = draft(c).other.trim();
-    if (actionBlocked(c, 'other-submit') || !otherAllowed(c)) return;
+    if (actionBlocked(c, 'other-submit') || !otherAllowed(c)) {
+      if (c.id === S.stale) toast('Handled elsewhere. Copy your text first.', true);
+      return;
+    }
     if (!text) {
       if (!draft(c).open) toggleOther(c);
       else $('#other-text')?.focus({ preventScroll: true });
@@ -2136,6 +2232,7 @@ const S = {
   // Enter runs the card's primary. That is the action its dock leads with, else the recommended
   // option.
   function primary(c) {
+    if (choiceOf(c)) return;
     const lead = leadOf(c);
     if (actionBlocked(c, lead || 'primary')) return;
     if (lead) ACTIONS[lead].run(c);
@@ -3249,6 +3346,11 @@ const S = {
       body.executor = $('#compose-executor').value.trim() || null;
       body.executor_thinking = $('#compose-executor-effort').value.trim() || null;
     }
+    // A retried Start, with the same body, reuses its id so the daemon launches once.
+    const key = JSON.stringify(body);
+    if (S.startRequest?.key !== key)
+      S.startRequest = { key, id: Date.now().toString(36) + Math.random().toString(36).slice(2) };
+    body.request_id = S.startRequest.id;
     // The daemon does the launch, which can take it a while. The sheet closes now and the
     // toast reports the result. A busy host never holds the inbox.
     hint.textContent = '';
@@ -3259,6 +3361,7 @@ const S = {
     const pending = toast('Starting…', false, true);
     try {
       const data = await api('/v1/sessions', body);
+      S.startRequest = null;
       // A launch the daemon accepted but has not finished answers `starting`. It keeps running
       // there, and a failure reaches the inbox as a card.
       if (data.starting) {
@@ -3624,7 +3727,9 @@ const S = {
     );
   }
   function openHistory() {
-    const list = $('#history-list');
+    const list = $('#history-list'),
+      more = $('#history-more');
+    S.historyNext = null;
     list.replaceChildren(el('li', 'muted', 'Loading history…'));
     showDialog($('#history'));
     const loadRows = () => historyRows().then((rows) => rows ?? loadRows());
@@ -3636,7 +3741,9 @@ const S = {
             ? rows.map(historyItem)
             : [el('li', 'muted', 'No handled cards in recent history.')]),
         );
+        more.hidden = S.historyNext == null;
         summarize(rows);
+        S.historyNext = rows.length ? S.historyCursor : null;
         if (!S.cards.length) render();
       })
       .catch((e) =>
@@ -3645,6 +3752,24 @@ const S = {
         ),
       );
   }
+  // Fetches the next page of handled cards, older than the last row shown.
+  async function loadOlder() {
+    const list = $('#history-list'),
+      more = $('#history-more');
+    if (S.historyNext == null) return;
+    more.disabled = true;
+    try {
+      const q = await api(`/v1/history?limit=50&before=${S.historyNext}`);
+      if (!Array.isArray(q?.cards)) throw new Error('Unexpected history response');
+      list.append(...q.cards.map(historyItem));
+      S.historyNext = q.next_before ?? null;
+      more.hidden = S.historyNext == null;
+    } catch (e) {
+      toast(`History could not be loaded: ${e.message}`, true);
+    } finally {
+      more.disabled = false;
+    }
+  }
 
   // Finished cards still waiting in the deck. Closing one ends its session when the card is a
   // finished Fix or Act report. Only the cards this filter shows are closed.
@@ -3652,14 +3777,74 @@ const S = {
     const asking = new Set(
       [...S.cards, ...S.hidden].filter((c) => c.kind !== 'info' && c.source?.uri).map((c) => c.source.uri),
     );
+    // Reading list cards are left out. Their panel acknowledges them.
     return S.cards.filter(
       (c) =>
         c.kind === 'info' &&
-        (Number(c.priority) === 5 ||
-          (['complete', 'complete-pending-verification'].includes(c.status) &&
-            /^Plan into \+ (Fix|Act)\b/.test(c.star?.task || '') &&
-            !c.star?.action &&
-            !asking.has(c.source?.uri))),
+        Number(c.priority) !== 5 &&
+        ['complete', 'complete-pending-verification'].includes(c.status) &&
+        /^Plan into \+ (Fix|Act)\b/.test(c.star?.task || '') &&
+        !c.star?.action &&
+        !asking.has(c.source?.uri),
+    );
+  }
+  // The list key from the contract. Reading list cards group by source, findings by source and title.
+  function listKey(c) {
+    if (c.kind === 'info' && Number(c.priority) === 5) return c.source?.uri || null;
+    if (c.kind === 'finding' && !c.record_only) return c.source?.uri ? `${c.source.uri}\n${c.title}` : null;
+    return null;
+  }
+  // The cards of the deck that share the shown card's list.
+  function listMembers(c) {
+    const key = c && listKey(c);
+    return key ? S.cards.filter((x) => listKey(x) === key) : [];
+  }
+  // Acknowledges each card at once. The Reading list panel shares this request loop.
+  async function ackCards(cards) {
+    const view = snapshot();
+    for (const c of cards) S.inflight.add(c.id);
+    S.cards = S.cards.filter((c) => !cards.includes(c));
+    filterDeck(S.status);
+    S.counts = countsFrom([...S.cards, ...S.hidden]);
+    closeCounts();
+    render(view, `Acknowledging ${cards.length} ${cards.length === 1 ? 'card' : 'cards'}`);
+    for (const c of cards) await settle(c, api(`/v1/cards/${enc(c.id)}/answer`, { option: null, text: null }));
+  }
+  async function acknowledgeAll() {
+    const cards = listMembers(current()).filter((c) => Number(c.priority) === 5);
+    if (S.pending || !cards.length) return;
+    await ackCards(cards);
+  }
+  // Shows the shown card's list above it. Each row shows one member, and the current row is marked.
+  function listPanel(c) {
+    const members = listMembers(c);
+    if (members.length < 2) return null;
+    const p5 = Number(c.priority) === 5,
+      rowText = (x) => (p5 ? x.title : (x.star?.situation || x.title).split(/\r?\n/)[0]);
+    return h(
+      'section',
+      { class: 'list-panel', 'aria-label': `${members.length} in this list` },
+      el('p', 'list-head', `${members.length} in this list · ${c.source?.label || ''}`),
+      el(
+        'div',
+        'list-rows',
+        members.map((x) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'list-row',
+              'aria-current': x.id === c.id ? 'true' : null,
+              onclick: () => {
+                S.idx = S.cards.indexOf(x);
+                render();
+              },
+            },
+            rowText(x),
+          ),
+        ),
+      ),
+      p5 && h('button', { type: 'button', class: 'btn', onclick: () => acknowledgeAll() }, `Acknowledge all ${members.length}`),
     );
   }
   // The cards leave the deck at once. The daemon then closes them one at a time.
@@ -3675,13 +3860,7 @@ const S = {
     S.counts = countsFrom([...S.cards, ...S.hidden]);
     closeCounts();
     render(view, `Closing ${cards.length} finished ${cards.length === 1 ? 'card' : 'cards'}`);
-    for (const c of cards)
-      await settle(
-        c,
-        Number(c.priority) === 5
-          ? api(`/v1/cards/${enc(c.id)}/answer`, { option: null, text: null })
-          : api(`/v1/cards/${enc(c.id)}/close`, {}),
-      );
+    for (const c of cards) await settle(c, api(`/v1/cards/${enc(c.id)}/close`, {}));
   }
 
   // The context thread: one card's whole story, oldest first.
@@ -3858,6 +4037,13 @@ const S = {
       if (!t.closest?.('button,a,select')) run(() => primary(c));
       return;
     }
+    if (key === 'M' && c.checks?.length) {
+      e.preventDefault();
+      $('.remind button')?.focus({ preventScroll: true });
+      return;
+    }
+    if (key === 'G' && Number(c.priority) === 5 && listMembers(c).length > 1)
+      return run(() => acknowledgeAll());
     const id = actionOf(c, key);
     if (id) return run(() => ACTIONS[id].run(c));
     switch (key) {
@@ -3906,6 +4092,7 @@ const S = {
   );
   $('#btn-history').addEventListener('click', openHistory);
   $('#close-finished').addEventListener('click', closeFinished);
+  $('#history-more').addEventListener('click', loadOlder);
   $('#btn-compose').addEventListener('click', openCompose);
   $('#btn-keys').addEventListener('click', () => showDialog($('#keys')));
   if ('serviceWorker' in navigator) {

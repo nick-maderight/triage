@@ -259,6 +259,7 @@ fn open_card(db: &Db, sid: &str, kind: Kind, id: &str, status: CardStatus) {
         engine: Some("ompsdk".to_owned()),
         status: Some(status),
         record_only: false,
+        checks: Vec::new(),
     })
     .unwrap();
 }

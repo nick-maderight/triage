@@ -167,6 +167,7 @@ const KEYS = {
   restore: 'R',
   cli: 'O',
   ack: 'a',
+  remind: 'M',
   skip: 's',
   context: 't',
   later: 'l',

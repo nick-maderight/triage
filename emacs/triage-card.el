@@ -207,6 +207,32 @@ An ompsdk or dsh session runs inside the daemon, so it has no pane to show."
   (and (equal (alist-get 'kind card) "finding")
        (alist-get 'record_only card)))
 
+(defun triage-card-choice-p (card)
+  "Return non-nil when CARD is an info card that carries choices."
+  (and (equal (alist-get 'kind card) "info")
+       (>= (length (alist-get 'options card)) 2)))
+
+(defun triage-card-list-key (card)
+  "Return the list key of CARD, or nil when CARD belongs to no list."
+  (let ((uri (alist-get 'uri (alist-get 'source card))))
+    (cond ((and (equal (alist-get 'kind card) "info")
+                (eql (alist-get 'priority card) 5)
+                (triage-card--nonempty-p uri))
+           uri)
+          ((and (equal (alist-get 'kind card) "finding")
+                (not (triage-card-record-only-p card))
+                (triage-card--nonempty-p uri))
+           (cons 'finding (cons uri (alist-get 'title card))))
+          (t nil))))
+
+(defun triage-card-list-row (card)
+  "Return the first line shown for CARD in a list panel."
+  (if (equal (alist-get 'kind card) "finding")
+      (let* ((situation (alist-get 'situation (alist-get 'star card)))
+             (line (car (split-string (or situation "") "\n"))))
+        (if (triage-card--nonempty-p line) line (triage-card-title-of card)))
+    (triage-card-title-of card)))
+
 (defun triage-card-draft-index (card)
   "Return the index of the first option of CARD that carries a draft, or nil.
 Only a record-only finding has one.  The Emacs client edits that draft in
@@ -438,6 +464,7 @@ Port resultMessage from ui/app.js."
     (cond
      ((equal verb "skip") (format "Skipped · %s" title))
      ((equal verb "later") (format "Later 1 hour · %s" title))
+     ((equal verb "remind") (format "Reminder set · %s" title))
      ((and (equal verb "answer") (triage-card-record-only-p card))
       (format "Recorded %s · %s"
               (or (triage-card--first-text
@@ -455,6 +482,13 @@ Port resultMessage from ui/app.js."
      ((equal verb "report") (format "Requested report · %s" title))
      ((equal verb "restore") (format "Restoring run · %s" title))
      ((equal verb "cli") (format "Opened in CLI · %s" title))
+     ((and (equal verb "answer") (triage-card-choice-p card)
+           (integerp (alist-get 'option body)))
+      (format "Sent %s · %s"
+              (or (triage-card--option-label (alist-get 'options card)
+                                             (alist-get 'option body))
+                  "answer")
+              title))
      ((equal kind "info") (format "Acknowledged · %s" title))
      (answers
       (format "Sent %s · %s"
@@ -496,7 +530,7 @@ multi-select question takes every recommended one."
   "Return CARD's one-click suggestion as a plist, or nil.
 The plist is (:label L :help H :verb V :body B), or (:label L :help H :pick I).
 Port of quickOf in ui/app.js."
-  (unless (triage-card-record-only-p card)
+  (unless (or (triage-card-record-only-p card) (triage-card-choice-p card))
     (let* ((note (triage-card--quick-note card))
            (engine (cond ((triage-card-ompsdk-id card) "ompsdk")
                          ((triage-card-dsh-id card) "dsh")))
@@ -593,13 +627,19 @@ Port of quickOf in ui/app.js."
    (list 'cli :key "O" :label "Open in CLI"
          :offered (lambda (card _step) (triage-card-ompsdk-id card))
          :command 'triage-inbox-open-cli)
-   (list 'ack :key "a" :label "Acknowledge"
-         :help "Acknowledges the card and files it in History."
-         :offered (lambda (card _step) (equal (alist-get 'kind card) "info"))
-         :command 'triage-inbox-acknowledge)
-   (list 'skip :key "s" :label "Skip" :command 'triage-inbox-skip)
-   (list 'context :key "t" :label "Context" :command 'triage-inbox-context)
-   (list 'later :key "l" :label "Later" :command 'triage-inbox-later)
+  (list 'ack :key "a" :label "Acknowledge"
+        :help "Acknowledges the card and files it in History."
+        :offered (lambda (card _step) (and (equal (alist-get 'kind card) "info")
+                                           (not (triage-card-choice-p card))))
+        :command 'triage-inbox-acknowledge)
+  (list 'remind :key "M" :label "Remind me"
+        :offered (lambda (card _step) (alist-get 'checks card))
+        :command 'triage-inbox-remind)
+  (list 'skip :key "s" :label "Skip" :command 'triage-inbox-skip)
+  (list 'context :key "t" :label "Context" :command 'triage-inbox-context)
+  (list 'later :key "l" :label "Later"
+        :offered (lambda (card _step) (not (triage-card-choice-p card)))
+        :command 'triage-inbox-later)
    (list 'peek :key "v" :label "Peek"
          :help "Shows the pane, where this prompt takes its answer."
          :offered (lambda (card _step) (triage-card-shown-pane card))
@@ -644,8 +684,10 @@ The result is nil when the action is not offered or has no label."
 (defun triage-card-lead (card step)
   "Return the action that the dock of CARD leads with at STEP, or nil.
 An info card leads with its first labeled action among plan, close and
-ack.  Every other card leads with an option, so it has no lead."
-  (when (equal (alist-get 'kind card) "info")
+ack.  A choice card leads with none, so Enter does nothing.  Every other
+card leads with an option, so it has no lead."
+  (when (and (equal (alist-get 'kind card) "info")
+             (not (triage-card-choice-p card)))
     (cl-find-if (lambda (id) (triage-card-label card id step))
                 '(plan close ack))))
 

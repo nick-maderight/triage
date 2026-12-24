@@ -24,18 +24,18 @@
                           nil -1 nil))))
     (truncate (* 1000 (float-time midnight)))))
 
-(defun triage-history-fetch (then else)
+(defun triage-history-fetch (then else &optional before)
   "Fetch the recent history and call THEN with the decoded body.
 ELSE receives the failure as (STATUS MESSAGE), as `triage-api-request'
-does.  The body holds `cards' and `today_count'."
+does.  The body holds `cards' and `today_count'.  BEFORE, when given, is
+the cursor for older entries."
   (triage-api-request
    'get
-   (format "/v1/history?limit=50&today_start_ms=%d&today_end_ms=%d"
-           (triage-history--midnight-ms 0)
-           (triage-history--midnight-ms 1))
+   (concat "/v1/history?limit=50&today_start_ms=" (number-to-string (triage-history--midnight-ms 0))
+           "&today_end_ms=" (number-to-string (triage-history--midnight-ms 1))
+           (if before (concat "&before=" (number-to-string before)) ""))
    :then then
    :else else))
-
 (defun triage-history--tone-face (tone)
   "Return the face for status TONE."
   (pcase tone
@@ -72,15 +72,18 @@ does.  The body holds `cards' and `today_count'."
                        (concat " · " details)
                      ""))))))
 
+(defvar-local triage-history--next-before nil
+  "Cursor for the next older page, or nil when none.")
+
 (defvar-local triage-history--today nil
   "Count of cards handled today, or nil until the first load.")
-
 (defvar-keymap triage-history-mode-map
   :parent tabulated-list-mode-map
   "RET" #'triage-history-visit
   "t" #'triage-history-context
   "r" #'triage-history-reload
   "g" #'triage-history-refresh
+  "+" #'triage-history-older
   "q" #'quit-window)
 
 (define-derived-mode triage-history-mode tabulated-list-mode "Triage-History"
@@ -96,8 +99,9 @@ does.  The body holds `cards' and `today_count'."
 
 (defun triage-history--header-line ()
   "Return the header line of the history buffer."
-  (format "History   Handled today: %s   RET context   r reload   g refresh   q quit"
-          (or triage-history--today "…")))
+  (format "History   Handled today: %s   %s   RET context   r reload   g refresh   q quit"
+          (or triage-history--today "…")
+          (if triage-history--next-before "+ older" "")))
 
 (defun triage-history--show-text (buffer text)
   "Replace the contents of history BUFFER with TEXT, when BUFFER is live."
@@ -108,23 +112,33 @@ does.  The body holds `cards' and `today_count'."
         (insert text "\n")
         (goto-char (point-min))))))
 
-(defun triage-history--show-body (buffer body)
-  "Show the history BODY in BUFFER: the handled rows, newest first."
+(defun triage-history--show-body (buffer body &optional older)
+  "Show the history BODY in BUFFER: the handled rows, newest first.
+When OLDER is non-nil, append the rows to the existing list."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (let* ((inhibit-read-only t)
              (rows (alist-get 'cards body))
-             (now (float-time)))
+             (now (float-time))
+             (next (alist-get 'next_before body)))
         (setq triage-history--today (alist-get 'today_count body))
-        (erase-buffer)
-        (if rows
-            (progn
+        (setq triage-history--next-before next)
+        (if older
+            (when rows
               (setq tabulated-list-entries
-                    (mapcar (lambda (row) (triage-history--entry row now)) rows))
+                    (append tabulated-list-entries
+                            (mapcar (lambda (row) (triage-history--entry row now)) rows)))
               (tabulated-list-init-header)
-              (tabulated-list-print))
-          (insert "No handled cards in recent history.\n"))
-        (goto-char (point-min))))))
+              (tabulated-list-print t))
+          (erase-buffer)
+          (if rows
+              (progn
+                (setq tabulated-list-entries
+                      (mapcar (lambda (row) (triage-history--entry row now)) rows))
+                (tabulated-list-init-header)
+                (tabulated-list-print))
+            (insert "No handled cards in recent history.\n"))
+          (goto-char (point-min)))))))
 
 (defun triage-history--load (buffer)
   "Fetch the history into BUFFER and show it there."
@@ -134,6 +148,23 @@ does.  The body holds `cards' and `today_count'."
    (lambda (_status msg)
      (triage-history--show-text
       buffer (format "History could not be loaded: %s" msg)))))
+
+(defun triage-history-older ()
+  "Load the next older page of history."
+  (interactive)
+  (when (null triage-history--next-before)
+    (user-error "No older history"))
+  (let ((buffer (current-buffer))
+        (cursor triage-history--next-before))
+    (setq triage-history--next-before nil)
+    (triage-history-fetch
+     (lambda (body) (triage-history--show-body buffer body t))
+     (lambda (_status msg)
+       (when (buffer-live-p buffer)
+         (with-current-buffer buffer
+           (setq triage-history--next-before cursor)))
+       (message "History could not be loaded: %s" msg))
+     cursor)))
 
 (defun triage-history--current ()
   "Return the history row at point, refusing a deferred card."

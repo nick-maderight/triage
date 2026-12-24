@@ -237,5 +237,40 @@ buffer, so the hook must not act on the buffer now in the window."
       (dolist (buffer (list view victim))
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer)))))
+(ert-deftest triage-render-test-list-panel-shows-rows-and-acknowledge-all ()
+  "A priority 5 list shows its rows, the current mark and G."
+  (let* ((first '((id . "a") (kind . "info") (priority . 5) (title . "First read")
+                  (source . ((uri . "upwork://reading") (label . "Upwork")))))
+         (second '((id . "b") (kind . "info") (priority . 5) (title . "Second read")
+                   (source . ((uri . "upwork://reading") (label . "Upwork")))))
+         (triage-queue-cards (list first second)))
+    (with-temp-buffer
+      (magit-section-mode)
+      (setq fill-column 60)
+      (let ((inhibit-read-only t))
+        (triage-render-card first (triage-draft--make) (lambda (_id) #'ignore)))
+      (let ((text (buffer-string))
+            (pos (cl-search "Second read" (buffer-string))))
+        (should (string-match-p "2 in this list · Upwork" text))
+        (should (string-match-p "Acknowledge all 2" text))
+        (should pos)
+        (should (equal (get-text-property pos 'triage-list-id) "b"))
+        (should (equal (get-text-property (cl-search "First read" text) 'triage-list-id) "a"))))))
+
+(ert-deftest triage-render-test-choice-card-shows-options-without-ack-or-later ()
+  "A choice card shows its plain options and no ack or later dock button."
+  (let ((text (with-temp-buffer
+                (magit-section-mode)
+                (setq fill-column 60)
+                (let ((inhibit-read-only t))
+                  (triage-render-card
+                   '((id . "perm") (kind . "info") (priority . 2) (title . "Allow run?")
+                     (options . (((label . "Allow once")) ((label . "Reject")))))
+                   (triage-draft--make) (lambda (_id) #'ignore)))
+                (buffer-string))))
+    (should (string-match-p "Allow once" text))
+    (should (string-match-p "Reject" text))
+    (should-not (string-match-p "a Acknowledge" text))
+    (should-not (string-match-p "l Later" text))))
 (provide 'triage-render-test)
 ;;; triage-render-test.el ends here

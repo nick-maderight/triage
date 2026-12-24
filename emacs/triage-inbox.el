@@ -79,7 +79,7 @@ A plist with :today (the count), :last-at (milliseconds), :error,
     (keymap-set map "q" #'quit-window)
     (keymap-set map "<remap> <mwheel-scroll>" #'triage-inbox-wheel)
     (keymap-set map "F" #'triage-inbox-filter)
-    (keymap-set map "Z" #'triage-inbox-close-finished)
+    (keymap-set map "G" #'triage-inbox-acknowledge-list)
     map)
   "Keymap for `triage-inbox-mode'.
 Every card key comes from `triage-card-actions', so the keys match the table.")
@@ -251,10 +251,12 @@ Map action ids to command thunks.  Option picks arrive as `(pick . INDEX)',
 review rows as `(step . INDEX)' and a multi-select step's Next as `next'."
   (lambda (id)
     (pcase id
+      (`(show . ,shown-id) (lambda () (triage-inbox--show-id shown-id)))
       (`(pick . ,i) (lambda () (triage-inbox--pick card i)))
       (`(step . ,k) (lambda () (triage-inbox--go-step card k)))
       ('next (lambda () (triage-inbox--primary-step card)))
       ('send-answers (lambda () (triage-inbox--send-answers card)))
+      ('acknowledge-list (lambda () (triage-inbox-acknowledge-list)))
       ('edit-draft (lambda () (triage-inbox--edit-draft card (triage-card-draft-index card))))
       (_ (let ((command (triage-inbox--command id)))
            (lambda () (funcall command)))))))
@@ -727,13 +729,15 @@ does nothing."
         (triage-inbox--pick-step card i))
        ((and (= i (length options)) (triage-card-other-allowed-p card step))
         (triage-inbox--other card))
+       ((triage-card-choice-p card)
+        (if (nth i options)
+            (triage-inbox--act card "answer" `((option . ,i) (text . :null) (note . :null)))
+          (user-error "No option %d" (1+ i))))
        ((equal (alist-get 'kind card) "info") nil)
        ((null (nth i options)) (user-error "No option %d" (1+ i)))
        (t (triage-inbox--answer-option card (nth i options) i))))))
-
 (defun triage-inbox--send-answers (card)
-  "Send every stored answer for CARD, or say which are missing.
-A finding opens the dispatch sheet with the answers instead."
+  "Send every stored answer for CARD, or say which are missing."
   (let* ((draft (triage-queue-draft card))
          (answers (triage-draft-answers draft)))
     (when (or (null answers) (cl-some #'null answers))
@@ -754,15 +758,58 @@ A finding opens the dispatch sheet with the answers instead."
       (triage-inbox--pick card (triage-card-rec-index (alist-get 'options question))))
      ((not (triage-inbox--guarded-p)) (triage-inbox--answer-checked card)))))
 
+(defun triage-inbox--list-members (card)
+  "Return the deck cards that share CARD's list key."
+  (let ((key (triage-card-list-key card)))
+    (when key
+      (cl-remove-if-not (lambda (other) (equal (triage-card-list-key other) key))
+                        triage-queue-cards))))
+
+(defun triage-inbox--show-id (id)
+  "Show the deck card with ID."
+  (let ((pos (cl-position id triage-queue-cards
+                          :key (lambda (card) (alist-get 'id card)) :test #'equal)))
+    (unless pos (user-error "That card is not on show"))
+    (setq triage-inbox--idx pos)
+    (triage-inbox--render)))
+
+(defun triage-inbox-acknowledge-list ()
+  "Acknowledge every card in the shown card's priority 5 list."
+  (interactive)
+  (let* ((card (triage-inbox--card))
+         (members (triage-inbox--list-members card)))
+    (unless (and (eql (alist-get 'priority card) 5) (>= (length members) 2))
+      (user-error "No list to acknowledge"))
+    (triage-queue-close-cards members)))
+
+(defun triage-inbox-remind ()
+  "Set a reminder for a pending check on the shown card."
+  (interactive)
+  (let* ((card (triage-inbox--card 'remind))
+         (checks (alist-get 'checks card))
+         (check (if (> (length checks) 1)
+                    (let* ((texts (cons "All checks"
+                                        (cl-loop for text in checks for i from 0
+                                                 collect (format "%d: %s" (1+ i) text))))
+                           (choice (completing-read "Check: " texts nil t))
+                           (index (cl-position choice texts :test #'equal)))
+                      (if (zerop index) :null (1- index)))
+                  0))
+         (times '(("Tomorrow" . 1440) ("In 3 days" . 4320) ("In a week" . 10080)))
+         (when-label (completing-read "Remind me: " (mapcar #'car times) nil t)))
+    (triage-inbox--act card "remind"
+                       `((check . ,check)
+                         (minutes . ,(alist-get when-label times nil nil #'equal))))))
+
 (defun triage-inbox--primary (card)
   "Run CARD's lead, else the step action or recommended option."
-  (let ((lead (triage-card-lead card (triage-inbox--step card))))
-    (cond
-     (lead (funcall (triage-inbox--command lead)))
-     ((alist-get 'questions card)
-      (triage-inbox--primary-step card))
-     (t (triage-inbox--pick card (triage-card-rec-index (alist-get 'options card)))))))
-
+  (when (not (triage-card-choice-p card))
+    (let ((lead (triage-card-lead card (triage-inbox--step card))))
+      (cond
+       (lead (funcall (triage-inbox--command lead)))
+       ((alist-get 'questions card)
+        (triage-inbox--primary-step card))
+       (t (triage-inbox--pick card (triage-card-rec-index (alist-get 'options card))))))))
 
 ;;; Draft editor
 
@@ -890,8 +937,10 @@ A blank buffer clears the edit, and the option sends its own draft again."
 (defun triage-inbox-primary ()
   "Run the shown card's primary action, which Enter triggers."
   (interactive)
-  (unless (triage-inbox--guarded-p)
-    (triage-inbox--primary (triage-inbox--card))))
+  (let ((id (get-text-property (point) 'triage-list-id)))
+    (cond (id (triage-inbox--show-id id))
+          ((triage-inbox--guarded-p))
+          (t (triage-inbox--primary (triage-inbox--card))))))
 
 (defun triage-inbox-plan ()
   "Open the plan sheet, with the Act task, for the shown card."
@@ -1107,8 +1156,15 @@ With no STATUS, show every card."
      :inapt-if-not (lambda () (triage-inbox--offers-p 'close)))
     ("s" "Skip" triage-inbox-skip
      :inapt-if-not (lambda () (triage-inbox--offers-p 'skip)))
-    ("l" "Later" triage-inbox-later
-     :inapt-if-not (lambda () (triage-inbox--offers-p 'later)))
+   ("l" "Later" triage-inbox-later
+    :inapt-if-not (lambda () (triage-inbox--offers-p 'later)))
+   ("M" "Remind me" triage-inbox-remind
+    :inapt-if-not (lambda () (triage-inbox--offers-p 'remind)))
+   ("G" "Acknowledge list" triage-inbox-acknowledge-list
+    :inapt-if-not (lambda ()
+                    (and triage-inbox--shown-card
+                         (eql (alist-get 'priority triage-inbox--shown-card) 5)
+                         (>= (length (triage-inbox--list-members triage-inbox--shown-card)) 2))))
     ("n" "Note" triage-inbox-note
      :inapt-if-not (lambda () (triage-inbox--offers-p 'note)))
     ("E" "Edit draft" triage-inbox-edit-draft

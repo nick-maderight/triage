@@ -515,7 +515,9 @@ An info card with no action holds only its note, under no heading."
       ;; The deck pins the card from here when the whole section is too tall.
       (let ((from (point)))
         (cond
-         ((equal kind "info"))
+         ((and (equal kind "info") (not (triage-card-choice-p card))))
+         ((triage-card-choice-p card)
+          (triage-render--plain-options card draft actions-fn))
          ((null questions)
           (triage-render--plain-options card draft actions-fn)
           (when (equal kind "plan")
@@ -525,7 +527,6 @@ An info card with no action holds only its note, under no heading."
          (t (triage-render--review card draft actions-fn)))
         (triage-render--note draft actions-fn)
         (put-text-property from (point) 'triage-choices t)))))
-
 (defun triage-render--separate (columns separator)
   "Insert SEPARATOR before the next item of a line, COLUMNS wide.
 Start a new line instead when the item would pass the text width."
@@ -578,6 +579,42 @@ follow in table order, wrapped between buttons to the width of the text."
           (buffer-string))
       "")))
 
+(defun triage-render--list-panel (card members actions-fn)
+  "Insert the list panel for CARD with MEMBERS above it.
+Each row opens its card through ACTIONS-FN, which receives (show . ID)."
+  (when (>= (length members) 2)
+    (let* ((source (alist-get 'source card))
+           (label (or (alist-get 'label source)
+                      (triage-card-source-name source)))
+           (current (alist-get 'id card)))
+      (insert (triage-render--face
+               (format "%d in this list · %s" (length members) label)
+               'triage-muted)
+              "\n")
+      (dolist (member members)
+        (let* ((id (alist-get 'id member))
+               (row (triage-card-list-row member))
+               (prefix (if (equal id current) "▸ " "  "))
+               (face (if (equal id current) 'triage-primary 'default))
+               (start (point)))
+          (insert prefix)
+          (insert-text-button row
+                             'action (lambda (_button)
+                                       (funcall (funcall actions-fn (cons 'show id))))
+                             'follow-link t
+                             'face face)
+          (put-text-property start (point) 'triage-list-id id)
+          (when (equal id current)
+            (put-text-property start (point) 'aria-current "true"))
+          (insert "\n")))
+      (when (eql (alist-get 'priority card) 5)
+        (insert triage-render--indent)
+        (triage-render-button (format "Acknowledge all %d" (length members))
+                              "G" 'triage-primary
+                              (funcall actions-fn 'acknowledge-list))
+        (insert "\n"))
+      (triage-render--gap))))
+
 (defun triage-render-card (card draft actions-fn)
   "Insert CARD as one `triage-card' section, shaped by DRAFT.
 ACTIONS-FN is called with an action id from `triage-card-actions', or with
@@ -588,7 +625,16 @@ runs the action."
          (step (if questions (triage-draft-step draft) 0))
          (question (nth step questions))
          (star (or (alist-get 'star question) (alist-get 'star card)))
-         (status (triage-card-status card)))
+         (status (triage-card-status card))
+         (members (and (triage-card-list-key card)
+                       (boundp 'triage-queue-cards)
+                       (cl-remove-if-not
+                        (lambda (other)
+                          (equal (triage-card-list-key other)
+                                 (triage-card-list-key card)))
+                        triage-queue-cards))))
+    (when (and members (>= (length members) 2))
+      (triage-render--list-panel card members actions-fn))
     (magit-insert-section (triage-card (alist-get 'id card))
       (insert (triage-render--face (plist-get status :label)
                                    (triage-render--tone-face (plist-get status :tone)))

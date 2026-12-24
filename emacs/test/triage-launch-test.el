@@ -615,6 +615,25 @@ Defaults name the execution row and high."
       (should-error (triage-start-session "Task" :mode "act") :type 'user-error)
       (should-error (triage-start-session "Task" :task "bogus") :type 'user-error)
       (should-not called))))
+(ert-deftest triage-launch-test-start-session-reuses-request-id-until-success ()
+  "The same launch body reuses one request id and a changed body mints another."
+  (with-temp-buffer
+    (let (bodies thens)
+      (cl-letf (((symbol-function 'triage-api-request)
+                 (lambda (&rest args)
+                   (push (plist-get (cddr args) :body) bodies)
+                   (push (plist-get (cddr args) :then) thens)))
+                ((symbol-function 'triage-launch--effective-mode) (lambda () "act")))
+        (triage-start-session "Task")
+        (triage-start-session "Task")
+        (let ((first (alist-get 'request_id (car (last bodies))))
+              (second (alist-get 'request_id (car bodies))))
+          (should (stringp first))
+          (should (equal first second))
+          (funcall (car thens) '((pane . "%1")))
+          (triage-start-session "Task")
+          (should (stringp (alist-get 'request_id (car bodies))))
+          (should-not (equal first (alist-get 'request_id (car bodies)))))))))
 
 (ert-deftest triage-launch-test-reload-gives-a-held-keymap-its-new-keys ()
   "`triage-reload' brings a key into the keymap object a drawn sheet holds."

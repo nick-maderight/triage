@@ -506,6 +506,7 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
             report_due: false,
             engine: Some("ompsdk".to_owned()),
             status: Some(CardStatus::PlanReady),
+            checks: Vec::new(),
         };
     }
     let asked = questions(&elicitation.schema);
@@ -592,6 +593,7 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
         report_due: false,
         engine: Some("ompsdk".to_owned()),
         status: Some(CardStatus::Waiting),
+        checks: Vec::new(),
     }
 }
 
@@ -1228,10 +1230,16 @@ fn recheck_due(db: &Db, entry: &Entry, card: &Card) -> bool {
 fn publish(memo: &mut Memo, db: &Db, entry: &Entry, card: Card) -> usize {
     let mut written = 0;
     let transcript = card.refs.first().map_or("", String::as_str).to_owned();
-    supersede_info_cards(db, &card.id, &transcript, None, &mut written);
-    if let Ok(true) = db.insert_card(&card) {
-        written += 1;
+    // Store the card before its predecessors close. A failed insert leaves the older card open
+    // and the session unsettled, and the next tick posts it again.
+    match db.insert_card(&card) {
+        Ok(inserted) => written += usize::from(inserted),
+        Err(error) => {
+            eprintln!("triage: ompsdk: could not post {}: {error}", card.id);
+            return 0;
+        }
     }
+    supersede_info_cards(db, &card.id, &transcript, None, &mut written);
     memo.running.remove(&entry.sid);
     let _ = update(db, &entry.sid, |entry| {
         entry.closing = true;

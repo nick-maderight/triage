@@ -193,7 +193,7 @@
                               messages)))))
 
 (ert-deftest triage-inbox-test-close-finished-closes-only-the-finished-on-show ()
-  "Close finished acknowledges a Reading list card and closes a report."
+  "Close finished closes a report and leaves a priority 5 card on show."
   (triage-inbox-test--with-deck
       (list '((id . "wait") (kind . "finding") (priority . 2) (title . "Wait"))
             (triage-inbox-test--report "r1" "Plan into + Fix: a" "complete")
@@ -206,9 +206,9 @@
                    (push (plist-get args :body) bodies)
                    (funcall (plist-get args :then) nil))))
         (triage-queue-close-finished))
-      (should (equal (reverse sent) '("/v1/cards/r1/close" "/v1/cards/rl/answer" "refresh")))
-      (should (equal (reverse bodies) '(nil ((option . :null) (text . :null))))))
-    (should (equal (mapcar (lambda (card) (alist-get 'id card)) triage-queue-cards) '("wait")))))
+      (should (equal (reverse sent) '("/v1/cards/r1/close" "refresh")))
+      (should (equal (reverse bodies) '(nil))))
+    (should (equal (mapcar (lambda (card) (alist-get 'id card)) triage-queue-cards) '("wait" "rl")))))
 
 (ert-deftest triage-inbox-test-skip-right-after-close-leaves-the-next-card ()
   "A Skip within half a second of Close leaves the card that moved in."
@@ -707,6 +707,75 @@ A click leaves the pinned window selected, and so does marked text."
              (row (car entry)))
         (should (equal (alist-get 'id (alist-get 'card row)) "h1"))
         (should (equal (alist-get 'action (alist-get 'swipe row)) "answer"))))))
+(ert-deftest triage-inbox-test-choice-card-picks-and-enter-does-nothing ()
+  "A choice card sends an option index and Enter sends nothing."
+  (triage-inbox-test--with-deck
+      (list '((id . "perm") (kind . "info") (priority . 2) (title . "Allow run?")
+              (options . (((label . "Allow once")) ((label . "Reject"))))))
+    (let ((card (car triage-queue-cards)) acted)
+      (should (triage-card-choice-p card))
+      (should-not (triage-card-offers-p card 'ack 0))
+      (should-not (triage-card-offers-p card 'later 0))
+      (should-not (triage-card-quick card))
+      (cl-letf (((symbol-function 'triage-queue-act)
+                 (lambda (_card verb body) (setq acted (list verb body)) t)))
+        (triage-inbox--primary card)
+        (should-not acted)
+        (triage-inbox--pick card 0)
+        (should (equal acted '("answer" ((option . 0) (text . :null) (note . :null)))))))))
+
+(ert-deftest triage-inbox-test-acknowledge-list-acknowledges-only-members ()
+  "G acknowledges every priority 5 card in the shown list and no others."
+  (triage-inbox-test--with-deck
+      (list '((id . "a") (kind . "info") (priority . 5) (title . "One")
+              (source . ((uri . "upwork://reading"))))
+            '((id . "b") (kind . "info") (priority . 5) (title . "Two")
+              (source . ((uri . "upwork://reading"))))
+            '((id . "c") (kind . "info") (priority . 5) (title . "Three")
+              (source . ((uri . "other://reading")))))
+    (let ((paths nil))
+      (cl-letf (((symbol-function 'triage-queue-refresh) #'ignore)
+                ((symbol-function 'triage-api-request)
+                 (lambda (_method path &rest args)
+                   (push path paths)
+                   (funcall (plist-get args :then) nil))))
+        (triage-inbox-acknowledge-list))
+      (should (equal (reverse paths) '("/v1/cards/a/answer" "/v1/cards/b/answer"))))))
+
+(ert-deftest triage-inbox-test-remind-posts-check-and-minutes ()
+  "M posts the chosen check and minutes for a pending-verification card."
+  (triage-inbox-test--with-deck
+      (list '((id . "r1") (kind . "info") (status . "complete-pending-verification")
+              (title . "Report") (checks . ("check one" "check two"))))
+    (let (acted answers)
+      (setq answers '("All checks" "Tomorrow"))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt _collection &rest _)
+                   (prog1 (car answers) (setq answers (cdr answers)))))
+                ((symbol-function 'triage-queue-act)
+                 (lambda (_card verb body) (setq acted (list verb body)) t)))
+        (triage-inbox-remind))
+      (should (equal acted '("remind" ((check . :null) (minutes . 1440))))))))
+
+(ert-deftest triage-history-test-older-appends-and-clears-cursor ()
+  "Plus loads the next history page and the header follows the cursor."
+  (with-temp-buffer
+    (triage-history-mode)
+    (let ((row (lambda (id) `((card . ((id . ,id) (kind . "ask") (title . "T")))
+                              (swipe . ((action . "answer") (at_ms . 2000)))))))
+      (triage-history--show-body (current-buffer)
+                                 `((cards . ,(list (funcall row "h1")))
+                                   (today_count . 2) (next_before . 42)))
+      (should (string-match-p "\\+ older" (triage-history--header-line)))
+      (cl-letf (((symbol-function 'triage-history-fetch)
+                 (lambda (then _else &optional before)
+                   (should (eql before 42))
+                   (funcall then `((cards . ,(list (funcall row "h2")))
+                                    (today_count . 2) (next_before . nil))))))
+        (triage-history-older))
+      (should (= (length tabulated-list-entries) 2))
+      (should-not triage-history--next-before)
+      (should-not (string-match-p "\\+ older" (triage-history--header-line))))))
 
 (provide 'triage-inbox-test)
 ;;; triage-inbox-test.el ends here

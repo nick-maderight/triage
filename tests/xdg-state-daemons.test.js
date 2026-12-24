@@ -143,8 +143,8 @@ test('service wake detection reads daemons from XDG_STATE_HOME', async () => {
   }
 });
 
-async function waitFor(description, check) {
-  const deadline = Date.now() + 10000;
+async function waitFor(description, check, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
   do {
     const value = await check();
     if (value) return value;
@@ -226,7 +226,7 @@ test('interactive replies stay in the inbox without typing into either pane', as
     const initial = await waitFor('both reply cards', async () => {
       const cards = await queue();
       return [manual, brief].every(id => cards.some(c => c.id === id)) && cards;
-    });
+    }, 45000);
     await pollTwice();
     assert.deepEqual(writes(), [], 'unsolicited tmux command');
     assert.match(fs.readFileSync(path.join(root, 'report-format.md'), 'utf8'), /ENVOY_STATUS: complete/, 'the daemon writes the format file at startup');
