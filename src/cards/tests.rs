@@ -8913,6 +8913,7 @@ fn fake_ompsdk_serve(stream: UnixStream, connection: usize, state: &FakeState) {
                     send(json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}}));
                     json!({"outcome": "injected", "queue": 0})
                 }
+                None if holding || waiting.is_some() => json!({"outcome": "injected", "queue": 0}),
                 None => json!({"outcome": "promptRequired", "queue": 0}),
             },
             _ => json!({}),
@@ -11631,14 +11632,14 @@ fn ompsdk_next_prompt_sends_the_text_once_as_a_prompt() {
 }
 
 #[test]
-fn ompsdk_peek_busy_refuses_a_send() {
+fn ompsdk_peek_send_steers_a_running_turn() {
     let _lock = ompsdk_lock();
     let scratch = Scratch::new();
-    run_child("ompsdk_peek_busy_child", scratch.path(), Some(&scratch.path().join("home")), None);
+    run_child("ompsdk_peek_send_steers_child", scratch.path(), Some(&scratch.path().join("home")), None);
 }
 #[test]
-fn ompsdk_peek_busy_child() {
-    let Some(root) = child_root("ompsdk_peek_busy_child") else { return; };
+fn ompsdk_peek_send_steers_child() {
+    let Some(root) = child_root("ompsdk_peek_send_steers_child") else { return; };
     let home = root.join("home");
     write_ompsdk_transcript(
         &home,
@@ -11671,6 +11672,7 @@ fn ompsdk_peek_busy_child() {
     assert_eq!(peeked.width, 0);
     assert_eq!(peeked.height, 0);
     assert!(matches!(peeked.state, crate::omp::PaneState::Working));
-    let error = ompsdk_track::send(&db, "sid-1", &launch, "Go on").unwrap_err();
-    assert_eq!(error, "session is busy");
+    ompsdk_track::send(&db, "sid-1", &launch, "Go on").unwrap();
+    wait_for(&fake, |m| m["method"] == "_session/steering" && m["params"]["prompt"][0]["text"] == "Go on");
+    assert!(ompsdk_prompts(&fake, "Go on").is_empty(), "a running turn takes no new prompt");
 }

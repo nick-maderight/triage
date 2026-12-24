@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; A peek buffer polls its pane every two seconds.  The reader can send
-;; text to a pane that waits for input, toggle fit, and jump to the pane.
+;; text to it at any time, toggle fit, and jump to the pane.
 
 ;;; Code:
 
@@ -181,10 +181,8 @@ TARGET, when non-nil, names the pane in the echo area."
     buffer))
 
 (defun triage-peek-send ()
-  "Send typed text to the pane while it waits for input."
+  "Send typed text to the pane.  A running turn takes it by steering."
   (interactive)
-  (unless (equal triage-peek--state "waiting")
-    (user-error "Sending unlocks when the pane is waiting for input"))
   (let ((text (read-string "Send to the pane: ")))
     (when (string-empty-p (string-trim text))
       (user-error "Type text to send"))

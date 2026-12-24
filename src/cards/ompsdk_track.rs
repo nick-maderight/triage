@@ -896,7 +896,7 @@ fn reopen(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
     let nudged = !resumed.running && !turn_over(sid);
     // Measured before the prompt goes out, so a transcript that takes the prompt grows past it.
     let saved = if nudged { transcript_len(sid).unwrap_or(0) } else { 0 };
-    if nudged && let Err(error) = nudge(client, entry) {
+    if nudged && let Err(error) = nudge(client, entry, "") {
         if ompsdk::transient(&error) {
             retry_later(memo, sid, now, "continue", &error);
             return 0;
@@ -929,8 +929,8 @@ fn turn_over(sid: &str) -> bool {
         .is_some_and(|end| matches!(end, omp::TurnEnd::Reply { .. } | omp::TurnEnd::Error { .. }))
 }
 
-/// Put a cut session back in its mode and on its model, then send the cut prompt.
-fn nudge(client: &Client, entry: &Entry) -> Result<(), String> {
+/// Put a cut session back in its mode and on its model, then send the cut prompt with `said` after it.
+fn nudge(client: &Client, entry: &Entry, said: &str) -> Result<(), String> {
     let sid = entry.sid.as_str();
     if entry.planning {
         client.set_config(sid, "mode", "plan")?;
@@ -938,7 +938,7 @@ fn nudge(client: &Client, entry: &Entry) -> Result<(), String> {
     if let Some(executor) = &entry.executor {
         configure(client, sid, executor.model.as_deref(), executor.thinking.as_deref())?;
     }
-    client.prompt(sid, prompt_blocks(&cut_prompt(entry), None))
+    client.prompt(sid, prompt_blocks(&format!("{}{said}", cut_prompt(entry)), None))
 }
 
 /// The prompt a cut session continues on. It names the brief, because the cut may have taken
@@ -1773,10 +1773,10 @@ pub(super) fn request_report(db: &Db, card: &Card, sid: &str, launch: &Launch) -
 }
 
 /// Send the user's text as the next prompt of an ompsdk session the card names. A running turn
-/// with no open question takes it by steering.
+/// takes it by steering.
 pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, text: &str) -> Result<(), String> {
     let entry = adopt(db, card, sid)?;
-    deliver_text(db, &entry, launch, text, true)?;
+    deliver_text(db, &entry, launch, text)?;
     let reason = format!("prompted ompsdk:{sid}");
     if record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(reason)) {
         Ok(())
@@ -1785,28 +1785,46 @@ pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, text: &st
     }
 }
 
-/// Give the session the user's words. An idle session gets a new prompt, while a running turn is
-/// steered only if `steer` allows it. Triage never retries a send whose outcome is unknown, and
-/// an open question refuses the text.
-fn deliver_text(db: &Db, entry: &Entry, launch: &Launch, text: &str, steer: bool) -> Result<(), String> {
+/// Give the session the user's words. A running turn is steered, which closes its open ask. An idle
+/// session gets a new prompt, and a cut one gets them after its cut prompt. Triage never retries a
+/// send whose outcome is unknown.
+fn deliver_text(db: &Db, entry: &Entry, launch: &Launch, text: &str) -> Result<(), String> {
     let sid = entry.sid.as_str();
     let (client, running) = retrying(|| {
         let client = ompsdk::client(socket(launch)?)?;
         let running = bind(db, &client, entry)?;
         Ok((client, running))
     })?;
-    if !client.elicitations(sid).is_empty() || (running && !steer) {
-        return Err("session is busy".to_owned());
-    }
+    let open = client.elicitations(sid);
+    let was_cut = entry.cut && !running;
     if running {
         if client.steer(sid, text)? != "injected" {
             return Err("the running turn did not take the text".to_owned());
         }
+        // omp closes an ask on a user's message and leaves its request open, which the daemon would
+        // replay. Cancel it. A plan review stays open for its answer.
+        for ask in open.iter().filter(|ask| !is_plan_review(&ask.schema)) {
+            if let Err(error) = client.respond(sid, &ask.rpc_id, json!({"action": "cancel"})) {
+                eprintln!("triage: ompsdk: close the question of {sid}: {error}");
+            }
+        }
+    } else if !open.is_empty() {
+        // A turn omp woke on its own asked this. A new prompt would cut it.
+        return Err("session is busy".to_owned());
     } else {
         let lost = reopened(&client, entry)?;
-        client.prompt(sid, prompt_blocks(&format!("{lost}{text}"), None))?;
+        if was_cut {
+            // The cut lost the session's mode and model, which the cut prompt path restores.
+            nudge(&client, entry, &format!("\n\n{lost}{text}"))?;
+        } else {
+            client.prompt(sid, prompt_blocks(&format!("{lost}{text}"), None))?;
+        }
     }
     update(db, sid, |entry| {
+        // The cut prompt carried every answer in words.
+        if was_cut {
+            entry.answers.iter_mut().for_each(|said| said.queued = None);
+        }
         entry.loaded = true;
         entry.cut = false;
         entry.parked = false;
@@ -1855,17 +1873,13 @@ fn state_of(db: &Db, launch: &Launch, entry: &Entry) -> omp::PaneState {
     }
 }
 
-/// Peek's send. A session takes the text only while it waits for input, as a pane does.
-/// Its open info cards close after the send.
+/// Peek's send, at any time, as a user types into a pane. Its open info cards close after the send.
 pub(super) fn send(db: &Db, sid: &str, launch: &Launch, text: &str) -> Result<(), String> {
     let lock = db.answer_lock(&format!("ompsdk:{sid}"));
     let _guard = lock.lock().unwrap_or_else(|poison| poison.into_inner());
     audit::available(db, sid)?;
     let entry = lookup(db, sid).filter(|entry| !entry.forget).ok_or("session not found")?;
-    if matches!(state_of(db, launch, &entry), omp::PaneState::Asking | omp::PaneState::Working) {
-        return Err("session is busy".to_owned());
-    }
-    deliver_text(db, &entry, launch, text, false)?;
+    deliver_text(db, &entry, launch, text)?;
     let uri = card_source(&entry).uri;
     let mut answered = db.unresolved_cards().map_err(|error| error.to_string())?;
     answered.retain(|card| card.kind == Kind::Info && card.source.uri == uri);

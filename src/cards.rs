@@ -1542,8 +1542,10 @@ pub fn peek_send(db: &Db, launch: &Launch, pane: &str, text: &str) -> Result<(),
     ompsdk_track::send(db, sid, launch, text)
 }
 
-/// Type `text` into a waiting omp pane. Refuses when not Waiting, when the editor
-/// holds text, or when text starts with `/` (other than `/skill:`), `!` or `$`.
+/// Type `text` into an omp pane the way its user would. A running turn takes it by steering. Under an
+/// open ask it goes into the composer, and omp gives the agent the message. Refuses a pane that runs
+/// no omp, a composer that holds a draft, and text that starts with `/` (other than `/skill:`), `!`
+/// or `$`.
 pub fn send(pane: &str, text: &str) -> Result<(), String> {
     if blocked_command_prefix(text) {
         return Err("text starts with a blocked command prefix".to_owned());
@@ -1553,14 +1555,18 @@ pub fn send(pane: &str, text: &str) -> Result<(), String> {
         .iter()
         .find(|candidate| candidate.id == pane)
         .ok_or_else(|| "pane not found".to_owned())?;
-    if omp::classify(&target.title) != PaneState::Waiting {
-        return Err("pane is not waiting".to_owned());
+    match omp::classify(&target.title) {
+        // A shell would run the text.
+        PaneState::Other => Err("pane is not running omp".to_owned()),
+        PaneState::Asking => type_over_ask(pane, text),
+        PaneState::Waiting | PaneState::Working => {
+            let screen = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
+            if !omp::editor_empty(&screen) {
+                return Err("editor is not empty".to_owned());
+            }
+            tmux::send_text(pane, text).map_err(|error| error.to_string())
+        }
     }
-    let screen = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
-    if !omp::editor_empty(&screen) {
-        return Err("editor is not empty".to_owned());
-    }
-    tmux::send_text(pane, text).map_err(|error| error.to_string())
 }
 
 /// Whether the harness would run `text` as a command. Commands start with `/` (except `/skill:`), `!` or `$`.
@@ -1625,11 +1631,21 @@ fn spoken(card: &Card, answers: &[events::Answer]) -> Result<String, String> {
 }
 
 /// Answer an ask in the pane's composer instead of its dialog, for controls that keys cannot set.
-/// omp then closes the dialog and gives the agent the message. Escape moves the focus from the
-/// dialog to the composer, after a first one that may only close a dropdown or a note. Escape in
-/// the composer would stop the turn. A composer that holds a draft is left alone.
 fn answer_in_words(db: &Db, card: &Card, req: &AnswerReq, pane: &str) -> Result<(), String> {
     let text = spoken(card, &answers_of(req))?;
+    type_over_ask(pane, &text)?;
+    if record_swipe(db, &card.id, "done", None, Some(text), req.note.clone(), Some("typed".to_owned())) {
+        Ok(())
+    } else {
+        Err("could not record swipe".to_owned())
+    }
+}
+
+/// Type `text` into the composer under an open ask. omp then closes the dialog and gives the agent
+/// the message. Escape moves the focus from the dialog to the composer, after a first one that may
+/// only close a dropdown or a note. Escape in the composer would stop the turn. A composer that holds
+/// a draft is left alone.
+fn type_over_ask(pane: &str, text: &str) -> Result<(), String> {
     for escapes in 0.. {
         let screen = tmux::screen(pane).map_err(|error| error.to_string())?;
         let shown = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
@@ -1648,7 +1664,7 @@ fn answer_in_words(db: &Db, card: &Card, req: &AnswerReq, pane: &str) -> Result<
         tmux::send_keys(pane, &["Escape"]).map_err(|error| error.to_string())?;
         thread::sleep(DIALOG_SETTLE);
     }
-    tmux::paste_text(pane, &text).map_err(|error| error.to_string())?;
+    tmux::paste_text(pane, text).map_err(|error| error.to_string())?;
     thread::sleep(DIALOG_SETTLE);
     tmux::send_keys(pane, &["Enter"]).map_err(|error| error.to_string())?;
     thread::sleep(DIALOG_SETTLE);
@@ -1656,11 +1672,7 @@ fn answer_in_words(db: &Db, card: &Card, req: &AnswerReq, pane: &str) -> Result<
     if shown.contains("╭─ Ask") || omp::ask_folded(&shown) {
         return Err("dialog still open".to_owned());
     }
-    if record_swipe(db, &card.id, "done", None, Some(text), req.note.clone(), Some("typed".to_owned())) {
-        Ok(())
-    } else {
-        Err("could not record swipe".to_owned())
-    }
+    Ok(())
 }
 
 /// The step label and STAR of one HTML ask question. Its legend names the step, and its question
