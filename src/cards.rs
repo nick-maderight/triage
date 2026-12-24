@@ -1499,7 +1499,7 @@ pub struct Peek {
     pub height: u16,
 }
 
-/// The sessions at work right now, which the home view counts and lists. A session has no card
+/// The sessions at work right now, which the In flight view lists. A session has no card
 /// while it works, which leaves it out of the queue.
 pub fn working(db: &Db, launch: &Launch) -> Vec<Source> {
     let mut sessions: Vec<Source> = tmux::list_panes()
