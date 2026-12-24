@@ -100,7 +100,9 @@ Readable mode, or a buffer without a window or size, gets 0.  Fit tries
           triage-peek--size (and (integerp width) (integerp height)
                                  (> width 0) (> height 0)
                                  (cons width height))
-          triage-peek--error nil)
+          triage-peek--error nil
+          truncate-lines (and triage-peek--size t)
+          word-wrap (not triage-peek--size))
     (erase-buffer)
     (insert (ansi-color-apply text))
     (if at-end
@@ -156,7 +158,7 @@ TARGET, when non-nil, names the pane in the echo area."
                    (user-error "This card has no pane to peek")))
          (source (alist-get 'source card))
          (target (triage-peek--nonempty (alist-get 'target source)))
-         (name (or target pane))
+         (name (or target (triage-peek--nonempty (alist-get 'label source)) pane))
          (buffer (get-buffer-create (format "*triage peek: %s*" name))))
     (with-current-buffer buffer
       (unless (derived-mode-p 'triage-peek-mode)
@@ -200,7 +202,9 @@ TARGET, when non-nil, names the pane in the echo area."
 (defun triage-peek-jump ()
   "Jump to the pane of this peek."
   (interactive)
-  (triage-peek-jump-pane triage-peek--pane triage-peek--target))
+  (if (string-prefix-p "ompsdk:" triage-peek--pane)
+      (user-error "An ompsdk session has no pane to jump to")
+    (triage-peek-jump-pane triage-peek--pane triage-peek--target)))
 
 (defun triage-peek-toggle-fit ()
   "Toggle between fitting the pane width and readable text."

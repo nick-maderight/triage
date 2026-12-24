@@ -14,6 +14,7 @@ const functionSource = (name) => {
 const methods = ['setConnection', 'emptyView', 'retryNow', 'sourceName', 'loadWorking', 'snapshot', 'restore']
   .map(functionSource)
   .join('\n');
+const helpers = app.slice(app.indexOf('  const ompsdkUri ='), app.indexOf('  // The three ways a session starts'));
 
 function node(tag, props = {}, ...children) {
   return {
@@ -84,7 +85,7 @@ function harness() {
     },
   });
   vm.runInContext(
-    `${methods}\nObject.assign(globalThis, { setConnection, emptyView, retryNow, loadWorking, snapshot, restore });`,
+    `${helpers}\n${methods}\nObject.assign(globalThis, { setConnection, emptyView, retryNow, loadWorking, snapshot, restore });`,
     context,
   );
   const flush = () => {
@@ -171,7 +172,7 @@ test('the home counts the sessions at work and names each one', () => {
   context.S.working = [pane, { uri: 'ompsdk://session/abc', label: 'new print skill', cwd: '/home/u' }];
   const view = context.emptyView();
   assert.match(text(view), /2 in flight/);
-  assert.deepEqual(rows(view), ['NAME: Fix greetingomp · random:6.0Peek', 'new print skillompsdk']);
+  assert.deepEqual(rows(view), ['NAME: Fix greetingomp · random:6.0Peek', 'new print skillompsdkPeek']);
 });
 
 test('Peek in a row opens the pane of that row', () => {

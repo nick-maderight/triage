@@ -1828,9 +1828,10 @@ fn pane_error_response(
 }
 
 async fn peek(
+    State(state): State<Arc<AppState>>,
     axum::extract::Path(pane): axum::extract::Path<String>,
 ) -> axum::response::Response {
-    match tokio::task::spawn_blocking(move || crate::cards::peek(&pane)).await {
+    match tokio::task::spawn_blocking(move || crate::cards::peek(&state.db, &state.launch, &pane)).await {
         Ok(Ok(peek)) => axum::Json(serde_json::json!({
             "text": peek.text,
             "state": pane_state_name(peek.state),
@@ -1849,10 +1850,11 @@ struct SendRequest {
 }
 
 async fn send(
+    State(state): State<Arc<AppState>>,
     axum::extract::Path(pane): axum::extract::Path<String>,
     axum::Json(request): axum::Json<SendRequest>,
 ) -> axum::response::Response {
-    match tokio::task::spawn_blocking(move || crate::cards::send(&pane, &request.text)).await {
+    match tokio::task::spawn_blocking(move || crate::cards::peek_send(&state.db, &state.launch, &pane, &request.text)).await {
         Ok(Ok(())) => axum::Json(serde_json::json!({"ok": true})).into_response(),
         Ok(Err(error)) => pane_error_response(&error, axum::http::StatusCode::CONFLICT),
         Err(error) => internal_error(error),

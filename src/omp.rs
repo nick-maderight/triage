@@ -6,7 +6,7 @@ use scraper::{ElementRef, Html, Node, Selector};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1330,6 +1330,99 @@ pub fn last_assistant_text(transcript: &std::path::Path) -> std::io::Result<Opti
         true
     })?;
     Ok(last)
+}
+
+/// The tail Peek reads first, and the most it reads when the tail holds few messages.
+const SCREEN_SPAN: u64 = 256 * 1024;
+const SCREEN_SPAN_MAX: u64 = 16 * 1024 * 1024;
+/// Lines of a prompt or of a tool's output that Peek keeps, and lines the whole screen keeps.
+const SCREEN_CUT: usize = 8;
+const SCREEN_LINES: usize = 400;
+
+/// The end of a session's transcript, laid out for Peek. A tool call shows the last lines of
+/// its output. Transcripts grow to hundreds of MB and Peek polls every two seconds, which is
+/// why only the tail of the file is read.
+pub fn session_screen(transcript: &Path) -> io::Result<String> {
+    let mut file = File::open(transcript)?;
+    let len = file.metadata()?.len();
+    let mut span = SCREEN_SPAN;
+    loop {
+        let start = len.saturating_sub(span);
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = Vec::new();
+        (&file).take(len - start).read_to_end(&mut tail)?;
+        // A tail can start inside a line, which then does not parse and drops out.
+        let entries: Vec<Value> = tail
+            .split(|byte| *byte == b'\n')
+            .filter_map(|line| serde_json::from_slice(line).ok())
+            .collect();
+        let messages: Vec<&Value> = entries.iter().filter_map(message).collect();
+        if start == 0 || messages.len() >= 20 || span >= SCREEN_SPAN_MAX {
+            return Ok(screen_of(&messages));
+        }
+        span *= 4;
+    }
+}
+
+fn screen_of(messages: &[&Value]) -> String {
+    // Each block with the id of the tool call it shows, or "" for one that shows none.
+    let mut blocks: Vec<(&str, String)> = Vec::new();
+    for message in messages {
+        let text = text_blocks(message).unwrap_or_default();
+        match message["role"].as_str() {
+            Some("user") => blocks.push(("", format!("› {}", clip(&text, true).join("\n  ")))),
+            Some("assistant") => {
+                if !text.trim().is_empty() {
+                    blocks.push(("", text.trim().to_owned()));
+                }
+                let calls = message["content"].as_array().into_iter().flatten();
+                for call in calls.filter(|block| block["type"] == "toolCall") {
+                    let name = call["name"].as_str().unwrap_or_default();
+                    let block = format!("● {name} {}", call_summary(&call["arguments"]));
+                    blocks.push((call["id"].as_str().unwrap_or_default(), block));
+                }
+                if let Some(error) = message["errorMessage"].as_str() {
+                    blocks.push(("", format!("✗ {error}")));
+                }
+            }
+            Some("toolResult") => {
+                let id = message["toolCallId"].as_str().unwrap_or_default();
+                if let Some((_, block)) = blocks.iter_mut().rev().find(|(call, _)| !id.is_empty() && *call == id) {
+                    let mark = if message["isError"] == true { "✗" } else { "│" };
+                    for line in clip(&text, false) {
+                        block.push_str(&format!("\n  {mark} {line}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let screen = blocks.into_iter().map(|(_, block)| block).collect::<Vec<_>>().join("\n\n");
+    let lines: Vec<&str> = screen.lines().collect();
+    lines[lines.len().saturating_sub(SCREEN_LINES)..].join("\n")
+}
+
+/// The first `SCREEN_CUT` lines of `text`, or its last ones. A `…` line stands for the rest.
+/// Each line keeps at most 300 characters.
+fn clip(text: &str, first: bool) -> Vec<String> {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    let dropped = lines.len().saturating_sub(SCREEN_CUT);
+    let kept = if first { &lines[..lines.len() - dropped] } else { &lines[dropped..] };
+    let mut kept: Vec<String> = kept.iter().map(|line| line.chars().take(300).collect()).collect();
+    if dropped > 0 {
+        kept.insert(if first { kept.len() } else { 0 }, "…".to_owned());
+    }
+    kept
+}
+
+/// One line naming a tool call's command, path or other main argument.
+fn call_summary(arguments: &Value) -> String {
+    let named = ["command", "path", "pattern", "query", "title", "url", "code"]
+        .iter()
+        .find_map(|key| arguments[key].as_str());
+    let text = named.map_or_else(|| arguments.to_string(), str::to_owned);
+    let head: String = text.chars().take(200).collect();
+    head.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// How the transcript's last assistant message ended.
@@ -3394,5 +3487,25 @@ mod tests {
         assert!(!goal_active_of(&[paused]));
         assert!(!goal_active_of(&[budget]));
         assert!(!goal_active_of(&[user]));
+    }
+
+    #[test]
+    fn session_screen_reads_the_tail_of_a_transcript() {
+        let dir = std::env::temp_dir().join(format!("triage-screen-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let buried = serde_json::json!({"type": "message", "id": "u1", "message": {"role": "user", "content": [{"type": "text", "text": format!("OLD{}", "x".repeat(300 * 1024))}]}});
+        let mut lines = vec![buried];
+        for n in 0..20 {
+            let message = serde_json::json!({"type": "message", "id": format!("u{}", n + 2), "message": {"role": "user", "content": [{"type": "text", "text": format!("m{n}")}]}});
+            lines.push(message);
+        }
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        fs::write(&path, text).unwrap();
+
+        let screen = session_screen(&path).unwrap();
+        assert!(screen.contains("m19"), "the tail's newest message is read");
+        assert!(!screen.contains("OLD"), "a message before the tail is not read");
+        let _ = fs::remove_file(&path);
     }
 }

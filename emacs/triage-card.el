@@ -196,12 +196,17 @@ An ompsdk card names its pane as ompsdk:ID and a dsh card as dsh:ID."
       (let ((id (or (triage-card-ompsdk-id card) (triage-card-dsh-id card))))
         (and id (concat (if (triage-card-dsh-id card) "dsh:" "ompsdk:") id)))))
 
-(defun triage-card-shown-pane (card)
-  "Return the pane of CARD that Peek and Jump can show, or nil.
-An ompsdk or dsh session runs inside the daemon, so it has no pane to show."
-  (and (not (or (triage-card-ompsdk-id card) (triage-card-dsh-id card)))
+(defun triage-card-peek-pane (card)
+  "Return the pane of CARD that Peek can show, or nil.
+A dsh session has no screen."
+  (and (not (triage-card-dsh-id card))
        (triage-card-pane card)))
 
+(defun triage-card-shown-pane (card)
+  "Return the pane of CARD that Jump can show, or nil.
+An ompsdk or dsh session runs inside the daemon, so it has no pane to jump to."
+  (and (not (or (triage-card-ompsdk-id card) (triage-card-dsh-id card)))
+       (triage-card-pane card)))
 (defun triage-card-record-only-p (card)
   "Return non-nil when CARD is a record-only finding."
   (and (equal (alist-get 'kind card) "finding")
@@ -642,7 +647,7 @@ Port of quickOf in ui/app.js."
         :command 'triage-inbox-later)
    (list 'peek :key "v" :label "Peek"
          :help "Shows the pane, where this prompt takes its answer."
-         :offered (lambda (card _step) (triage-card-shown-pane card))
+         :offered (lambda (card _step) (triage-card-peek-pane card))
          :command 'triage-inbox-peek)
    (list 'jump :key "J"
          :label "Jump"
