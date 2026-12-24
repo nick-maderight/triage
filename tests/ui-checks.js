@@ -1625,6 +1625,38 @@
     return { scenario: 'header', passed: true };
   };
 
+  // Stubs the daemon's session list with 30 rows, one with a long name and one dsh row, then checks the In flight sheet.
+  const checkInFlight = async () => {
+    const real = window.fetch,
+      long = 'A'.repeat(300),
+      sessions = [
+        { uri: 'tmux://pane/%6', label: 'random:6 NAME: Fix greeting', cwd: '/home/u', pane: '%6', target: 'random:6.0' },
+        { uri: 'dsh://session/long', label: long, cwd: '/x' },
+        ...Array.from({ length: 28 }, (_, i) => ({ uri: `dsh://session/s${i}`, label: `Session ${i}`, cwd: '/x' })),
+      ];
+    window.fetch = (url, opts) =>
+      String(url).includes('/v1/working')
+        ? Promise.resolve(new Response(JSON.stringify({ sessions }), { headers: { 'content-type': 'application/json' } }))
+        : real(url, opts);
+    try {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }));
+      await waitFor(() => document.querySelector('#working')?.open && document.querySelectorAll('#working-list li').length === 30, 'the In flight sheet lists 30 sessions');
+      assert(document.querySelector('#working-count').textContent === '30', 'the bar count reads 30');
+      const rows = [...document.querySelectorAll('#working-list li')];
+      assert(rows[1].querySelector('button') === null, 'the dsh row has no Peek button');
+      assert(rows[0].querySelector('button')?.textContent === 'Peek', 'the pane row has Peek');
+      const sheet = document.querySelector('#working');
+      assert(sheet.scrollWidth <= sheet.clientWidth, 'the sheet does not scroll sideways');
+      assert(document.documentElement.scrollWidth <= innerWidth, 'the page does not scroll sideways');
+      assert(!/in flight/i.test(document.querySelector('#main').innerText), 'the home view does not mention in flight');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true }));
+      await waitFor(() => !document.querySelector('#working').open, 'the In flight sheet closes on q');
+    } finally {
+      window.fetch = real;
+    }
+    return { scenario: 'in-flight', passed: true };
+  };
+
   // Each dock button shows the key its aria names. The same label keeps that key in every slot.
   // Enter runs the primary action beside its key.
   const checkCardKeys = async () => {
@@ -1813,6 +1845,7 @@
     if (scenario === 'header') return checkHeader();
     if (scenario === 'card-keys') return checkCardKeys();
     if (scenario === 'dictation') return checkDictation();
+    if (scenario === 'in-flight') return checkInFlight();
     fail(`unknown scenario ${String(scenario)}`);
   };
 })();
