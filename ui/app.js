@@ -173,7 +173,8 @@ const S = {
     ompsdkOf = (c) => (c.engine === 'ompsdk' && c.source?.uri?.startsWith(ompsdkUri) ? c.source.uri.slice(ompsdkUri.length) : null),
     dshOf = (c) => (c.engine === 'dsh' && c.source?.uri?.startsWith(dshUri) ? c.source.uri.slice(dshUri.length) : null),
     paneOf = (c) => c.source?.pane || (ompsdkOf(c) ? `ompsdk:${ompsdkOf(c)}` : dshOf(c) ? `dsh:${dshOf(c)}` : null),
-    // An ompsdk or dsh session has no tmux pane. Peek and Jump are not offered for it.
+    // Neither session kind has a tmux pane to jump to. Peek shows an ompsdk transcript instead.
+    peekable = (c) => (dshOf(c) ? null : paneOf(c)),
     shownPane = (c) => (ompsdkOf(c) || dshOf(c) ? null : paneOf(c)),
     paneApi = (pane) => `/v1/panes/${enc(pane)}`,
     restorable = (c) => c.kind === 'info' && /^(exited|reload:exited):/.test(c.id),
@@ -282,7 +283,7 @@ const S = {
     peek: {
       key: 'v',
       label: 'Peek',
-      offered: shownPane,
+      offered: peekable,
       help: 'Shows the pane, where this prompt takes its answer.',
       run: (c) => openPeek(c),
     },
@@ -1877,7 +1878,9 @@ const S = {
             'ul',
             null,
             S.working.map((s) => {
-              const name = sourceName(s);
+              const name = sourceName(s),
+                row = { engine: String(s.uri).split(':')[0], source: s },
+                pane = peekable(row);
               return el(
                 'li',
                 null,
@@ -1886,12 +1889,12 @@ const S = {
                 el(
                   'span',
                   'home-working-meta',
-                  [s.pane ? 'omp' : String(s.uri).split(':')[0], s.target].filter(Boolean).join(' · '),
+                  [s.pane ? 'omp' : row.engine, s.target].filter(Boolean).join(' · '),
                 ),
-                s.pane &&
+                pane &&
                   h(
                     'button',
-                    { type: 'button', id: `peek-${s.pane}`, class: 'btn ghost', 'aria-label': `Peek at ${name}`, onclick: () => openPeek({ source: s }) },
+                    { type: 'button', id: `peek-${pane}`, class: 'btn ghost', 'aria-label': `Peek at ${name}`, onclick: () => openPeek(row) },
                     'Peek',
                   ),
               );
@@ -2706,9 +2709,10 @@ const S = {
     const token = ++S.peekToken,
       d = $('#peek'),
       pre = $('#peek-text');
-    $('#peek-target').textContent = c.source?.target || pane;
-    pre.textContent = 'Loading…';
-    pre.style.fontSize = S.peekMode === 'readable' ? '12px' : '';
+    $('#peek-target').textContent = c.source?.target || c.source?.label || pane;
+    // A transcript has no screen size, which leaves Fit nothing to fit.
+    const modeButton = $('#peek-mode');
+    if (modeButton) modeButton.hidden = pane.startsWith('ompsdk:');
     $('#peek-fit-hint').hidden = true;
     updatePeekModeButton();
     setPeekState('connecting');
@@ -2733,7 +2737,10 @@ const S = {
         height = Number(data.height),
         content = peekContent(pre),
         text = String(data.text ?? '');
-      if (content.textContent !== text) content.textContent = text;
+      if (content.style) {
+        content.style.whiteSpace = width > 0 ? 'pre' : 'pre-wrap';
+        content.style.overflowWrap = width > 0 ? '' : 'anywhere';
+      }
       if (Number.isFinite(width) && width > 0) S.peekWidth = width;
       if (Number.isFinite(height) && height > 0) S.peekHeight = height;
       if (!S.peekLoaded && !S.peekModeTouched && S.peekWidth && peekFitSize(pre) < 8) {

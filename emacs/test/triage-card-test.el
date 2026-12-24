@@ -133,15 +133,16 @@
                'request 0)))
 
 (ert-deftest triage-card-test-ompsdk-session-id ()
-  "An ompsdk card offers Close, Request report and Open in CLI, not Peek or Jump."
+  "An ompsdk card offers Close, Request report, Open in CLI and Peek, not Jump."
   (let ((card '((id . "a1") (kind . "info") (title . "Plain") (engine . "ompsdk")
                 (source . ((uri . "ompsdk://session/abc"))))))
     (should (equal (triage-card-ompsdk-id card) "abc"))
     (should (equal (triage-card-pane card) "ompsdk:abc"))
+    (should (equal (triage-card-peek-pane card) "ompsdk:abc"))
     (should (triage-card-offers-p card 'cli 0))
     (should (triage-card-offers-p card 'close 0))
     (should (triage-card-offers-p (cons '(report_due . t) card) 'request 0))
-    (should-not (triage-card-offers-p card 'peek 0))
+    (should (triage-card-offers-p card 'peek 0))
     (should-not (triage-card-offers-p card 'jump 0)))
   (should-not (triage-card-ompsdk-id
                '((id . "a2") (kind . "info") (engine . "omp")

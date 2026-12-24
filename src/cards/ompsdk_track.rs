@@ -7,7 +7,7 @@ mod bookkeeping;
 pub(crate) use audit::run_audit;
 
 use super::{
-    DEFAULT_SESSION, Launch, Start, TickReport, answers_of, brief_heading, brief_opening, default_executor_effort,
+    DEFAULT_SESSION, Launch, Peek, Start, TickReport, answers_of, brief_heading, brief_opening, default_executor_effort,
     dispatch_prompt, finish_cards, workdir, record_swipe, reply_turn, report_request, shell_quote, spoken,
     supersede_info_cards, trail, turn_card,
 };
@@ -1773,16 +1773,29 @@ pub(super) fn request_report(db: &Db, card: &Card, sid: &str, launch: &Launch) -
 }
 
 /// Send the user's text as the next prompt of an ompsdk session the card names. A running turn
-/// with no open question takes it by steering. An idle session takes it as a new prompt. An open
-/// question refuses it, and a send is never retried, because its outcome is unknown.
+/// with no open question takes it by steering.
 pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, text: &str) -> Result<(), String> {
     let entry = adopt(db, card, sid)?;
+    deliver_text(db, &entry, launch, text, true)?;
+    let reason = format!("prompted ompsdk:{sid}");
+    if record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(reason)) {
+        Ok(())
+    } else {
+        Err("could not record swipe".to_owned())
+    }
+}
+
+/// Give the session the user's words. An idle session gets a new prompt, while a running turn is
+/// steered only if `steer` allows it. Triage never retries a send whose outcome is unknown, and
+/// an open question refuses the text.
+fn deliver_text(db: &Db, entry: &Entry, launch: &Launch, text: &str, steer: bool) -> Result<(), String> {
+    let sid = entry.sid.as_str();
     let (client, running) = retrying(|| {
         let client = ompsdk::client(socket(launch)?)?;
-        let running = bind(db, &client, &entry)?;
+        let running = bind(db, &client, entry)?;
         Ok((client, running))
     })?;
-    if !client.elicitations(sid).is_empty() {
+    if !client.elicitations(sid).is_empty() || (running && !steer) {
         return Err("session is busy".to_owned());
     }
     if running {
@@ -1790,7 +1803,7 @@ pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, text: &st
             return Err("the running turn did not take the text".to_owned());
         }
     } else {
-        let lost = reopened(&client, &entry)?;
+        let lost = reopened(&client, entry)?;
         client.prompt(sid, prompt_blocks(&format!("{lost}{text}"), None))?;
     }
     update(db, sid, |entry| {
@@ -1798,13 +1811,66 @@ pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, text: &st
         entry.cut = false;
         entry.parked = false;
         entry.closing = false;
-    })?;
-    let reason = format!("prompted ompsdk:{sid}");
-    if record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(reason)) {
-        Ok(())
-    } else {
-        Err("could not record swipe".to_owned())
+    })
+}
+
+/// Peek's view of a session. The end of its transcript stands in for a screen.
+pub(super) fn peek(db: &Db, launch: &Launch, sid: &str) -> Result<Peek, String> {
+    // A session the user closed is only its transcript.
+    let entry = lookup(db, sid).filter(|entry| !entry.forget);
+    let text = match transcript_of(sid) {
+        Some(path) => omp::session_screen(&path).map_err(|error| format!("transcript: {error}"))?,
+        None if entry.is_some() => String::new(),
+        None => return Err("session not found".to_owned()),
+    };
+    let state = match entry {
+        Some(entry) => state_of(db, launch, &entry),
+        None => omp::PaneState::Other,
+    };
+    Ok(Peek { text: omp::redact(&text), state, width: 0, height: 0 })
+}
+
+/// Where a session stands, in a pane's words. `Other` means triage cannot tell.
+fn state_of(db: &Db, launch: &Launch, entry: &Entry) -> omp::PaneState {
+    if entry.parked && has_question(db, entry) {
+        return omp::PaneState::Asking;
     }
+    // The poll is about to revive a cut session that no question parks.
+    if entry.cut && !entry.parked {
+        return omp::PaneState::Working;
+    }
+    let Some(client) = socket(launch).ok().and_then(|socket| ompsdk::client(socket).ok()) else {
+        return omp::PaneState::Other;
+    };
+    let sid = entry.sid.as_str();
+    if !client.elicitations(sid).is_empty() {
+        omp::PaneState::Asking
+    } else if client.turn(sid) == Turn::Running {
+        omp::PaneState::Working
+    } else if entry.loaded && !client.bound(sid) {
+        // A new connection learns a held session's turn when the poll binds it.
+        omp::PaneState::Other
+    } else {
+        omp::PaneState::Waiting
+    }
+}
+
+/// Peek's send. A session takes the text only while it waits for input, as a pane does.
+/// Its open info cards close after the send.
+pub(super) fn send(db: &Db, sid: &str, launch: &Launch, text: &str) -> Result<(), String> {
+    let lock = db.answer_lock(&format!("ompsdk:{sid}"));
+    let _guard = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+    audit::available(db, sid)?;
+    let entry = lookup(db, sid).filter(|entry| !entry.forget).ok_or("session not found")?;
+    if matches!(state_of(db, launch, &entry), omp::PaneState::Asking | omp::PaneState::Working) {
+        return Err("session is busy".to_owned());
+    }
+    deliver_text(db, &entry, launch, text, false)?;
+    let uri = card_source(&entry).uri;
+    let mut answered = db.unresolved_cards().map_err(|error| error.to_string())?;
+    answered.retain(|card| card.kind == Kind::Info && card.source.uri == uri);
+    finish_cards(db, answered, &format!("prompted ompsdk:{sid}"), &mut 0);
+    Ok(())
 }
 
 /// Hand an ompsdk session to a tmux window that runs `omp --resume` on its transcript. A turn

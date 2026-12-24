@@ -11628,3 +11628,48 @@ fn ompsdk_next_prompt_sends_the_text_once_as_a_prompt() {
     assert_eq!(ompsdk_prompts(&fake, text), [text], "the exact text is sent once as a prompt");
     assert_eq!(current_swipe(&db, &card.id).reason.as_deref(), Some("prompted ompsdk:sid-1"));
 }
+
+#[test]
+fn ompsdk_peek_busy_refuses_a_send() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child("ompsdk_peek_busy_child", scratch.path(), Some(&scratch.path().join("home")), None);
+}
+#[test]
+fn ompsdk_peek_busy_child() {
+    let Some(root) = child_root("ompsdk_peek_busy_child") else { return; };
+    let home = root.join("home");
+    write_ompsdk_transcript(
+        &home,
+        &[
+            json!({"type": "message", "id": "u1", "message": {"role": "user", "content": [{"type": "text", "text": "Run it"}]}}),
+            json!({"type": "message", "id": "a1", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "t1", "name": "bash", "arguments": {"command": "seq 1"}}]}}),
+            json!({"type": "message", "id": "r1", "message": {"role": "toolResult", "toolCallId": "t1", "toolName": "bash", "content": [{"type": "text", "text": "ok"}], "isError": false}}),
+        ],
+    );
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO hold");
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, Start::Goal, None, "Hold it").unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let peeked = loop {
+        match ompsdk_track::peek(&db, &launch, "sid-1") {
+            Ok(peeked) => break peeked,
+            Err(_) => {
+                assert!(Instant::now() < deadline, "the session never became peekable");
+                memo.tick(&db, &launch);
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    assert!(peeked.text.contains("Run it"));
+    assert!(peeked.text.contains("● bash seq 1"));
+    assert!(peeked.text.contains("ok"));
+    assert_eq!(peeked.width, 0);
+    assert_eq!(peeked.height, 0);
+    assert!(matches!(peeked.state, crate::omp::PaneState::Working));
+    let error = ompsdk_track::send(&db, "sid-1", &launch, "Go on").unwrap_err();
+    assert_eq!(error, "session is busy");
+}

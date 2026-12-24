@@ -1490,7 +1490,8 @@ pub(crate) fn queued_for_answer(swipe: Option<&Swipe>) -> bool {
 }
 
 
-/// What the peek panel shows: the redacted visible screen laid out as tmux shows it.
+/// The text and state the peek panel shows. A pane gives its redacted visible screen. An ompsdk
+/// session has no screen. Its transcript stands in, and zero width tells the client to wrap it.
 pub struct Peek {
     pub text: String,
     pub state: PaneState,
@@ -1512,7 +1513,10 @@ pub fn working(db: &Db, launch: &Launch) -> Vec<Source> {
     sessions
 }
 
-pub fn peek(pane: &str) -> Result<Peek, String> {
+pub fn peek(db: &Db, launch: &Launch, pane: &str) -> Result<Peek, String> {
+    if let Some(sid) = pane.strip_prefix("ompsdk:") {
+        return ompsdk_track::peek(db, launch, sid);
+    }
     let panes = tmux::list_panes().map_err(|error| error.to_string())?;
     let target = panes
         .iter()
@@ -1525,6 +1529,17 @@ pub fn peek(pane: &str) -> Result<Peek, String> {
         width: target.width,
         height: target.height,
     })
+}
+
+/// Peek's send, into a tmux pane or into the ompsdk session an `ompsdk:<sid>` pane id names.
+pub fn peek_send(db: &Db, launch: &Launch, pane: &str, text: &str) -> Result<(), String> {
+    let Some(sid) = pane.strip_prefix("ompsdk:") else {
+        return send(pane, text);
+    };
+    if blocked_command_prefix(text) {
+        return Err("text starts with a blocked command prefix".to_owned());
+    }
+    ompsdk_track::send(db, sid, launch, text)
 }
 
 /// Type `text` into a waiting omp pane. Refuses when not Waiting, when the editor

@@ -289,3 +289,10 @@ test('the primary and the other dock buttons wrap as one row', () => {
     assert.deepEqual(findNodes(row, isButton), findNodes(dock, isButton), `${name}: no button wraps apart from the row`);
   }
 });
+
+test('an ompsdk card offers Peek and not Jump, and a dsh card neither', () => {
+  const card = (engine) => ({ id: `done:${engine}:sid-1:e1`, kind: 'info', engine, source: { uri: `${engine}://session/sid-1` }, body: 'Done.' });
+  assert.deepEqual(press(card('ompsdk'), 'v'), ['peek done:ompsdk:sid-1:e1']);
+  assert.deepEqual(press(card('ompsdk'), 'J'), []);
+  assert.deepEqual(press(card('dsh'), 'v'), []);
+});
