@@ -284,7 +284,7 @@ test('the primary and the other dock buttons wrap as one row', () => {
   for (const [name, card] of Object.entries(SHAPES)) {
     const isButton = (item) => item.tag === 'button' && !/\bquick-btn\b/.test(item.props.class),
       dock = context.dock(card),
-      row = dock.children.find((child) => child.props.class === 'dock-verbs');
+      row = dock.children.find((child) => child && child.props && child.props.class === 'dock-verbs');
     assert.ok(row, `${name}: the dock has a button row`);
     assert.deepEqual(findNodes(row, isButton), findNodes(dock, isButton), `${name}: no button wraps apart from the row`);
   }
