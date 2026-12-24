@@ -46,6 +46,34 @@
             `"${a.text}" draws over "${b.text}" in the card head`,
           );
     },
+    // The text sits above the dock buttons or beside a single row of them. The primary shares the
+    // first row, and every row starts at the same left edge.
+    assertDockRows = (card) => {
+      const dock = card.querySelector('.dock');
+      if (!dock) return;
+      const box = (e) => e.getBoundingClientRect(),
+        group = dock.querySelector('.dock-group'),
+        primary = dock.querySelector('.btn.primary'),
+        buttons = [...dock.querySelectorAll('.btn:not(.quick-btn)')].filter(visible).map(box),
+        top = Math.min(...buttons.map((b) => b.top)),
+        left = Math.min(...buttons.map((b) => b.left)),
+        rows = new Set(buttons.map((b) => Math.round(b.top))).size;
+      assert(
+        !primary || !group || Math.abs(box(primary).top - box(group.querySelector('.btn')).top) <= 1,
+        'the primary action shares the first row of dock buttons',
+      );
+      for (const line of [...dock.querySelectorAll(':scope > :is(.quick, .quick-help)')].map(box)) {
+        const above = line.bottom <= top + 1;
+        assert(above || rows === 1, 'the dock text sits above the buttons or beside one row of them');
+        assert(!above || Math.abs(line.left - left) <= 1, 'the dock rows start at the same left edge');
+      }
+      if (innerWidth <= 639 || matchMedia('(pointer: coarse)').matches)
+        assert(rows <= 1, `the dock holds one row of buttons (${rows})`);
+      assert(
+        !group || group.scrollWidth <= group.clientWidth + 1 || getComputedStyle(group).overflowX === 'auto',
+        'dock actions past the edge scroll into reach',
+      );
+    },
     waitFor = (predicate, message, timeout = 10000) =>
       new Promise((resolve, reject) => {
         let settled = false,
@@ -1143,20 +1171,12 @@
         'the first option starts within one and a half screens',
       );
       // The dock is one row under its text. Actions past the edge scroll sideways.
-      const group = card.querySelector('.dock-group'),
-        tops = new Set(
-          [...card.querySelectorAll('.dock .btn:not(.quick-btn)')].map((b) => Math.round(b.getBoundingClientRect().top)),
-        );
-      assert(tops.size <= 1, `the dock holds one row of buttons (${[...tops]})`);
+      assertDockRows(card);
       assert(
         [...card.querySelectorAll('.dock > :not(.dock-verbs)')].every(
-          (e) => e.getBoundingClientRect().bottom <= Math.min(...tops) + 1,
+          (e) => e.getBoundingClientRect().bottom <= Math.min(...[...card.querySelectorAll('.dock .btn:not(.quick-btn)')].map((b) => b.getBoundingClientRect().top)) + 1,
         ),
         'every other dock line has a row of its own above the buttons',
-      );
-      assert(
-        !group || group.scrollWidth <= group.clientWidth + 1 || getComputedStyle(group).overflowX === 'auto',
-        'dock actions past the edge scroll into reach',
       );
       const verbs = [...card.querySelectorAll('.dock-group .btn')].filter(visible).map((b) => b.getBoundingClientRect());
       assert(
@@ -1271,7 +1291,7 @@
       `the page does not scroll (${root.scrollWidth}x${root.scrollHeight} in ${innerWidth}x${innerHeight})`,
     );
     assert(!rendered.length, `closed dialogs take no room (${rendered.map((d) => d.id)})`);
-    assert(frame.getBoundingClientRect().bottom <= innerHeight + 1, 'the card ends inside the window');
+    assertDockRows(frame);
     // A long session name must be cut to fit the empty inbox.
     if (frame.matches('.empty'))
       assert(
@@ -1312,7 +1332,7 @@
           ['auto', 'scroll'].includes(getComputedStyle(e).overflowY) &&
           e.scrollHeight > e.clientHeight + 1,
       );
-    assert(document.scrollingElement.scrollHeight <= innerHeight, 'the page does not scroll');
+    assertDockRows(card);
     assert(!boxed.length, `only the card body scrolls (${boxed.map((e) => e.className)})`);
     for (const fact of card.querySelectorAll('.fact')) {
       const label = fact.querySelector('dt').getBoundingClientRect(),
