@@ -1075,7 +1075,7 @@ textarea.field {
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
-  text-transform: capitalize;
+  white-space: nowrap;
 }
 .status {
   color: var(--fg);

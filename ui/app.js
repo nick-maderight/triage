@@ -2759,18 +2759,19 @@ const S = {
       if (S.peekFetching === token) S.peekFetching = 0;
     }
   }
+  const PEEK_HINTS = {
+    waiting: 'The pane is waiting for input.',
+    working: 'Sending steers the running turn.',
+    asking: 'A question is open. Your text goes to the agent as a message.',
+  };
   function setPeekState(state, detail = null) {
-    $('#peek-state').textContent = state;
-    $('#peek-state').dataset.state = state;
-    const waiting = state === 'waiting';
-    $('#peek-input').disabled = !waiting || S.peekSending;
-    $('#peek-send').disabled = !waiting || S.peekSending;
+    const label = $('#peek-state'),
+      changed = label.dataset.state !== state;
+    label.textContent = state;
+    label.dataset.state = state;
+    $('#peek-send').disabled = S.peekSending;
     $('#peek-send').setAttribute('aria-busy', String(S.peekSending));
-    $('#peek-hint').textContent =
-      detail ||
-      (waiting
-        ? 'The pane is waiting for input.'
-        : 'Sending unlocks when the pane is waiting for input.');
+    if (detail || changed) $('#peek-hint').textContent = detail || PEEK_HINTS[state] || '';
   }
   function openCompose() {
     openSheet(null, S.composeMode, S.composeTask);
@@ -3606,14 +3607,14 @@ const S = {
       pane = S.peekPane,
       token = S.peekToken,
       text = input.value;
-    if (!text.trim() || !pane || S.peekSending || $('#peek-state').dataset.state !== 'waiting')
-      return;
+    if (!text.trim() || !pane || S.peekSending) return;
     S.peekSending = true;
-    setPeekState('waiting');
+    $('#peek-send').disabled = true;
+    $('#peek-send').setAttribute('aria-busy', 'true');
     try {
       await api(`${paneApi(pane)}/send`, { text });
       if (token !== S.peekToken || pane !== S.peekPane || !$('#peek').open) return;
-      input.value = '';
+      if (input.value === text) input.value = '';
       const sent = 'Sent to the pane.';
       $('#peek-hint').textContent = sent;
       announce(sent);
@@ -3626,9 +3627,7 @@ const S = {
     } finally {
       if (token === S.peekToken && pane === S.peekPane && $('#peek').open) {
         S.peekSending = false;
-        const waiting = $('#peek-state').dataset.state === 'waiting';
-        $('#peek-input').disabled = !waiting;
-        $('#peek-send').disabled = !waiting;
+        $('#peek-send').disabled = false;
         $('#peek-send').setAttribute('aria-busy', 'false');
       }
     }
