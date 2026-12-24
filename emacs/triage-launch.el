@@ -80,8 +80,13 @@
   "Execution model selector for plan-into, or nil for Default.")
 
 (defvar-local triage-launch--executor-thinking nil
-  "Execution effort for plan-into, or nil for Default.")
+  "Executor thinking level for plan-into, or nil for Default.")
 
+(defvar-local triage-launch--start-request-id nil
+  "Request id reused while the launch body is unchanged.")
+
+(defvar-local triage-launch--start-request-body nil
+  "Body the stored request id was minted for.")
 (defvar-local triage-launch--cwd nil
   "Working directory of a session launch, or nil for the home directory.")
 
@@ -678,7 +683,7 @@ Return nil when DEFAULT is chosen."
 
 (cl-defun triage-start-session (prompt &key cwd session engine model thinking
                                       mode task note executor executor-thinking
-                                      image then else)
+                                      image request-id then else)
   "Start a session through the daemon and return its request process.
 PROMPT is the task.  CWD, SESSION, ENGINE, MODEL and THINKING set launch
 options.  A CWD under the home directory goes out as ~/..., which the daemon
@@ -693,27 +698,39 @@ THEN receives a successful response and ELSE receives status and message."
     (user-error "Invalid session mode: %S" mode))
   (when (and task (not (triage-launch--valid task triage-card-tasks)))
     (user-error "Invalid session task: %S" task))
-  (triage-api-request
-   'post "/v1/sessions"
-   :body (append
-          `((prompt . ,prompt)
-            (cwd . ,(triage-launch--or-null (and cwd (abbreviate-file-name cwd))))
-            (session . ,(triage-launch--or-null session))
-            (engine . ,(triage-launch--or-null engine))
-            (model . ,(triage-launch--or-null model))
-            (thinking . ,(triage-launch--or-null thinking))
-            (mode . ,(triage-launch--or-null mode)))
-          (when note
-            `((note . ,note)))
-          (when task
-            `((task . ,task)))
-          (when image
-            `((image . ,(triage-launch--image-json image))))
-          (when (equal (or mode (triage-launch--effective-mode)) "plan-into")
-            `((executor . ,(triage-launch--or-null executor))
-              (executor_thinking . ,(triage-launch--or-null executor-thinking)))))
-   :then then
-   :else else))
+  (let* ((key (list prompt cwd session engine model thinking mode task note
+                    executor executor-thinking image))
+         (rid (or request-id
+                  (if (equal key triage-launch--start-request-body)
+                      triage-launch--start-request-id
+                    (setq triage-launch--start-request-body key
+                          triage-launch--start-request-id
+                          (format "%d-%d" (truncate (* 1000 (float-time)))
+                                  (random 100000000)))))))
+    (triage-api-request
+     'post "/v1/sessions"
+     :body (append
+            `((prompt . ,prompt)
+              (cwd . ,(triage-launch--or-null (and cwd (abbreviate-file-name cwd))))
+              (session . ,(triage-launch--or-null session))
+              (engine . ,(triage-launch--or-null engine))
+              (model . ,(triage-launch--or-null model))
+              (thinking . ,(triage-launch--or-null thinking))
+              (mode . ,(triage-launch--or-null mode))
+              (note . ,(or note "")))
+            (when (equal (or mode (triage-launch--effective-mode)) "plan-into")
+              `((executor . ,(triage-launch--or-null executor))
+                (executor_thinking . ,(triage-launch--or-null executor-thinking))))
+            (when rid `((request_id . ,rid)))
+            (when task `((task . ,task)))
+            (when image `((image . ,(triage-launch--image-json image)))))
+     :then (lambda (response)
+             (when (equal rid triage-launch--start-request-id)
+               (setq triage-launch--start-request-id nil
+                     triage-launch--start-request-body nil))
+             (when then (funcall then response)))
+     :else (lambda (status message)
+             (when else (funcall else status message))))))
 
 (defun triage-launch--submit-session ()
   "Start the session that a New session or context Dispatch sheet describes.
@@ -750,6 +767,8 @@ ui/app.js."
      :executor-thinking triage-launch--executor-thinking
      :image triage-launch--image
      :then (lambda (response)
+             (setq triage-launch--start-request-id nil
+                   triage-launch--start-request-body nil)
              (when (buffer-live-p buffer)
                (kill-buffer buffer))
              (message "%s"

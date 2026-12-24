@@ -77,7 +77,7 @@ test('the session sheet takes the option keys of the Emacs launch sheet', () => 
 test('the status filter and close-finished keys are bound in both clients', () => {
   const inbox = emacs('triage-inbox.el');
   assert.match(inbox, /keymap-set map "F" #'triage-inbox-filter/);
-  assert.match(inbox, /keymap-set map "Z" #'triage-inbox-close-finished/);
+  assert.match(inbox, /"Z" "Close finished cards" triage-inbox-close-finished/);
   assert.match(app, /if \(key === 'F' && S\.cards\.length\)/);
   assert.match(app, /if \(key === 'Z'\) return run\(closeFinished\)/);
   assert.match(app, /Z: closeFinished/);

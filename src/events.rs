@@ -54,7 +54,7 @@ pub struct Source {
     pub target: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Star {
     #[serde(default)]
     pub situation: String,
@@ -105,7 +105,7 @@ pub enum Needs {
     TextOrNote,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct CardOption {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,10 +167,12 @@ pub struct Card {
     /// reads it back from history. Dispatch launches a session from it like any other finding.
     #[serde(default, skip_serializing_if = "is_false")]
     pub record_only: bool,
+    /// Pending verification items for a completed report. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
 }
-
 /// One question of a card that asks several, or that asks one multi-select question.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct CardQuestion {
     pub label: String,
     pub question: String,

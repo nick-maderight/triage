@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 use std::time::Duration;
 
-type HistoryPage = (Vec<(Card, Swipe)>, Option<i64>, Option<Vec<Activity>>);
+type HistoryPage = (Vec<(Card, Swipe)>, Option<i64>, Option<i64>, Option<Vec<Activity>>);
 
 /// Handled swipes in one UTC hour with one outcome.
 #[derive(Serialize)]
@@ -485,8 +485,8 @@ impl Db {
                  SELECT MAX(rowid) FROM events
                  WHERE type = ?1 AND card_id = open.card_id
              )
-             WHERE cards.type IN (?2, ?3, ?4, ?5)
                AND json_extract(swipes.data, '$.action') = 'later'
+               AND COALESCE(json_extract(swipes.data, '$.reason'), '') != 'grace'
                AND json_extract(swipes.data, '$.until_ms') > ?6
              ORDER BY cards.rowid",
         )?;
@@ -656,11 +656,11 @@ impl Db {
         lock
     }
 
-    fn history_on(conn: &Connection, limit: usize, source: Option<&str>) -> Result<Vec<(Card, Swipe)>> {
+    fn history_on(conn: &Connection, limit: usize, source: Option<&str>, before: Option<i64>) -> Result<Vec<(i64, Card, Swipe)>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let records = {
             let mut stmt = conn.prepare(
-                "SELECT c.data, s.data
+                "SELECT s.rowid, c.data, s.data
                  FROM events AS s
                  JOIN events AS c ON c.id = 'card:' || s.card_id
                  WHERE s.type = ?1
@@ -669,7 +669,9 @@ impl Db {
                        SELECT MAX(newer.rowid) FROM events AS newer
                        WHERE newer.type = ?1 AND newer.card_id = s.card_id
                    )
+                   AND (?8 IS NULL OR s.rowid < ?8)
                    AND (?7 IS NULL OR json_extract(c.data, '$.source.uri') = ?7)
+                   AND COALESCE(json_extract(s.data, '$.reason'), '') != 'grace'
                  ORDER BY s.rowid DESC LIMIT ?6",
             )?;
             stmt.query_map(
@@ -681,14 +683,15 @@ impl Db {
                     crate::events::T_CARD_PLAN,
                     limit,
                     source,
+                    before,
                 ],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?
         };
         records
             .into_iter()
-            .map(|(card, swipe)| Ok((from_json(card)?, from_json(swipe)?)))
+            .map(|(rowid, card, swipe)| Ok((rowid, from_json(card)?, from_json(swipe)?)))
             .collect()
     }
 
@@ -707,6 +710,7 @@ impl Db {
                    SELECT MAX(newer.rowid) FROM events AS newer
                    WHERE newer.type = ?1 AND newer.card_id = s.card_id
                )
+               AND COALESCE(json_extract(s.data, '$.reason'), '') NOT IN ('grace', 'resumed before shown', 'reminder')
                AND s.ts_ms >= ?6 AND s.ts_ms < ?7",
             params![
                 crate::events::T_SWIPE,
@@ -749,6 +753,7 @@ impl Db {
                    WHERE newer.type = ?1 AND newer.card_id = s.card_id
                )
                AND s.ts_ms >= ?6
+               AND COALESCE(json_extract(s.data, '$.reason'), '') NOT IN ('grace', 'resumed before shown', 'reminder')
              GROUP BY hour_ms, outcome
              ORDER BY hour_ms, outcome",
         )?;
@@ -770,12 +775,15 @@ impl Db {
         &self,
         limit: usize,
         source: Option<&str>,
+        before: Option<i64>,
         count_range: Option<(i64, i64)>,
         activity_start: Option<i64>,
     ) -> Result<HistoryPage> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        let cards = Self::history_on(&tx, limit, source)?;
+        let rows = Self::history_on(&tx, limit, source, before)?;
+        let next_before = if rows.len() == limit { rows.last().map(|(rowid, _, _)| *rowid) } else { None };
+        let cards: Vec<(Card, Swipe)> = rows.into_iter().map(|(_, card, swipe)| (card, swipe)).collect();
         let count = count_range
             .map(|(start, end)| Self::history_count_between_on(&tx, start, end))
             .transpose()?;
@@ -783,7 +791,7 @@ impl Db {
             .map(|start| Self::activity_since_on(&tx, start))
             .transpose()?;
         tx.commit()?;
-        Ok((cards, count, activity))
+        Ok((cards, count, next_before, activity))
     }
 
     pub(crate) fn unresolved_cards_for_pane(&self, pane: &str) -> Result<Vec<Card>> {

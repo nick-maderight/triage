@@ -121,6 +121,7 @@ fn stalled_card(sid: &str, cwd: &str, entry_id: &str, headline: &str, detail: &s
         engine: Some("ompsdk".to_owned()),
         status: Some(CardStatus::Incomplete),
         record_only: false,
+        checks: Vec::new(),
     }
 }
 

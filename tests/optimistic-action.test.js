@@ -42,6 +42,7 @@ function harness({ cards, inflight = [], api = async () => ({}), idx = 0, clock 
       byPriority: () => 0,
       titleOf: (c) => c.title,
       toast: (message, error = false) => calls.toasts.push({ message, error }),
+      choiceOf: (c) => c.kind === 'info' && (c.options?.length ?? 0) >= 2,
       announce: (message) => calls.announcements.push(message),
       refresh: () => {
         calls.refreshes++;

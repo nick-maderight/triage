@@ -370,7 +370,10 @@ test('Clear turns the card sheet back into a plain new session', async () => {
   ui.elements['#compose-prompt'].value = 'Start something new';
   const sent = await ui.launch();
   assert.equal(sent.url, '/v1/sessions');
-  assert.deepEqual(plain(sent.body), {
+  const body = plain(sent.body);
+  assert.match(body.request_id, /^[a-z0-9]+$/, 'a retried Start reuses one request id');
+  delete body.request_id;
+  assert.deepEqual(body, {
     prompt: 'Start something new',
     cwd: null,
     session: null,
@@ -435,7 +438,10 @@ test('a plain session sends its mode and task with no note', async () => {
   const act = sheet([report]);
   act.context.openSheet(null, 'goal', 'act');
   act.type('Wire the retry');
-  assert.deepEqual(plain((await act.launch()).body), {
+  const actBody = plain((await act.launch()).body);
+  assert.match(actBody.request_id, /^[a-z0-9]+$/, 'a retried Start reuses one request id');
+  delete actBody.request_id;
+  assert.deepEqual(actBody, {
     prompt: 'Wire the retry',
     cwd: null,
     session: null,

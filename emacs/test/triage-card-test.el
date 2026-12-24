@@ -327,5 +327,24 @@
                     "low" "medium" "high" "xhigh" "max"))
                  '(?d ?a ?o ?m ?l ?M ?h ?x ?A))))
 
+(ert-deftest triage-card-test-list-keys-and-choice-p ()
+  "Priority 5 groups by source, findings by source and title, choice cards by options."
+  (let ((p5 '((kind . "info") (priority . 5) (source . ((uri . "u://x")))))
+        (finding '((kind . "finding") (title . "T") (source . ((uri . "u://x")))))
+        (record '((kind . "finding") (record_only . t) (title . "T")
+                  (source . ((uri . "u://x")))))
+        (plain '((kind . "info") (priority . 3) (source . ((uri . "u://x")))))
+        (choice '((kind . "info") (title . "Allow?")
+                  (options . (((label . "Allow once")) ((label . "Reject"))))))
+        (single '((kind . "info") (options . (((label . "Only")))))))
+    (should (equal (triage-card-list-key p5) "u://x"))
+    (should (equal (triage-card-list-key finding) '(finding "u://x" . "T")))
+    (should-not (triage-card-list-key record))
+    (should-not (triage-card-list-key plain))
+    (should (triage-card-choice-p choice))
+    (should-not (triage-card-choice-p single))
+    (should (equal (triage-card-result-message choice "answer" '((option . 0)))
+                   "Sent Allow once · Allow?"))))
+
 (provide 'triage-card-test)
 ;;; triage-card-test.el ends here

@@ -347,6 +347,8 @@ struct HistoryQuery {
     activity_start_ms: Option<i64>,
     #[serde(default)]
     source: Option<String>,
+    #[serde(default)]
+    before: Option<i64>,
 }
 
 const MAX_HISTORY_LIMIT: usize = 500;
@@ -421,10 +423,13 @@ async fn ingest(
         // Record-only findings are never folded; the producer dedupes them through its event ids.
         let fold_target = card.as_ref().filter(|card| card.kind == crate::events::Kind::Finding && !card.record_only)
             .and_then(|card| db.db.queue(crate::events::now_ms()).ok()?.into_iter().find(|queued| {
-                queued.kind == crate::events::Kind::Finding && !queued.record_only
-                    && queued.id != card.id
+                    queued.kind == crate::events::Kind::Finding && !queued.record_only
                     && queued.source.uri == card.source.uri
                     && queued.title == card.title
+                    && queued.star == card.star
+                    && queued.options == card.options
+                    && queued.refs == card.refs
+                    && queued.questions == card.questions
             }));
         let stored = db.db.insert_event(&event, card.as_ref())?;
         if stored && let Some(target) = &fold_target {
@@ -900,8 +905,9 @@ struct SessionRequest {
     executor_thinking: Option<String>,
     #[serde(default)]
     image: Option<ImageRequest>,
+    #[serde(default)]
+    request_id: Option<String>,
 }
-
 /// A model entry for the shared pickers, named by its omp selector. A role whose model names a
 /// thinking level carries it as `level`, so a sheet can name the level a launch runs at.
 #[derive(Clone, serde::Serialize)]
@@ -1578,13 +1584,14 @@ async fn history(
         state.db.history_with_count_between(
             query.limit.min(MAX_HISTORY_LIMIT),
             query.source.as_deref().filter(|source| !source.is_empty()),
+            query.before,
             query.today_start_ms.zip(query.today_end_ms),
             query.activity_start_ms,
         )
     })
     .await;
     match result {
-        Ok(Ok((cards, today_count, activity))) => {
+        Ok(Ok((cards, today_count, next_before, activity))) => {
             let cards: Vec<_> = cards
                 .into_iter()
                 // The history list shows a title, a source and an option label; bodies stay here.
@@ -1604,6 +1611,11 @@ async fn history(
             }
             if let Some(activity) = activity {
                 response.insert("activity".into(), serde_json::json!(activity));
+            }
+            if let Some(next_before) = next_before {
+                response.insert("next_before".into(), serde_json::json!(next_before));
+            } else {
+                response.insert("next_before".into(), serde_json::Value::Null);
             }
             axum::Json(response).into_response()
         }
@@ -1904,6 +1916,7 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
             Kind::Finding => crate::events::CardStatus::Waiting,
             _ => crate::events::CardStatus::Notice,
         }),
+        checks: Vec::new(),
     })
 }
 

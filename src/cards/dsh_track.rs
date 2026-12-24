@@ -9,6 +9,9 @@ use crate::db::Db;
 use crate::events::Card;
 use std::time::{Duration, Instant};
 
+/// The run-key prefix of a follow-up turn's record. It names the card the turn answers.
+const FOLLOWUP_PREFIX: &str = "followup:";
+
 /// The line a planner's finished plan ends with. Dsh maps an aborted turn to `end_turn`, and the
 /// marker is the only proof a plan finished.
 pub const PLAN_MARKER: &str = "TRIAGE_PLAN_READY";
@@ -301,6 +304,7 @@ fn ask_permission(db: &Db, permission: &Permission, alive: impl Fn() -> bool) ->
         // The card names no engine. The clients then offer no next prompt to a session that is mid-turn.
         engine: None,
         status: None,
+        checks: Vec::new(),
     };
     if db.insert_card(&card).is_err() {
         return None;
@@ -317,6 +321,25 @@ fn ask_permission(db: &Db, permission: &Permission, alive: impl Fn() -> bool) ->
             Err(_) => return None,
         }
         std::thread::sleep(Duration::from_millis(200));
+    }
+    // Expired or child gone without an answer. The card then closes with the expiry swipe.
+    let answer_lock = db.answer_lock(&card.id);
+    let _guard = answer_lock.lock().unwrap();
+    let Ok(Some((_, swipe))) = db.card(&card.id) else {
+        return None;
+    };
+    if swipe.is_none() {
+        let _ = db.swipe(&crate::events::Swipe {
+            card: card.id.clone(),
+            action: "done".to_owned(),
+            option: None,
+            text: None,
+            note: None,
+            draft: None,
+            until_ms: None,
+            reason: Some("permission request expired".to_owned()),
+            at_ms: crate::events::now_ms(),
+        });
     }
     None
 }
@@ -480,6 +503,14 @@ impl Store {
         disk.write(db_path)
     }
 
+    /// Remove the record of one run. A follow-up turn uses it once its card is stored or never started.
+    pub fn remove_run(db_path: &std::path::Path, run: &str) -> Result<(), String> {
+        let _held = locked();
+        let mut disk = Self::read(db_path)?;
+        disk.sessions.retain(|known| known.run != run);
+        disk.write(db_path)
+    }
+
     fn write(&self, db_path: &std::path::Path) -> Result<(), String> {
         let path = Self::path_for(db_path);
         let text = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
@@ -517,7 +548,10 @@ impl Store {
     pub fn recover(&mut self) -> Vec<Session> {
         let mut cut = Vec::new();
         for session in &mut self.sessions {
-            if session.delivery == Some(Delivery::Sent) || session.awaits_handoff() {
+            if session.run.starts_with(FOLLOWUP_PREFIX) {
+                // A follow-up never resumes. Its card either posts now or repeats at this start.
+                cut.push(session.clone());
+            } else if session.delivery == Some(Delivery::Sent) || session.awaits_handoff() {
                 session.delivery = Some(Delivery::Interrupted);
                 session.stop_reason = Some("interrupted".to_owned());
                 cut.push(session.clone());
@@ -535,6 +569,7 @@ pub fn recover(db_path: &std::path::Path, dsh_bin: &std::path::Path, route_dir: 
     let mut store = Store::load(db_path)?;
     let cut = store.recover();
     let marked = cut.len();
+    let (followups, cut): (Vec<Session>, Vec<Session>) = cut.into_iter().partition(|session| session.run.starts_with(FOLLOWUP_PREFIX));
     let (resume, post): (Vec<Session>, Vec<Session>) = cut.into_iter().partition(|session| route_dir.is_some() && session.resumable());
     for session in &resume {
         store.entry(&session.run).resumes += 1;
@@ -559,7 +594,28 @@ pub fn recover(db_path: &std::path::Path, dsh_bin: &std::path::Path, route_dir: 
             Some("Stopped when the daemon restarted during this turn."),
         );
     }
+    for session in &followups {
+        post_followup(db_path, session);
+    }
     Ok(marked)
+}
+
+/// Post the card a follow-up turn lost to a restart. It keeps the original card's star and owed
+/// state, and its record goes once the card is stored, so a failed post repeats at the next start.
+fn post_followup(db_path: &std::path::Path, session: &Session) {
+    let Ok(db) = Db::open(db_path) else {
+        return;
+    };
+    let card_id = session.run.trim_start_matches(FOLLOWUP_PREFIX);
+    let (star, owed) = match db.card(card_id) {
+        Ok(Some((card, _))) => (card.star.clone(), card.status == Some(crate::events::CardStatus::NoFinalReport)),
+        _ => (super::Star::default(), false),
+    };
+    let cwd = std::path::Path::new(&session.cwd);
+    let stopped = "Stopped when the daemon restarted during this turn.";
+    if publish(&db, session.sid.as_deref(), cwd, star, "", false, owed, Some(stopped)) {
+        let _ = Store::remove_run(db_path, &session.run);
+    }
 }
 
 #[cfg(test)]
@@ -1102,7 +1158,7 @@ pub fn prompt(
     route_dir: &std::path::Path,
     cwd: &std::path::Path,
     text: &str,
-) -> Result<(), String> {
+) -> bool {
     let mode = Phase::Executor.permission_mode(Task::Act);
     let env = [("DSH_PERMISSION_MODE".to_owned(), mode.to_owned())];
     let overlay = route_dir.join(OVERLAY);
@@ -1124,8 +1180,7 @@ pub fn prompt(
     };
     // The reply keeps the trail of the card it answers. It owes a report only while that card lacks one.
     let owed = card.status == Some(crate::events::CardStatus::NoFinalReport);
-    publish(db, Some(sid), cwd, card.star.clone(), reply, false, owed, stopped.as_deref());
-    sent.map(|_| ())
+    publish(db, Some(sid), cwd, card.star.clone(), reply, false, owed, stopped.as_deref())
 }
 
 /// Why a turn ended early, or None for a turn that ended on its own.
@@ -1147,7 +1202,7 @@ fn publish(
     investigation: bool,
     owed: bool,
     stopped: Option<&str>,
-) {
+) -> bool {
     let reply = reply.replace(GOAL_MARKER, "");
     let text = match (reply.trim(), stopped) {
         ("", None) => "The session ended its turn with no reply.".to_owned(),
@@ -1172,8 +1227,12 @@ fn publish(
     let id = format!("done:dsh:{}:{}", sid.unwrap_or("launch"), crate::events::now_ms());
     let mut card = super::turn_card(id, source, Vec::new(), star, turn);
     card.engine = Some("dsh".to_owned());
-    if let Err(error) = db.insert_card(&card) {
-        eprintln!("triage: dsh: could not post {}: {error}", card.id);
+    match db.insert_card(&card) {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("triage: dsh: could not post {}: {error}", card.id);
+            false
+        }
     }
 }
 
@@ -1188,7 +1247,9 @@ fn publish_run(
     stopped: Option<&str>,
 ) {
     match Db::open(db_path) {
-        Ok(db) => publish(&db, sid, cwd, super::trail(&db, run, 0).0, reply, investigation, true, stopped),
+        Ok(db) => {
+            publish(&db, sid, cwd, super::trail(&db, run, 0).0, reply, investigation, true, stopped);
+        }
         Err(error) => eprintln!("triage: dsh: could not post the card of {run}: {error}"),
     }
 }
@@ -2047,6 +2108,7 @@ done
             report_due: false,
             engine: Some("dsh".to_owned()),
             status: None,
+            checks: Vec::new(),
         }
     }
 
@@ -2268,7 +2330,7 @@ done"#,
         let card = dsh_card(&dir, "sid-perm");
         db.insert_card(&card).unwrap();
         answer_when_shown(db_path.clone(), 0);
-        prompt(&db, &card, "sid-perm", &bin, &dir, &dir, "write it").unwrap();
+        assert!(prompt(&db, &card, "sid-perm", &bin, &dir, &dir, "write it"));
         let answer = std::fs::read_to_string(dir.join("answers.log")).unwrap();
         assert!(answer.contains("allow-once"), "no grant was sent: {answer}");
     }
@@ -2284,7 +2346,7 @@ done"#,
         let card = dsh_card(&dir, "sid-perm");
         db.insert_card(&card).unwrap();
         answer_when_shown(db_path.clone(), 1);
-        prompt(&db, &card, "sid-perm", &bin, &dir, &dir, "write it").unwrap();
+        assert!(prompt(&db, &card, "sid-perm", &bin, &dir, &dir, "write it"));
         let answer = std::fs::read_to_string(dir.join("answers.log")).unwrap();
         assert!(answer.contains("reject-once"), "no rejection was sent: {answer}");
     }
@@ -2299,7 +2361,7 @@ done"#,
         overlays(&dir);
         let card = dsh_card(&dir, "sid-perm");
         db.insert_card(&card).unwrap();
-        prompt(&db, &card, "sid-perm", &bin, &dir, &dir, "write it").unwrap();
+        assert!(prompt(&db, &card, "sid-perm", &bin, &dir, &dir, "write it"));
         let answer = std::fs::read_to_string(dir.join("answers.log")).unwrap();
         assert!(answer.contains("reject-once"), "no rejection was sent: {answer}");
         let shown = db.queue(crate::events::now_ms()).unwrap();

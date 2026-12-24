@@ -19,7 +19,7 @@ function queueHarness({ cards, shownId, idx = 0, pending = null }) {
       version: 0,
       idx,
       shownId,
-      drafts: new Map(cards.map((card) => [card.id, { note: card.id, other: '', open: false }])),
+      drafts: new Map(cards.map((card) => [card.id, { note: '', other: '', open: false }])),
       pending,
       initialized: true,
       history: { loaded: true, error: null },
@@ -38,6 +38,8 @@ function queueHarness({ cards, shownId, idx = 0, pending = null }) {
     titleOf: (card) => card.title,
     toast: (message, error = false) => toasts.push({ message, error }),
     $: () => ({ classList: { add: (name) => leaves.push(name) } }),
+    announce: () => {},
+    document: { activeElement: null },
     render: (_view, result = null) => {
       renders.push(result);
       state.shownId = state.cards[state.idx]?.id || null;
@@ -51,7 +53,7 @@ function queueHarness({ cards, shownId, idx = 0, pending = null }) {
       return timers.length;
     },
   });
-  vm.runInContext(`${functionSource('applyQueue')}\nglobalThis.applyQueue = applyQueue;`, context);
+  vm.runInContext(`${functionSource('unsent')}\n${functionSource('applyQueue')}\nglobalThis.applyQueue = applyQueue;`, context);
   return { state, context, toasts, renders, leaves, timers };
 }
 
@@ -110,4 +112,20 @@ test('pick ignores input during the remote swap guard', () => {
   vm.runInContext(`${functionSource('actionBlocked')}\n${functionSource('pick')}\nglobalThis.pick = pick;`, context);
   context.pick(card, 0);
   assert.equal(actions, 0);
+});
+
+test('a card handled elsewhere with unsent text stays until the user moves on', () => {
+  const current = { id: 'current', title: 'Current card' },
+    next = { id: 'next', title: 'Next card' },
+    harness = queueHarness({ cards: [current, next], shownId: current.id });
+  harness.state.drafts.get('current').other = 'half a reply';
+
+  harness.context.applyQueue({ cards: [next], version: 1 });
+
+  assert.equal(harness.state.stale, 'current');
+  assert.deepEqual(
+    harness.state.cards.map((c) => c.id),
+    ['current', 'next'],
+  );
+  assert.equal(harness.state.drafts.get('current').other, 'half a reply');
 });

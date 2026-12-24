@@ -49,6 +49,8 @@ function cardContext(state = {}, stubs = {}, functions = ['cardView']) {
     queueLine: () => null,
     titleRow: (item) => [node('h2', { id: 'card-title' }, item.title)],
     facts: () => null,
+    listPanel: () => null,
+    remindRows: () => null,
     optionsView: (item) => (item.options || []).map((option) => node('button', 'option', option.label)),
     noteRow: () => null,
     dock: () => null,

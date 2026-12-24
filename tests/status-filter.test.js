@@ -158,36 +158,30 @@ test('a filter on a status no card has deals every card', () => {
   assert.deepEqual(ids(state.hidden), []);
 });
 
-test('closeFinished acknowledges a Reading list card and closes a finished report', async () => {
+test('closeFinished closes a finished report and leaves a Reading list card for its panel', async () => {
   const harness = queueHarness({
-    cards: [info('rl', { priority: 5 }), report('r1', 'Plan into + Fix: a')],
+    cards: [info('rl', { priority: 5, source: { uri: 'upwork://list' } }), report('r1', 'Plan into + Fix: a')],
   });
 
   await harness.close();
 
   assert.deepEqual(
     harness.requests.map(([id, request]) => [id, request.path, JSON.stringify(request.body)]),
-    [
-      ['rl', '/v1/cards/rl/answer', '{"option":null,"text":null}'],
-      ['r1', '/v1/cards/r1/close', '{}'],
-    ],
+    [['r1', '/v1/cards/r1/close', '{}']],
   );
-  assert.deepEqual(ids(harness.state.cards), []);
+  assert.deepEqual(ids(harness.state.cards), ['rl']);
 });
 
-test('closeFinished leaves a finished card the filter holds back', async () => {
+test('closeFinished leaves a finished card the filter holds back and sends nothing for a Reading list card', async () => {
   const harness = queueHarness();
   harness.update([info('rl', { priority: 5 }), report('r1', 'Plan into + Fix: a')]);
   harness.filter('Notice');
 
   await harness.close();
 
-  assert.deepEqual(
-    harness.requests.map(([id]) => id),
-    ['rl'],
-  );
-  assert.deepEqual(ids(harness.state.cards), ['r1']);
-  assert.deepEqual(ids(harness.state.hidden), []);
+  assert.deepEqual(harness.requests, []);
+  assert.deepEqual(ids(harness.state.cards), ['rl']);
+  assert.deepEqual(ids(harness.state.hidden), ['r1']);
 });
 
 test('a finished report is not finished while its session asks a question', () => {
