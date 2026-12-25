@@ -278,7 +278,7 @@ const S = {
       key: 'M',
       label: 'Remind me',
       offered: (c) => Boolean(c.checks?.length),
-      run: () => $('.remind button')?.focus({ preventScroll: true }),
+      run: () => $('.remind button')?.focus(),
     },
     skip: { key: 's', label: 'Skip', run: (c) => act(c, 'skip', {}, 'skip') },
     context: { key: 't', label: 'Context', offered: recappable, run: (c) => openContext(c.id) },
@@ -648,6 +648,7 @@ const S = {
     line.replaceWith(queueLine(c));
     const target = focused && document.getElementById(focused);
     if (target && !target.disabled) target.focus({ preventScroll: true });
+    updateList(c);
   }
   // A queue from a newer shell means the daemon serves code this page does not run.
   function reloadIfStale(q) {
@@ -1617,7 +1618,7 @@ const S = {
       );
     return el(
       'li',
-      'other-expanded',
+      null,
       h(
         'form',
         {
@@ -1794,6 +1795,7 @@ const S = {
         prose(star.action),
         optionsView(c),
         noteRow(c),
+        remindRows(c),
       ),
       split = c.kind !== 'info' && evidence.length > 0;
     return h(
@@ -1810,7 +1812,6 @@ const S = {
       },
       listPanel(c),
       el('header', 'card-head', queueLine(c), ...titleRow(c), facts(c)),
-      remindRows(c),
       el(
         'div',
         split ? 'card-scroll split' : 'card-scroll',
@@ -1910,7 +1911,7 @@ const S = {
   function answeredLinkView() {
     return el(
       'section',
-      'empty answered-link',
+      'empty',
       h('p', { class: 'empty-lead', role: 'status' }, 'This request was already answered.'),
       h('button', { type: 'button', class: 'btn', onclick: showInbox }, 'Show the inbox'),
     );
@@ -1919,7 +1920,7 @@ const S = {
   function deferredLinkView() {
     return el(
       'section',
-      'empty answered-link',
+      'empty',
       h(
         'p',
         { class: 'empty-lead', role: 'status' },
@@ -3796,7 +3797,7 @@ const S = {
     if (S.pending || !cards.length) return;
     await ackCards(cards);
   }
-  // Shows the shown card's list above it. Each row shows one member, and the current row is marked.
+  // Shows the shown card's list above it, closed to one line. Each row shows one member, and the current row is marked.
   function listPanel(c) {
     const members = listMembers(c);
     if (members.length < 2) return null;
@@ -3804,29 +3805,54 @@ const S = {
       rowText = (x) => (p5 ? x.title : (x.star?.situation || x.title).split(/\r?\n/)[0]);
     return h(
       'section',
-      { class: 'list-panel', 'aria-label': `${members.length} in this list` },
-      el('p', 'list-head', `${members.length} in this list · ${c.source?.label || ''}`),
-      el(
-        'div',
-        'list-rows',
-        members.map((x) =>
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'list-row',
-              'aria-current': x.id === c.id ? 'true' : null,
-              onclick: () => {
-                S.idx = S.cards.indexOf(x);
-                render();
+      { class: 'list-panel', 'aria-label': 'Cards in this list', 'data-cards': members.map((x) => x.id).join(' ') },
+      h(
+        'details',
+        { ontoggle: (e) => e.target.open && $('[aria-current]', e.target)?.scrollIntoView({ block: 'nearest' }) },
+        el('summary', null, `${members.length} in this list · ${c.source?.label || ''}`),
+        el(
+          'div',
+          'list-rows',
+          members.map((x) =>
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'list-row',
+                'aria-current': x.id === c.id ? 'true' : null,
+                onclick: () => {
+                  // Every queue update replaces the card objects. The id still finds the card.
+                  S.idx = S.cards.findIndex((m) => m.id === x.id);
+                  render();
+                },
               },
-            },
-            rowText(x),
+              rowText(x),
+            ),
           ),
         ),
       ),
-      p5 && h('button', { type: 'button', class: 'btn', onclick: () => acknowledgeAll() }, `Acknowledge all ${members.length}`),
+      p5 &&
+        h(
+          'button',
+          { type: 'button', class: 'btn', 'aria-keyshortcuts': 'G', onclick: () => acknowledgeAll() },
+          `Acknowledge all ${members.length}`,
+          h('kbd', { class: 'hint', 'aria-hidden': 'true' }, 'G'),
+        ),
     );
+  }
+  // The list follows the queue. An open list stays open where it was scrolled.
+  function updateList(c) {
+    const old = $('.list-panel'),
+      next = listPanel(c);
+    if (old?.dataset.cards === next?.dataset.cards) return;
+    if (old && next) {
+      old.dataset.cards = next.dataset.cards;
+      for (const part of ['summary', '.list-rows', '.btn']) $(part, old)?.replaceChildren(...$(part, next).childNodes);
+    } else if (old) old.remove();
+    else $('.card').prepend(next);
+  }
+  function closeList() {
+    $('.list-panel details[open]')?.removeAttribute('open');
   }
   // The cards leave the deck at once. The daemon then closes them one at a time.
   async function closeFinished() {
@@ -3945,6 +3971,11 @@ const S = {
         closeCounts();
         $('#count-toggle')?.focus({ preventScroll: true });
       });
+    if (key === 'Escape' && $('.list-panel details[open]'))
+      return run(() => {
+        closeList();
+        $('.list-panel summary').focus({ preventScroll: true });
+      });
     if (key === '?') return run(() => showDialog($('#keys')));
     if (key === 'h') return run(openHistory);
     if (key === 'i') return run(openWorking);
@@ -3970,12 +4001,7 @@ const S = {
     if (/^[1-9]$/.test(key)) return run(() => pick(c, Number(key) - 1));
     if (t.closest?.('.report-wrap .body') && ['ArrowUp', 'ArrowDown'].includes(key)) return;
     if (key === 'Enter') {
-      if (!t.closest?.('button,a,select')) run(() => primary(c));
-      return;
-    }
-    if (key === 'M' && c.checks?.length) {
-      e.preventDefault();
-      $('.remind button')?.focus({ preventScroll: true });
+      if (!t.closest?.('button,a,select,summary')) run(() => primary(c));
       return;
     }
     if (key === 'G' && Number(c.priority) === 5 && listMembers(c).length > 1)
@@ -4000,6 +4026,7 @@ const S = {
   });
   document.addEventListener('click', (e) => {
     if (S.countsExpanded && !e.target.closest?.('#counts, #count-toggle, #picker')) closeCounts();
+    if (!e.target.closest?.('.list-panel')) closeList();
     if (e.target.closest?.('[data-retry]')) return retryNow();
     const close = e.target.closest?.('[data-close]');
     if (close) {
@@ -4015,6 +4042,7 @@ const S = {
   });
   document.addEventListener('focusin', (e) => {
     if (S.countsExpanded && !e.target.closest?.('#count-toggle, #counts, #picker')) closeCounts();
+    if (!e.target.closest?.('.list-panel')) closeList();
   });
   // Closing the sheet that holds the field being dictated stops listening and drops the words.
   document.addEventListener(
