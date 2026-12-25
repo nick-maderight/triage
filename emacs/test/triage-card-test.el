@@ -281,7 +281,9 @@
                    "Later 1 hour · T"))
     (should (equal (triage-card-result-message
                     info "answer" '((option . :null) (text . :null) (note . :null)))
-                   "Acknowledged · T"))))
+                   "Acknowledged · T"))
+    (should (equal (triage-card-result-message info "next-prompt" nil)
+                   "Sent next prompt · T"))))
 
 (ert-deftest triage-card-test-sort-priority-then-created ()
   "Cards sort by priority, then by created time."
