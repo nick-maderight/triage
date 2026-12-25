@@ -272,6 +272,7 @@ test('an action announces the same result on every kind of card', () => {
     assert.equal(said('skip'), 'Skipped · Title', kind);
     assert.equal(said('later', { minutes: 60 }), 'Later 1 hour · Title', kind);
     assert.equal(said('close'), 'Closed · Title', kind);
+    assert.equal(said('next-prompt', { text: 'go' }), 'Sent next prompt · Title', kind);
     assert.equal(said('dispatch', { mode: 'goal', task: 'investigate' }), 'Investigating · Title', kind);
     assert.equal(said('dispatch', { mode: 'goal', task: 'fix' }), 'Fixing · Title', kind);
     assert.equal(said('dispatch', { mode: 'goal', task: 'act' }), 'Acting · Title', kind);

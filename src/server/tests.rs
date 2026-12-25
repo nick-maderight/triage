@@ -4269,3 +4269,30 @@ fn other_engines_keep_their_own_model_selectors() {
     super::apply_launch_choices(&mut launch, Some("omp"), Some("bedrock-mantle/openai.gpt-6-luna"), None).unwrap();
     assert_eq!(launch.model.as_deref(), Some("bedrock-mantle/openai.gpt-6-luna"));
 }
+
+#[tokio::test]
+async fn a_write_whose_client_leaves_still_finishes_and_tells_every_client() {
+    use tokio::io::AsyncWriteExt;
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    let card = card_from_event(&event(crate::events::T_INFO, "urn:test:gone", serde_json::json!({"title": "Gone"}))).unwrap();
+    db.insert_card(&card).unwrap();
+    let state = state(db, None);
+    let mut updates = state.bus.subscribe();
+    let (gate, mut arrived) = prewrite_gate(&card.id);
+    let (address, server) = start_http_server_with_prewrite_gate(state.clone(), gate.clone()).await;
+    let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+    let request = format!("POST /v1/cards/{}/skip HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n", card.id);
+    client.write_all(request.as_bytes()).await.unwrap();
+    arrived.recv().await.unwrap();
+    drop(client);
+    // Lets the server see the closed socket before the write goes on.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    gate.release(1);
+    tokio::time::timeout(std::time::Duration::from_secs(5), updates.recv())
+        .await
+        .expect("no queue update reached the other clients")
+        .unwrap();
+    assert!(state.db.queue(crate::events::now_ms()).unwrap().is_empty());
+    server.abort();
+}
+
