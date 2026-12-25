@@ -1657,6 +1657,41 @@
     return { scenario: 'in-flight', passed: true };
   };
 
+  // Stubs a running recap and then a finished one with long names, on a queue whose shown card names a transcript.
+  const checkContext = async () => {
+    const real = window.fetch,
+      sheet = document.querySelector('#context'),
+      body = document.querySelector('#context-body'),
+      long = `/home/u/${'long-name'.repeat(40)}.jsonl`,
+      facts = `## Facts\n- Session: ${long}\n\n### Failed calls\n\n- 2 × bash: \`${long}\`\n`,
+      views = [
+        { running: true, body: facts, error: null },
+        { running: false, body: `## Recap\n### Goal\n- Ship it.\n\n## Harness findings\n- **Slow gate**: ${long}\n\n${facts}`, error: null },
+      ],
+      asked = [];
+    await waitFor(() => document.querySelector('.dock [aria-keyshortcuts="t"]'), 'the shown card names an omp transcript');
+    window.fetch = (url, opts) => {
+      if (!/\/v1\/cards\/.+\/context$/.test(String(url))) return real(url, opts);
+      asked.push(opts?.method || 'GET');
+      return Promise.resolve(new Response(JSON.stringify(views[Math.min(asked.length, 2) - 1]), { headers: { 'content-type': 'application/json' } }));
+    };
+    try {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', bubbles: true }));
+      await waitFor(() => sheet.open && body.textContent.includes('Facts'), 'the facts show first');
+      assert(!body.textContent.includes('Recap'), 'the recap is still being written');
+      await waitFor(() => body.textContent.includes('Harness findings'), 'the recap follows');
+      assert(asked.join(' ') === 'POST GET', `one POST and then a GET (${asked.join(' ')})`);
+      assert(body.scrollWidth <= body.clientWidth, 'the recap does not scroll sideways');
+      assert(sheet.scrollWidth <= sheet.clientWidth, 'the sheet does not scroll sideways');
+      assert(document.documentElement.scrollWidth <= innerWidth, 'the page does not scroll sideways');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true }));
+      await waitFor(() => !sheet.open, 'the Context sheet closes on q');
+    } finally {
+      window.fetch = real;
+    }
+    return { scenario: 'context', passed: true };
+  };
+
   // Each dock button shows the key its aria names. The same label keeps that key in every slot.
   // Enter runs the primary action beside its key.
   const checkCardKeys = async () => {
@@ -1846,6 +1881,7 @@
     if (scenario === 'card-keys') return checkCardKeys();
     if (scenario === 'dictation') return checkDictation();
     if (scenario === 'in-flight') return checkInFlight();
+    if (scenario === 'context') return checkContext();
     fail(`unknown scenario ${String(scenario)}`);
   };
 })();
