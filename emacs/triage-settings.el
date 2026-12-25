@@ -65,15 +65,13 @@
   (interactive)
   (let ((dictionary (triage-settings--dictionary)))
     (triage-settings--validate dictionary)
-    (condition-case err
-        (progn
-          (triage-api-request-sync
-           'post "/v1/dictation"
-           :body `((dictionary . ,dictionary)))
-          (message "Saved."))
-      (triage-api-error
-       (message "%s" (propertize (format "Save failed: %s" (nth 2 err))
-                                 'face 'error))))))
+    (triage-api-request
+     'post "/v1/dictation"
+     :body `((dictionary . ,dictionary))
+     :then (lambda (_) (message "Saved."))
+     :else (lambda (_status reason)
+             (message "%s" (propertize (format "Save failed: %s" reason)
+                                       'face 'error))))))
 
 (defun triage-settings-abort ()
   "Discard the settings buffer."

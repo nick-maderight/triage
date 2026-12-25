@@ -41,6 +41,8 @@ function inbox() {
       pending: null,
       actionRevision: 0,
       dirty: false,
+      peekSends: new Map(),
+      peekUnsent: new Map(),
       refreshPromise: null,
       refreshRetryTimer: 0,
       refreshRetryDelay: 1000,

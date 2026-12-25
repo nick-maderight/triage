@@ -129,7 +129,11 @@ async fn validate_host_origin(
 
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    failure_body(method, path, next.run(request).await).await
+    // The request runs on a task of its own. A page that closes or reloads right after it sends
+    // still gets its action finished, logged and broadcast to every other client.
+    tokio::spawn(async move { failure_body(method, path, next.run(request).await).await })
+        .await
+        .unwrap_or_else(internal_error)
 }
 
 /// Logs a failed write and returns its error as JSON. axum's extractor rejections are plain text,
