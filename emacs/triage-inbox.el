@@ -1091,7 +1091,7 @@ The choices come from the engine's catalog."
   (triage-peek-open (triage-inbox--card 'peek)))
 
 (defun triage-inbox-context ()
-  "Open the thread of cards that led to the shown card."
+  "Open the recap of the shown card's session."
   (interactive)
   (triage-context-open (alist-get 'id (triage-inbox--card 'context))))
 

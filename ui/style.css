@@ -1816,7 +1816,7 @@ dialog.picker::backdrop {
   font-size: 13px;
 }
 
-/* Context lists one card's thread on history's rows, with the anchor and runs marked. */
+/* Context shows one card's session recap and its harness facts as Markdown, in a scrolling sheet. */
 .context {
   flex: 1;
   min-height: 0;
@@ -1824,65 +1824,7 @@ dialog.picker::backdrop {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 24px 8px;
-  list-style: none;
   scrollbar-width: thin;
-}
-.context > .muted {
-  padding: 16px 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-.context-item {
-  display: grid;
-  gap: 4px;
-  padding: 12px 0 14px;
-  border-bottom: 1px solid var(--rule);
-}
-.context-item.anchor {
-  padding-left: 12px;
-  border-left: 3px solid var(--hue);
-}
-.context-item.superseded {
-  color: var(--muted);
-}
-.context-item.superseded .h-title {
-  color: var(--muted);
-}
-.context-item.in-session {
-  padding-left: 12px;
-  border-left: 3px solid var(--border);
-}
-.context-item.anchor.in-session {
-  border-left-color: var(--hue);
-}
-.context-item .tag {
-  margin-left: auto;
-  color: var(--hue);
-  font-weight: 500;
-}
-.context-item .block {
-  /* The heading is clipped, so the deck's 88px label gutter would be dead space. */
-  display: block;
-  padding: 2px 0 0;
-}
-.context-item .block h3 {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
-/* The sheet is 440px whatever the window, so a report body clamps in it at every width. */
-#context .block.clamp:not(.open) .block-content > .md {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-  max-height: 4.8em;
-}
-#context .block.clamp:not(.open) .block-content > .md * {
-  margin-block: 0;
 }
 
 /* keys sheet */

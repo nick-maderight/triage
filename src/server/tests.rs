@@ -1695,40 +1695,26 @@ async fn history_rows_leave_card_bodies_out() {
     );
     server.abort();
 }
-
 #[tokio::test]
-async fn context_route_returns_thread_and_404_for_unknown_cards() {
+async fn context_route_answers_404_and_422_before_any_recap_runs() {
     let db = Db::open(Path::new(":memory:")).unwrap();
-    let anchor = card_from_event(&event(
+    let card = card_from_event(&event(
         crate::events::T_INFO,
-        "urn:test:context-thread",
-        serde_json::json!({"title": "Thread anchor", "body": "The full report body"}),
+        "urn:test:context-recap",
+        serde_json::json!({"title": "No transcript", "body": "A report"}),
     ))
     .unwrap();
-    db.insert_card(&anchor).unwrap();
-    db.swipe(&Swipe {
-        card: anchor.id.clone(),
-        action: "done".into(),
-        option: None,
-        text: None,
-        note: Some("so what should i do?".into()),
-        draft: None,
-        until_ms: None,
-        reason: None,
-        at_ms: 2,
-    })
-    .unwrap();
+    db.insert_card(&card).unwrap();
     let (address, server) = start_http_server(state(db, None)).await;
 
-    let unknown = http_request(address, "GET", "/v1/cards/missing/context", "").await;
+    let unknown = http_request(address, "POST", "/v1/cards/missing/context", "").await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     assert_eq!(unknown.body["error"], "card not found");
 
-    // Real card ids carry `/` and `%`; the route only reaches the handler percent-encoded.
+    // Real card ids carry `/` and `%`. The route only reaches the handler percent-encoded.
     let path = format!(
         "/v1/cards/{}/context",
-        anchor
-            .id
+        card.id
             .bytes()
             .map(|byte| match byte {
                 b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' =>
@@ -1737,17 +1723,12 @@ async fn context_route_returns_thread_and_404_for_unknown_cards() {
             })
             .collect::<String>()
     );
-    let thread = http_request(address, "GET", &path, "").await;
-    assert_eq!(thread.status, StatusCode::OK);
-    assert_eq!(thread.body["anchor"], anchor.id);
-    assert_eq!(thread.body["truncated"], 0);
-    let item = &thread.body["items"][0];
-    assert_eq!(item["card"]["title"], "Thread anchor");
-    // The whole point of the thread: bodies and every swipe ride along.
-    assert_eq!(item["card"]["body"], "The full report body");
-    assert_eq!(item["swipes"][0]["note"], "so what should i do?");
+    let no_session = http_request(address, "POST", &path, "").await;
+    assert_eq!(no_session.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(no_session.body["error"], "this card names no omp session");
     server.abort();
 }
+
 
 #[tokio::test]
 async fn shell_files_revalidate_and_compress() {

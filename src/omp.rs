@@ -1416,7 +1416,7 @@ fn clip(text: &str, first: bool) -> Vec<String> {
 }
 
 /// One line naming a tool call's command, path or other main argument.
-fn call_summary(arguments: &Value) -> String {
+pub(crate) fn call_summary(arguments: &Value) -> String {
     let named = ["command", "path", "pattern", "query", "title", "url", "code"]
         .iter()
         .find_map(|key| arguments[key].as_str());
@@ -2325,7 +2325,7 @@ pub fn open_todos(transcript: &Path) -> io::Result<Vec<String>> {
     Ok(open)
 }
 
-fn scan_jsonl(path: &Path, mut visit: impl FnMut(Value) -> bool) -> io::Result<()> {
+pub(crate) fn scan_jsonl(path: &Path, mut visit: impl FnMut(Value) -> bool) -> io::Result<()> {
     let reader = BufReader::new(File::open(path)?);
     for line in reader.lines() {
         let line = line?;
@@ -2339,7 +2339,7 @@ fn scan_jsonl(path: &Path, mut visit: impl FnMut(Value) -> bool) -> io::Result<(
     Ok(())
 }
 
-fn message(value: &Value) -> Option<&Value> {
+pub(crate) fn message(value: &Value) -> Option<&Value> {
     if value.get("type")?.as_str()? != "message" {
         return None;
     }

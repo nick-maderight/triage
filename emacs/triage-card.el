@@ -255,6 +255,12 @@ a buffer.  The web inbox has no draft editor, so this has no app.js twin."
              (string-prefix-p "reload:exited:" id))
          t)))
 
+(defun triage-card-recappable-p (card)
+  "Return non-nil when CARD names the transcript of an omp session."
+  (seq-some (lambda (ref)
+              (string-match-p "_[0-9a-f-]\\{36\\}\\.jsonl\\'" ref))
+            (alist-get 'refs card)))
+
 (defun triage-card-has-step-p (card)
   "Return non-nil when CARD is an info card with a next step to plan."
   (and (equal (alist-get 'kind card) "info")
@@ -642,7 +648,9 @@ Port of quickOf in ui/app.js."
         :offered (lambda (card _step) (alist-get 'checks card))
         :command 'triage-inbox-remind)
   (list 'skip :key "s" :label "Skip" :command 'triage-inbox-skip)
-  (list 'context :key "t" :label "Context" :command 'triage-inbox-context)
+  (list 'context :key "t" :label "Context"
+        :offered (lambda (card _step) (triage-card-recappable-p card))
+        :command 'triage-inbox-context)
   (list 'later :key "l" :label "Later"
         :offered (lambda (card _step) (not (triage-card-choice-p card)))
         :command 'triage-inbox-later)

@@ -1,4 +1,4 @@
-;;; triage-render.el --- Render triage cards, context items and Markdown -*- lexical-binding: t; -*-
+;;; triage-render.el --- Render triage cards and Markdown -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 
@@ -648,48 +648,6 @@ runs the action."
       (triage-render--action card draft actions-fn star)
       (insert (triage-render--rule) "\n")
       (triage-render--dock card step actions-fn))))
-
-(defun triage-render-context-item (card swipes anchor-p in-session-p)
-  "Insert CARD as one context item, given its SWIPES.
-ANCHOR-P marks the card the context was opened from, which starts expanded.
-IN-SESSION-P prefixes the heading with a bar.  A superseded card is muted."
-  (let* ((id (alist-get 'id card))
-         (swipe (car (last swipes)))
-         (superseded (equal (alist-get 'reason swipe) "superseded"))
-         (recorded (and (triage-card-record-only-p card)
-                        (equal (alist-get 'action swipe) "done")
-                        (equal (alist-get 'reason swipe) "recorded")))
-         (created (alist-get 'created_ms card))
-         (heading (format "%s%s · %s · %s · %s%s"
-                          (if in-session-p "┃ " "")
-                          (alist-get 'kind card)
-                          (if recorded "Recorded"
-                            (plist-get (triage-card-status card) :label))
-                          (triage-card-source-name (alist-get 'source card))
-                          (if created (triage-card-clock created (float-time)) "Time unknown")
-                          (if anchor-p " · This card" "")))
-         (title (alist-get 'title card))
-         (details (and swipe (triage-card-swipe-details card swipe)))
-         (result (if swipe
-                     (concat (triage-card-swipe-status swipe "queued")
-                             (and (triage-render--present-p details)
-                                  (concat " · " details)))
-                   "queued"))
-         (body (alist-get 'body card)))
-    (magit-insert-section (triage-context-item id (not anchor-p))
-      (magit-insert-heading
-        (triage-render--face heading (and superseded 'triage-muted)))
-      (insert triage-render--indent
-              (if (triage-render--present-p title) title "Untitled card") "\n"
-              triage-render--indent (triage-render--face result 'triage-muted) "\n")
-      (when (triage-render--present-p body)
-        (triage-render--gap)
-        (magit-insert-section (triage-context-report id (not anchor-p))
-          (magit-insert-heading (concat triage-render--indent "Report"))
-          (triage-render--insert-markdown
-           (triage-render--untitled body title)
-           (concat triage-render--indent triage-render--indent))))
-      (triage-render--gap))))
 
 (provide 'triage-render)
 ;;; triage-render.el ends here
