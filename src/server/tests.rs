@@ -1695,6 +1695,154 @@ async fn history_rows_leave_card_bodies_out() {
     );
     server.abort();
 }
+/// Real card ids carry `/` and `%`. The route only reaches the handler percent-encoded.
+fn context_path(id: &str) -> String {
+    let id: String = id
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect();
+    format!("/v1/cards/{id}/context")
+}
+
+/// Post for a recap, then read it until its run ends.
+#[cfg(unix)]
+async fn finished_context(address: std::net::SocketAddr, path: &str) -> serde_json::Value {
+    let mut view = http_request(address, "POST", path, "{}").await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while view.body["running"] == true {
+        assert!(std::time::Instant::now() < deadline, "the recap never ended");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        view = http_request(address, "GET", path, "").await;
+    }
+    assert_eq!(view.status, StatusCode::OK);
+    view.body
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn context_recaps_the_session_and_its_harness() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    if run_with_fake_tmux_child("server::tests::context_recaps_the_session_and_its_harness") {
+        return;
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let bin = PathBuf::from(std::env::var_os("PATH").unwrap());
+    // PATH holds only these stubs, so they use shell builtins alone.
+    let stubs = [
+        (
+            "go",
+            r#"#!/bin/sh
+for last; do :; done
+printf '[{"file":"%s","title":"Fix the build","start":"2026-12-25T07:44:00-08:00","end":"2026-12-25T08:25:00-08:00","compactions":[{}]}]' "$last"
+"#,
+        ),
+        (
+            "omp",
+            r#"#!/bin/sh
+echo run >> "$HOME/runs"
+while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line"; done > "$HOME/prompt"
+if [ -e "$HOME/broken" ]; then echo 'no model answered' >&2; exit 1; fi
+printf '## Recap\n### Goal\n- Fix the build with key AKIAABCDEFGHIJKLMNOP.\n'
+"#,
+        ),
+    ];
+    for (name, script) in stubs {
+        let path = bin.join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let transcript = home.join("2026-12-25T15-44-54-760Z_01a2ade0-67e8-76f2-98c2-a2fe3acf0f8e.jsonl");
+    let message = |message: serde_json::Value| {
+        serde_json::json!({"type": "message", "message": message}).to_string()
+    };
+    let lines = [
+        message(serde_json::json!({"role": "user", "timestamp": 1_000,
+            "content": [{"type": "text", "text": "Fix the build. Bearer abc123def456"}]})),
+        message(serde_json::json!({"role": "assistant", "timestamp": 2_000, "completedAt": 3_000,
+            "duration": 1_000, "provider": "magpie", "model": "group/execution",
+            "usage": {"input": 5_000, "output": 40, "cost": {"total": 0.25}}, "stopReason": "toolUse",
+            "content": [{"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "make"}}]})),
+        message(serde_json::json!({"role": "toolResult", "timestamp": 63_000, "toolCallId": "c1",
+            "toolName": "bash", "isError": true,
+            "content": [{"type": "text", "text": "make: no rule for target"}]})),
+        serde_json::json!({"type": "custom", "customType": "session_exit", "data": {"reason": "dispose"}})
+            .to_string(),
+    ];
+    std::fs::write(&transcript, lines.join("\n") + "\n").unwrap();
+
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    // A plan card names its plan file before its transcript.
+    let card = card_from_event(&event(
+        crate::events::T_FINDING,
+        "urn:test:context-recap",
+        serde_json::json!({"title": "Recap me", "refs": [home.join("fix-plan.md"), transcript]}),
+    ))
+    .unwrap();
+    db.insert_card(&card).unwrap();
+    let (address, server) = start_http_server(state(db, None)).await;
+    let path = context_path(&card.id);
+    let runs = || std::fs::read_to_string(home.join("runs")).unwrap().lines().count();
+
+    let unasked = http_request(address, "GET", &path, "").await;
+    assert_eq!(unasked.status, StatusCode::NOT_FOUND);
+    assert_eq!(unasked.body["error"], "no recap was started");
+
+    let view = finished_context(address, &path).await;
+    assert_eq!(view["error"], serde_json::Value::Null);
+    let body = view["body"].as_str().unwrap();
+    let recap = body.find("- Fix the build with key ….").expect(body);
+    let facts = body.find("## Facts").expect(body);
+    assert!(recap < facts, "the recap comes before the facts: {body}");
+    for fact in [
+        "- Session: Fix the build, 2026-12-25 07:44 to 2026-12-25 08:25",
+        "- Compactions: 1, and 0 in subagents",
+        "- Exit: dispose",
+        "- Cost: $0.25",
+        "- magpie/group/execution: 1 replies, 40 output tokens, 5k largest context, 1s, $0.25",
+        "- bash: 1 calls, 1 failed, 1m",
+        "- 1 × bash: make: no rule for target",
+    ] {
+        assert!(body.contains(fact), "{fact} is missing from {body}");
+    }
+    let prompt = std::fs::read_to_string(home.join("prompt")).unwrap();
+    assert!(prompt.contains("Fix the build. Bearer …"), "{prompt}");
+    assert!(prompt.contains("call bash make FAILED make: no rule for target"), "{prompt}");
+
+    // The same transcript needs no second run, and a longer one does.
+    assert_eq!(finished_context(address, &path).await, view);
+    assert_eq!(runs(), 1);
+    let grow = |line: &str| {
+        let mut file = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+        writeln!(file, "{line}").unwrap();
+    };
+    grow(&lines[0]);
+    let grown = finished_context(address, &path).await;
+    assert_eq!(runs(), 2);
+    assert!(grown["body"].as_str().unwrap().contains("- Exit: none recorded"), "{grown}");
+
+    // A failed model keeps the facts, and asking again runs it again.
+    std::fs::write(home.join("broken"), "").unwrap();
+    grow(&lines[3]);
+    let failed = finished_context(address, &path).await;
+    assert!(failed["body"].as_str().unwrap().starts_with("## Facts"), "{failed}");
+    assert!(failed["error"].as_str().unwrap().contains("no model answered"), "{failed}");
+    std::fs::remove_file(home.join("broken")).unwrap();
+    assert_eq!(finished_context(address, &path).await["error"], serde_json::Value::Null);
+    assert_eq!(runs(), 4);
+
+    std::fs::remove_file(&transcript).unwrap();
+    let missing = http_request(address, "POST", &path, "{}").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    server.abort();
+}
+
 #[tokio::test]
 async fn context_route_answers_404_and_422_before_any_recap_runs() {
     let db = Db::open(Path::new(":memory:")).unwrap();
@@ -1711,18 +1859,7 @@ async fn context_route_answers_404_and_422_before_any_recap_runs() {
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     assert_eq!(unknown.body["error"], "card not found");
 
-    // Real card ids carry `/` and `%`. The route only reaches the handler percent-encoded.
-    let path = format!(
-        "/v1/cards/{}/context",
-        card.id
-            .bytes()
-            .map(|byte| match byte {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' =>
-                    (byte as char).to_string(),
-                _ => format!("%{byte:02X}"),
-            })
-            .collect::<String>()
-    );
+    let path = context_path(&card.id);
     let no_session = http_request(address, "POST", &path, "").await;
     assert_eq!(no_session.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(no_session.body["error"], "this card names no omp session");
