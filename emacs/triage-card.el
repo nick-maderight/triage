@@ -487,6 +487,7 @@ Port resultMessage from ui/app.js."
      ((equal verb "report") (format "Requested report · %s" title))
      ((equal verb "restore") (format "Restoring run · %s" title))
      ((equal verb "cli") (format "Opened in CLI · %s" title))
+     ((equal verb "next-prompt") (format "Sent next prompt · %s" title))
      ((and (equal verb "answer") (triage-card-choice-p card)
            (integerp (alist-get 'option body)))
       (format "Sent %s · %s"

@@ -53,7 +53,8 @@ const S = {
   peekToken: 0,
   peekTimer: 0,
   peekFetching: 0,
-  peekSending: false,
+  peekSends: new Map(),
+  peekUnsent: new Map(),
   peekMode: 'fit',
   peekModePreference: null,
   peekModeTouched: false,
@@ -407,6 +408,7 @@ const S = {
       S.drafts.set(c.id, {
         note: '',
         other: '',
+        prompt: '',
         open: false,
         dispatchMode: null,
         dispatchTask: 'investigate',
@@ -568,7 +570,7 @@ const S = {
       d = S.drafts.get(c.id);
     return (
       Boolean(field?.matches?.('input, textarea, select, [contenteditable]') && $('.card')?.contains(field)) ||
-      Boolean(d && (d.other.trim() || d.note.trim()))
+      Boolean(d && (d.other.trim() || d.note.trim() || d.prompt?.trim()))
     );
   }
   function applyQueue(q) {
@@ -651,11 +653,12 @@ const S = {
       S.shell = q.shell ?? '';
       return false;
     }
-    if (q.shell === S.shell || S.inflight.size || S.dictating || $('dialog[open]')) return false;
+    if (q.shell === S.shell || S.inflight.size || S.peekSends.size || S.peekUnsent.size || S.dictating || $('dialog[open]')) return false;
     const edited = [...S.drafts.values()].some(
       (d) =>
         d.note.trim() ||
         d.other.trim() ||
+        d.prompt ||
         d.dispatchMode != null ||
         d.dispatchTask !== 'investigate' ||
         d.dispatchOption != null ||
@@ -1991,25 +1994,16 @@ const S = {
     S.idx = i;
     render();
   }
-  function begin(c, control) {
-    const v = snapshot();
-    S.pending = { id: c.id, control };
-    render(v);
-    return v;
-  }
-  function failed(c, e, v) {
-    S.pending = null;
+  function failed(c, e) {
     S.shakeId = c.id;
-    render(v);
+    render();
     toast(e.message, true);
-
     announce(`Error: ${e.message}`);
     clearTimeout(S.shakeTimer);
     S.shakeTimer = setTimeout(() => {
       S.shakeId = null;
       $('.card')?.classList.remove('shake');
     }, 180);
-    if (S.dirty) void refresh();
   }
   function resultMessage(c, verb, body) {
     if (verb === 'skip') return `Skipped · ${c.title}`;
@@ -2029,6 +2023,7 @@ const S = {
     if (verb === 'report') return `Requested report · ${c.title}`;
     if (verb === 'restore') return `Restoring run · ${c.title}`;
     if (verb === 'cli') return `Opened in CLI · ${c.title}`;
+    if (verb === 'next-prompt') return `Sent next prompt · ${c.title}`;
     if (c.kind === 'info' && !choiceOf(c)) return `Acknowledged · ${c.title}`;
     if (body.answers)
       return `Sent ${body.answers.map((answer, i) => answerLabel(c.questions?.[i], answer)).join(', ')} · ${c.title}`;
@@ -2219,17 +2214,15 @@ const S = {
   async function jump(c) {
     const pane = paneOf(c);
     if (actionBlocked(c, 'jump') || S.pending) return;
-    const v = begin(c, 'jump');
+    const target = c.source?.target || pane;
+    // Other actions stay free while tmux switches.
+    announce(`Jumping to ${target}`);
     try {
       await api(`/v1/panes/${enc(pane)}/jump`, {});
-      S.pending = null;
-      render(v);
-      const text = `Jumped to ${c.source?.target || pane}`;
-      announce(text);
+      announce(`Jumped to ${target}`);
     } catch (e) {
-      failed(c, e, v);
+      failed(c, e);
     }
-    if (S.dirty && !S.pending) void refresh();
   }
   function showDialog(d) {
     if (!d.open) {
@@ -2695,11 +2688,16 @@ const S = {
     const pane = paneOf(c);
     clearInterval(S.peekTimer);
     S.peekPane = pane;
+    const unsent = S.peekUnsent.get(pane);
+    if (unsent) {
+      const input = $('#peek-input');
+      input.value = [input.value, unsent].filter(Boolean).join(' ');
+      S.peekUnsent.delete(pane);
+    }
     S.peekFollowBottom = true;
     S.peekUserScrolled = false;
     S.peekWidth = 0;
     S.peekHeight = 0;
-    S.peekSending = false;
     S.peekFetching = 0;
     S.peekLoaded = false;
     S.peekModeTouched = false;
@@ -2767,8 +2765,6 @@ const S = {
       changed = label.dataset.state !== state;
     label.textContent = state;
     label.dataset.state = state;
-    $('#peek-send').disabled = S.peekSending;
-    $('#peek-send').setAttribute('aria-busy', String(S.peekSending));
     if (detail || changed) $('#peek-hint').textContent = detail || PEEK_HINTS[state] || '';
   }
   function openCompose() {
@@ -3273,7 +3269,7 @@ const S = {
   }
 
   // One submit for the one sheet. Without a card it starts a session and closes at once. With a
-  // card it dispatches the brief and keeps the sheet open until the daemon answers.
+  // card it dispatches the brief and closes the sheet once the card leaves.
   async function submitSheet(e) {
     e.preventDefault();
     const start = $('#compose-start'),
@@ -3368,8 +3364,8 @@ const S = {
     }
   }
 
-  // A card dispatch keeps the sheet open until the daemon answers, so a refusal leaves the
-  // instruction in place for a retry.
+  // A card dispatch closes the sheet once the card leaves, and a refusal brings the card back
+  // with the instruction still in its draft.
   async function dispatchCard(c, start, hint) {
     if (!S.cards.some((x) => x.id === c.id)) {
       hint.textContent = 'This card is no longer in the queue.';
@@ -3553,8 +3549,8 @@ const S = {
     void loadComposeSessions();
     focusSheet(null);
   }
-  // Send next prompt opens on the card's own session. It copies no card note into the field, and a
-  // refused prompt keeps its text for a retry.
+  // Send next prompt opens on the card's own session. It copies no card note into the field. A
+  // refused prompt comes back with its card, and the sheet opens with the text.
   function promptCard() {
     return S.promptCardId ? S.cards.find((x) => x.id === S.promptCardId) || null : null;
   }
@@ -3563,18 +3559,17 @@ const S = {
     S.promptCardId = c.id;
     $('#prompt-context-title').textContent = titleOf(c);
     $('#prompt-context-source').textContent = sourceName(c.source || {});
-    $('#prompt-text').value = '';
+    $('#prompt-text').value = draft(c).prompt;
     $('#prompt-hint').textContent = '';
     $('#prompt-send').disabled = false;
     showDialog($('#prompt'));
     $('#prompt-text').focus();
   }
-  async function sendNextPrompt(e) {
+  function sendNextPrompt(e) {
     e.preventDefault();
     const c = promptCard(),
       field = $('#prompt-text'),
       hint = $('#prompt-hint'),
-      send = $('#prompt-send'),
       text = field.value;
     if (!c) {
       hint.textContent = 'This card is no longer in the queue.';
@@ -3585,49 +3580,51 @@ const S = {
       field.focus();
       return;
     }
-    send.disabled = true;
-    try {
-      await api(`/v1/cards/${enc(c.id)}/next-prompt`, { text });
-      $('#prompt').close();
-      field.value = '';
-      announce(`Sent next prompt · ${titleOf(c)}`);
-      void refresh();
-    } catch (err) {
-      hint.textContent = err.message || 'Could not send the prompt.';
-      announce(`Error: ${hint.textContent}`);
-    } finally {
-      send.disabled = false;
+    if (c.id === S.stale) {
+      hint.textContent = 'Handled elsewhere. Copy your text first.';
+      return;
     }
+    if (S.pending || actionBlocked(c, 'next-prompt')) return;
+    draft(c).prompt = text;
+    $('#prompt').close();
+    // The card leaves as it does for an answer. The daemon delivers the prompt on its own time.
+    void act(c, 'next-prompt', { text }, 'next-prompt');
   }
+  // The field clears at once. Sends to one pane go one at a time, in order, because the daemon
+  // types them into the pane. A refused send gets its text back.
   async function sendPeek(e) {
     e.preventDefault();
     const input = $('#peek-input'),
       pane = S.peekPane,
-      token = S.peekToken,
       text = input.value;
-    if (!text.trim() || !pane || S.peekSending) return;
-    S.peekSending = true;
-    $('#peek-send').disabled = true;
-    $('#peek-send').setAttribute('aria-busy', 'true');
+    if (!text.trim() || !pane) return;
+    const target = $('#peek-target').textContent,
+      shown = () => pane === S.peekPane && $('#peek').open,
+      sent = (S.peekSends.get(pane) ?? Promise.resolve()).then(() => api(`${paneApi(pane)}/send`, { text })),
+      tail = sent.catch(() => {});
+    S.peekSends.set(pane, tail);
+    input.value = '';
+    $('#peek-hint').textContent = 'Sending…';
     try {
-      await api(`${paneApi(pane)}/send`, { text });
-      if (token !== S.peekToken || pane !== S.peekPane || !$('#peek').open) return;
-      if (input.value === text) input.value = '';
-      const sent = 'Sent to the pane.';
-      $('#peek-hint').textContent = sent;
-      announce(sent);
-      void refreshPeek(token);
-    } catch (e) {
-      if (token === S.peekToken && pane === S.peekPane && $('#peek').open) {
-        $('#peek-hint').textContent = `Send failed: ${e.message}`;
-        announce(`Send failed: ${e.message}`);
+      await sent;
+      if (shown()) {
+        const message = 'Sent to the pane.';
+        $('#peek-hint').textContent = message;
+        announce(message);
+        void refreshPeek();
       }
+    } catch (err) {
+      const message = `Send failed: ${err.message}`;
+      if (shown()) {
+        input.value = [input.value, text].filter(Boolean).join(' ');
+        $('#peek-hint').textContent = message;
+      } else {
+        S.peekUnsent.set(pane, [S.peekUnsent.get(pane), text].filter(Boolean).join(' '));
+        toast(`${message} · ${target}`, true);
+      }
+      announce(message);
     } finally {
-      if (token === S.peekToken && pane === S.peekPane && $('#peek').open) {
-        S.peekSending = false;
-        $('#peek-send').disabled = false;
-        $('#peek-send').setAttribute('aria-busy', 'false');
-      }
+      if (S.peekSends.get(pane) === tail) S.peekSends.delete(pane);
     }
   }
   async function reloadHistoryCard(card, button) {
@@ -4129,7 +4126,6 @@ const S = {
     clearInterval(S.peekTimer);
     S.peekPane = null;
     S.peekToken++;
-    S.peekSending = false;
     S.peekFetching = 0;
     S.peekLoaded = false;
     $('#peek-fit-hint').hidden = true;
