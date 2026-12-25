@@ -167,20 +167,6 @@
       (should (= calls 2)))))
 
 
-(ert-deftest triage-render-test-record-only-finding-recorded-heading ()
-  "A recorded record-only finding is not labeled as waiting in context."
-  (with-temp-buffer
-    (magit-section-mode)
-    (let ((inhibit-read-only t))
-      (triage-render-context-item
-       '((id . "f1") (kind . "finding") (record_only . t)
-         (title . "Recorded finding"))
-       '(((action . "done") (reason . "recorded")))
-       nil nil))
-    (let ((text (buffer-string)))
-      (should (string-match-p "finding · Recorded ·" text))
-      (should-not (string-match-p "finding · Waiting on you ·" text)))))
-
 (ert-deftest triage-render-test-markdown-fallback-is-not-cached ()
   "An identity Markdown fallback does not leave its source in the cache."
   (let ((triage-render--markdown-cache

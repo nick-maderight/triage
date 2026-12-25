@@ -15,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub(crate) mod draft;
+pub(crate) mod recap;
 mod ompsdk_track;
 mod dsh_track;
 pub use dsh_track::{catalog as dsh_catalog, choices as dsh_choices, recover as dsh_recover, DshModel, EXECUTION_EFFORT, EXECUTION_ROUTE, PLANNER_EFFORT, PLANNER_ROUTE};

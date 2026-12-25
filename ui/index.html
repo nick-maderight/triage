@@ -90,7 +90,7 @@ try {
 <h2 id="context-title" data-od-id="context-title">Context</h2>
 <button type="button" class="btn ghost" data-close data-od-id="context-close">Close <kbd class="hint" aria-hidden="true">Esc</kbd></button>
 </header>
-<ol class="context" id="context-list" data-od-id="context-list"></ol>
+<div class="context" id="context-body" role="region" aria-labelledby="context-title" tabindex="0" data-od-id="context-body"></div>
 <p class="send-hint" id="context-hint" aria-live="polite" data-od-id="context-hint"></p>
 </dialog>
 <dialog id="compose" class="modal" aria-labelledby="compose-title" data-od-id="compose-sheet">
@@ -250,7 +250,7 @@ try {
 <dt><kbd>s</kbd></dt><dd>Skip</dd>
 <dt><kbd>l</kbd></dt><dd>Later, which brings the card back in 1 hour</dd>
 <dt><kbd>v</kbd></dt><dd>Peek at the card's pane</dd>
-<dt><kbd>t</kbd></dt><dd>Context thread of the shown card</dd>
+<dt><kbd>t</kbd></dt><dd>Recap of the shown card's session and what its harness did</dd>
 <dt><kbd>J</kbd></dt><dd>Jump to the tmux pane</dd>
 <dt><kbd>j</kbd> <kbd>k</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Next / previous without acting</dd>
 <dt><kbd>g</kbd></dt><dd>Refresh the inbox, or the open Peek, History, In flight or Context</dd>

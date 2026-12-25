@@ -1,9 +1,10 @@
-;;; triage-history.el --- Handled-card history and context for triage -*- lexical-binding: t; -*-
+;;; triage-history.el --- Handled-card history and session recaps for triage -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 
-;; The history table lists cards handled recently.  The context view shows
-;; the thread around one card.  Both read the swipe records the daemon keeps.
+;; The history table lists cards handled recently, from the swipe records the
+;; daemon keeps.  The context view shows a recap of the omp session behind one
+;; card and what its harness did.
 
 ;;; Code:
 
@@ -175,12 +176,12 @@ When OLDER is non-nil, append the rows to the existing list."
     row))
 
 (defun triage-history-visit ()
-  "Open the context thread of the row at point."
+  "Open the session recap of the row at point."
   (interactive)
   (triage-history-context))
 
 (defun triage-history-context ()
-  "Open the context thread of the card on the current row."
+  "Open the session recap of the card on the current row."
   (interactive)
   (triage-context-open
    (alist-get 'id (alist-get 'card (triage-history--current)))))
@@ -224,7 +225,7 @@ Refuse a record-only request, which its producer re-raises."
     (triage-history--load buffer)))
 
 (defvar-local triage-context--id nil
-  "Id of the card whose thread this buffer shows.")
+  "Id of the card whose session this buffer recaps.")
 
 (defvar-local triage-context--token 0
   "Count of loads, so an answer to an earlier load is ignored.")
@@ -235,75 +236,65 @@ Refuse a record-only request, which its producer re-raises."
   "q" #'quit-window)
 
 (define-derived-mode triage-context-mode magit-section-mode "Triage-Context"
-  "Major mode that shows the thread of cards around one card."
+  "Major mode that shows the session recap of one card."
   (triage-render-setup-view))
 
-(defun triage-context--show-text (buffer text)
-  "Replace the contents of context BUFFER with TEXT."
+(defun triage-context--show (buffer body status)
+  "Show STATUS and the Markdown BODY in context BUFFER."
   (with-current-buffer buffer
     (let ((inhibit-read-only t))
       (erase-buffer)
       (magit-insert-section (triage-context-root)
-        (insert text "\n"))
+        (unless (string-empty-p status)
+          (insert (propertize status 'font-lock-face 'triage-muted) "\n\n"))
+        (unless (string-empty-p body)
+          (triage-render--insert-markdown body "")))
       (goto-char (point-min)))))
 
-(defun triage-context--show-body (buffer body)
-  "Show the context BODY in BUFFER and point at the anchor card."
-  (with-current-buffer buffer
-    (let ((inhibit-read-only t)
-          (items (alist-get 'items body))
-          (anchor (alist-get 'anchor body))
-          (truncated (alist-get 'truncated body))
-          (anchor-at nil)
-          (previous nil))
-      (erase-buffer)
-      (magit-insert-section (triage-context-root)
-        (when (and (integerp truncated) (> truncated 0))
-          (insert (propertize (format "%d older cards not shown.\n" truncated)
-                              'font-lock-face 'triage-muted)))
-        (if (null items)
-            (insert "No cards in this thread.\n")
-          (dolist (item items)
-            (let* ((card (alist-get 'card item))
-                   (ref (car (alist-get 'refs card)))
-                   (anchor-p (equal (alist-get 'id card) anchor)))
-              (when anchor-p
-                (setq anchor-at (point)))
-              (triage-render-context-item
-               card (alist-get 'swipes item) anchor-p
-               (and (stringp ref) (not (string-empty-p ref))
-                    (equal ref previous)))
-              (setq previous ref))))
-      (goto-char (or anchor-at (point-min)))))))
+(defun triage-context--ask (buffer token method path shown)
+  "Send METHOD to PATH and show the answer in BUFFER.
+TOKEN names the load that asked, so a later load ends this one.  SHOWN is
+the body BUFFER holds.  A running recap is read again every two seconds."
+  (cl-flet ((live-p ()
+              (and (buffer-live-p buffer)
+                   (eql token (buffer-local-value 'triage-context--token buffer)))))
+    (when (live-p)
+      (triage-api-request
+       method path
+       :then (lambda (view)
+               (when (live-p)
+                 (let ((body (or (alist-get 'body view) ""))
+                       (running (eq (alist-get 'running view) t))
+                       (err (alist-get 'error view)))
+                   (unless (and running (equal body shown))
+                     (triage-context--show
+                      buffer body
+                      (cond (err (format "The recap could not be written: %s" err))
+                            (running "Writing the recap…")
+                            (t ""))))
+                   (when running
+                     (run-at-time 2 nil #'triage-context--ask
+                                  buffer token 'get path body)))))
+       :else (lambda (_status msg)
+               (when (live-p)
+                 (triage-context--show
+                  buffer "" (format "Context could not be loaded: %s" msg))))))))
 
 (defun triage-context--load (buffer id)
-  "Fetch the thread of card ID into BUFFER."
-  (let ((token (with-current-buffer buffer
-                 (setq triage-context--token (1+ triage-context--token)))))
-    (triage-context--show-text buffer "Loading context…")
-    (cl-flet ((answer (fn)
-                (when (and (buffer-live-p buffer)
-                           (eql token (buffer-local-value
-                                       'triage-context--token buffer)))
-                  (funcall fn))))
-      (triage-api-request
-       'get (triage-api-card-path id "context")
-       :then (lambda (body)
-               (answer (lambda ()
-                         (triage-context--show-body buffer body))))
-       :else (lambda (_status msg)
-               (answer (lambda ()
-                         (triage-context--show-text
-                          buffer
-                          (format "Context could not be loaded: %s" msg)))))))))
+  "Fetch the recap for card ID into BUFFER."
+  (triage-context--show buffer "" "Reading the session…")
+  (triage-context--ask
+   buffer
+   (with-current-buffer buffer (cl-incf triage-context--token))
+   'post (triage-api-card-path id "context") ""))
 
 (defun triage-context-refresh ()
-  "Fetch the context thread again."
+  "Read the session recap again."
   (interactive)
   (triage-context--load (current-buffer) triage-context--id))
 
 (defun triage-context-open (id)
-  "Open the thread of cards around card ID in the context buffer."
+  "Open the session recap of card ID in the context buffer."
   (let ((buffer (get-buffer-create "*triage context*")))
     (with-current-buffer buffer
       (unless (derived-mode-p 'triage-context-mode)

@@ -102,70 +102,6 @@ fn latest_swipe(conn: &Connection, card_id: &str) -> Result<Option<Swipe>> {
     data.map(from_json).transpose()
 }
 
-/// One card row by its card id, if stored.
-fn card_on(conn: &Connection, id: &str) -> Result<Option<Card>> {
-    conn.query_row(
-        "SELECT data FROM events WHERE id = ?1",
-        [format!("card:{id}")],
-        |row| row.get::<_, String>(0),
-    )
-    .optional()?
-    .map(from_json)
-    .transpose()
-}
-
-/// Every card whose first ref is this transcript. Pane ids never match by pattern:
-/// only exact `json_extract` equality, because a pane id such as `%50` is a prefix
-/// of `%650` and a `LIKE` pattern would join both eras.
-fn cards_by_refs(conn: &Connection, reference: &str) -> Result<Vec<Card>> {
-    query_cards(
-        conn,
-        "SELECT data FROM events
-         WHERE id LIKE 'card:%' AND json_extract(data, '$.refs[0]') = ?1",
-        [reference],
-    )
-}
-
-/// Cards of one pane created inside `[start, end]`. Card rows store `ts_ms = created_ms`.
-fn cards_by_pane_window(conn: &Connection, pane: &str, start: i64, end: i64) -> Result<Vec<Card>> {
-    query_cards(
-        conn,
-        "SELECT data FROM events
-         WHERE id LIKE 'card:%'
-           AND json_extract(data, '$.source.pane') = ?1 AND ts_ms BETWEEN ?2 AND ?3",
-        params![pane, start, end],
-    )
-}
-
-/// The newest cards of one producer source uri.
-fn cards_by_source(conn: &Connection, uri: &str) -> Result<Vec<Card>> {
-    query_cards(
-        conn,
-        "SELECT data FROM events
-         WHERE id LIKE 'card:%' AND json_extract(data, '$.source.uri') = ?1
-         ORDER BY ts_ms DESC LIMIT 50",
-        params![uri],
-    )
-}
-
-/// Every swipe of one card in arrival order, which is `at_ms` order.
-fn swipes_of(conn: &Connection, card_id: &str) -> Result<Vec<Swipe>> {
-    conn.prepare("SELECT data FROM events WHERE type = ?1 AND card_id = ?2 ORDER BY rowid")?
-        .query_map(
-            params![crate::events::T_SWIPE, card_id],
-            |row| row.get::<_, String>(0),
-        )?
-        .map(|data| from_json(data?))
-        .collect()
-}
-
-/// Card rows for a query with bind values; rows without a card body are skipped.
-fn query_cards<P: rusqlite::Params>(conn: &Connection, sql: &str, params: P) -> Result<Vec<Card>> {
-    conn.prepare(sql)?
-        .query_map(params, |row| row.get::<_, String>(0))?
-        .map(|data| from_json(data?))
-        .collect()
-}
 pub(crate) fn cloud_event_key(source: &str, id: &str) -> String {
     format!("event:{}:{}:{}", source.len(), source, id)
 }
@@ -190,34 +126,8 @@ impl From<rusqlite::Error> for InsertEventError {
     }
 }
 
-/// How far around a pane's mentions a card still belongs to the same pane era.
-/// Pane ids restart with each tmux server, so the window keeps an old era out.
-// ponytail: era guard; widen to 7d if a same-era card ever goes missing
-pub const PANE_WINDOW_MS: i64 = 48 * 60 * 60 * 1000;
-
 /// How far back `top_models` counts a launch's model.
 const MODEL_USE_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-
-/// One card of a context thread with every swipe it collected, oldest first.
-pub struct ThreadItem {
-    pub card: Card,
-    pub swipes: Vec<Swipe>,
-}
-
-/// A card's whole story, oldest first, capped at the newest 100 cards.
-pub struct Thread {
-    pub items: Vec<ThreadItem>,
-    pub truncated: usize,
-}
-
-/// The swipe reasons that name a pane, as hub-written `<verb> <pane>`.
-const PANE_SWIPE_VERBS: [&str; 6] = ["launched", "launching", "closed", "investigating", "planning", "acting"];
-
-/// The pane a swipe reason names, `launched %50` -> `%50`.
-fn pane_of_reason(reason: &str) -> Option<&str> {
-    let (verb, pane) = reason.split_once(' ')?;
-    PANE_SWIPE_VERBS.contains(&verb).then_some(pane).filter(|pane| !pane.is_empty())
-}
 
 impl Db {
     /// Open or create the database, WAL mode, busy timeout, and schema.
@@ -251,8 +161,7 @@ impl Db {
             );
             CREATE INDEX IF NOT EXISTS events_card_id_idx ON events(card_id);
             CREATE INDEX IF NOT EXISTS events_type_ts_ms_idx ON events(type, ts_ms);
-            CREATE INDEX IF NOT EXISTS events_refs_idx
-                ON events(json_extract(data, '$.refs[0]'));
+DROP INDEX IF EXISTS events_refs_idx;
             CREATE INDEX IF NOT EXISTS events_pane_idx
                 ON events(json_extract(data, '$.source.pane'), ts_ms);
             CREATE INDEX IF NOT EXISTS events_source_uri_idx
@@ -535,106 +444,6 @@ impl Db {
             cards.push((from_json(data)?, latest_swipe(&conn, &id)?));
         }
         Ok(cards)
-    }
-
-    /// The story around one card: the card itself, its transcript siblings, the cards
-    /// of the panes it lived in (with the cards that launched those panes and every
-    /// steering swipe they took), and for an ingested card the newest cards of the
-    /// same producer. `None` when `id` names no stored card.
-    pub fn thread(&self, id: &str) -> Result<Option<Thread>> {
-        let conn = self.conn.lock().unwrap();
-        let Some(anchor) = card_on(&conn, id)? else { return Ok(None) };
-        let mut cards: HashMap<String, Card> = HashMap::from([(anchor.id.clone(), anchor.clone())]);
-        // The copy's origin: a reload id is `reload:<original id>:<uuid>`.
-        if let Some((original, _)) = anchor.id.strip_prefix("reload:").and_then(|rest| rest.rsplit_once(':'))
-            && let Some(card) = card_on(&conn, original)?
-        {
-            cards.entry(card.id.clone()).or_insert(card);
-        }
-        // Every swipe that names a pane, read once for every pass. The connection lock
-        // keeps new swipes out until this call returns.
-        let naming: Vec<(String, String, i64)> = conn
-            .prepare(
-                "SELECT card_id, json_extract(data, '$.reason'), json_extract(data, '$.at_ms')
-                 FROM events
-                 WHERE type = ?1 AND json_extract(data, '$.reason') IS NOT NULL",
-            )?
-            .query_map(params![crate::events::T_SWIPE], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .into_iter()
-            .filter_map(|(card_id, reason, at_ms)| {
-                pane_of_reason(&reason).map(|pane| (card_id, pane.to_owned(), at_ms))
-            })
-            .collect();
-        // Transcript family first, then the pane families, to a fixed point: a report's
-        // launcher joins through its pane, and that launcher's own swipes can name more panes.
-        for _ in 0..3 {
-            let mut changed = false;
-            let report_refs: Vec<String> = cards
-                .values()
-                .filter(|card| card.id.starts_with("done:") || card.id.starts_with("exited:"))
-                .filter_map(|card| card.refs.first().filter(|r| !r.is_empty()).cloned())
-                .collect();
-            for reference in report_refs {
-                for card in cards_by_refs(&conn, &reference)? {
-                    changed |= cards.insert(card.id.clone(), card).is_none();
-                }
-            }
-            // Swipes on included cards widen the pane windows, and in-window ones pull
-            // their launcher cards in.
-            let mut pane_mentions: HashMap<String, Vec<i64>> = HashMap::new();
-            for card in cards.values() {
-                if let Some(pane) = card.source.pane.as_deref().filter(|pane| !pane.is_empty()) {
-                    pane_mentions.entry(pane.to_owned()).or_default().push(card.created_ms);
-                }
-            }
-            for (card_id, pane, at_ms) in &naming {
-                if cards.contains_key(card_id) {
-                    pane_mentions.entry(pane.clone()).or_default().push(*at_ms);
-                }
-            }
-            for (pane, mentions) in &pane_mentions {
-                let start = mentions.iter().min().copied().unwrap_or_default() - PANE_WINDOW_MS;
-                let end = mentions.iter().max().copied().unwrap_or_default() + PANE_WINDOW_MS;
-                for card in cards_by_pane_window(&conn, pane, start, end)? {
-                    changed |= cards.insert(card.id.clone(), card).is_none();
-                }
-                for card_id in naming
-                    .iter()
-                    .filter(|(_, named, at)| named == pane && (start..=end).contains(at))
-                    .map(|(card_id, _, _)| card_id)
-                {
-                    if let Some(card) = card_on(&conn, card_id)? {
-                        changed |= cards.insert(card.id.clone(), card).is_none();
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        // Producer family: an ingested card carries its producer's alert history.
-        if !anchor.source.uri.is_empty() && !anchor.source.uri.starts_with("tmux://pane/") {
-            for card in cards_by_source(&conn, &anchor.source.uri)? {
-                cards.entry(card.id.clone()).or_insert(card);
-            }
-        }
-        let mut ordered: Vec<Card> = cards.into_values().collect();
-        ordered.sort_by(|a, b| a.created_ms.cmp(&b.created_ms).then_with(|| a.id.cmp(&b.id)));
-        let truncated = ordered.len().saturating_sub(100);
-        if truncated > 0 {
-            ordered.drain(..truncated);
-        }
-        let items = ordered
-            .into_iter()
-            .map(|card| {
-                let swipes = swipes_of(&conn, &card.id)?;
-                Ok(ThreadItem { card, swipes })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Some(Thread { items, truncated }))
     }
 
     pub(crate) fn answer_lock(&self, card_id: &str) -> Arc<Mutex<()>> {

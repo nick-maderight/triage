@@ -183,7 +183,7 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/queue", axum::routing::get(queue))
         .route("/v1/stream", axum::routing::get(stream))
         .route("/v1/ingest", axum::routing::post(ingest))
-        .route("/v1/cards/{id}/context", axum::routing::get(context))
+        .route("/v1/cards/{id}/context", axum::routing::get(context).post(open_context))
         .route("/v1/cards/{id}/answer", axum::routing::post(answer))
         .route("/v1/cards/{id}/skip", axum::routing::post(skip))
         .route("/v1/cards/{id}/later", axum::routing::post(later))
@@ -1769,34 +1769,45 @@ async fn history(
     }
 }
 
-/// A card's context thread. Unlike history rows, items carry the full card, body
-/// included: the thread exists to show the whole story.
+/// Start a card's Context, or hand back the recap that still covers its session.
+async fn open_context(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> axum::response::Response {
+    context_view(state, id, crate::cards::recap::open).await
+}
+
+/// A card's Context as it stands.
 async fn context(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> axum::response::Response {
-    let result = tokio::task::spawn_blocking({
-        let id = id.clone();
-        move || state.db.thread(&id)
+    context_view(state, id, |path| {
+        crate::cards::recap::view(&path).ok_or_else(|| "no recap was started".to_owned())
     })
-    .await;
-    match result {
-        Ok(Ok(Some(thread))) => {
-            let items: Vec<_> = thread
-                .items
-                .into_iter()
-                .map(|item| serde_json::json!({"card": item.card, "swipes": item.swipes}))
-                .collect();
-            axum::Json(serde_json::json!({
-                "anchor": id,
-                "items": items,
-                "truncated": thread.truncated,
-            }))
-            .into_response()
-        }
-        Ok(Ok(None)) => error_response(axum::http::StatusCode::NOT_FOUND, "card not found"),
-        Ok(Err(error)) => internal_error(error),
-        Err(error) => internal_error(error),
+    .await
+}
+
+async fn context_view(
+    state: Arc<AppState>,
+    id: String,
+    view: fn(std::path::PathBuf) -> Result<crate::cards::recap::View, String>,
+) -> axum::response::Response {
+    let card = match tokio::task::spawn_blocking(move || state.db.card(&id)).await {
+        Ok(Ok(Some((card, _)))) => card,
+        Ok(Ok(None)) => return error_response(axum::http::StatusCode::NOT_FOUND, "card not found"),
+        Ok(Err(error)) => return internal_error(error),
+        Err(error) => return internal_error(error),
+    };
+    let Some(path) = crate::cards::recap::transcript(&card) else {
+        return error_response(
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "this card names no omp session",
+        );
+    };
+    match view(path) {
+        Ok(view) => axum::Json(view).into_response(),
+        Err(error) => error_response(axum::http::StatusCode::NOT_FOUND, error.as_str()),
     }
 }
 

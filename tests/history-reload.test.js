@@ -38,6 +38,7 @@ function harness(apiImpl) {
     sourceName: () => 'proj',
     stamp: () => null,
     clock: () => '12:00',
+    recappable: (c) => Boolean(c.refs?.length),
     Date,
   });
   vm.runInContext(
@@ -47,7 +48,7 @@ function harness(apiImpl) {
   return { context, log };
 }
 
-const card = { id: 'x', title: 'T' };
+const card = { id: 'x', title: 'T', refs: ['session.jsonl'] };
 
 test('reload success posts, announces, refreshes and toggles the button', async () => {
   const button = { disabled: false };
@@ -122,6 +123,8 @@ test('history rows carry a Reload button unless deferred or missing an id', asyn
   }
   assert.equal(reload({ card, swipe: { action: 'later' } }), undefined);
   assert.equal(reload({ card: { title: 'no id' }, swipe: { action: 'done' } }), undefined);
+  const plain = foot({ card: { id: 'x', title: 'T' }, swipe: { action: 'done' } }).kids;
+  assert.ok(!plain.some((k) => /\bh-context\b/.test(k.props.class)), 'no Context without a transcript');
 
   const button = { disabled: false };
   await reload({ card, swipe: { action: 'done' } }).props.onclick({ currentTarget: button });

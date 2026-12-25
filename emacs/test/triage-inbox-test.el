@@ -703,6 +703,32 @@ A click leaves the pinned window selected, and so does marked text."
         (triage-inbox-executor)
         (should (equal offered "Default (omp smol role)"))))))
 
+(ert-deftest triage-context-test-recap-shows-facts-then-the-finished-recap ()
+  "A running recap shows its facts, and the finished recap replaces them."
+  (let* ((buffer (get-buffer-create "*triage context test*"))
+         (views (list '((running . t) (body . "## Facts\n- Exit: none recorded") (error))
+                      '((running . nil) (body . "## Recap\n- **Goal**: ship\n\n## Facts\n- Exit: none recorded") (error))))
+         (timers nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'triage-api-request)
+                   (lambda (_method _path &rest args)
+                     (funcall (plist-get args :then) (pop views))))
+                  ((symbol-function 'run-at-time)
+                   (lambda (&rest args) (push args timers))))
+          (with-current-buffer buffer
+            (triage-context-mode)
+            (setq triage-context--token 0))
+          (triage-context--load buffer "done:%5:entry")
+          (with-current-buffer buffer
+            (should (string-match-p "Exit: none recorded" (buffer-string)))
+            (should (string-match-p "Writing the recap…" (buffer-string))))
+          (should timers)
+          (apply (nth 2 (car timers)) (nthcdr 3 (car timers)))
+          (with-current-buffer buffer
+            (should (string-match-p "Goal" (buffer-string)))
+            (should-not (string-match-p "Writing the recap…" (buffer-string)))))
+      (kill-buffer buffer))))
+
 (ert-deftest triage-history-test-lists-handled-rows-only ()
   "History lists handled rows and leaves finished queue cards in the deck."
   (with-temp-buffer

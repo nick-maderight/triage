@@ -110,7 +110,7 @@ const SHAPES = {
   plan: { id: 'plan', kind: 'plan', source: tmux('%4'), allow_other: true, options },
   finding: { id: 'finding', kind: 'finding', source: { uri: 'urn:rule' }, options },
   'finding with questions': { id: 'finding-questions', kind: 'finding', source: { uri: 'urn:rule' }, allow_other: true, options, questions },
-  reply: { id: 'done:%5:entry', kind: 'info', source: tmux('%5'), body: 'Shipped the fix.' },
+  reply: { id: 'done:%5:entry', kind: 'info', source: tmux('%5'), body: 'Shipped the fix.', refs: ['/s/2026-12-25T00-00-00-000Z_01a2ade0-67e8-76f2-98c2-a2fe3acf0f8e.jsonl'] },
   'report with an open step': { id: 'done:%6:entry', kind: 'info', source: tmux('%6'), star: step },
   'reply without a final report': { id: 'done:%7:entry', kind: 'info', source: tmux('%7'), report_due: true },
   'ended session': { id: 'exited:%8:-', kind: 'info', source: tmux('%8') },
@@ -123,9 +123,9 @@ const SHAPES = {
 
 // The buttons each card shows, in order, each with its key. `*` marks the primary, which Enter
 // runs. A card without one answers Enter with its recommended option.
-const REST = ['Skip s', 'Context t', 'Later l'],
+const REST = ['Skip s', 'Later l'],
   PROMPT = ['Dispatch new session d', 'Send next prompt m', 'Acknowledge & close C', ...REST],
-  REPLY = ['Acknowledge a', ...REST],
+  REPLY = ['Acknowledge a', 'Skip s', 'Later l'],
   STEP = (pane) => ['*Plan next step p', 'Dispatch new session d', ...(pane ? ['Send next prompt m'] : []), 'Do next step D'];
 const DOCKS = {
   ask: ['Yes x', ...PROMPT, 'Peek v', 'Jump J'],
@@ -133,7 +133,7 @@ const DOCKS = {
   plan: ['Yes x', ...PROMPT, 'Peek v', 'Jump J'],
   finding: ['Plan into + Act x', 'Dispatch new session d', ...REST],
   'finding with questions': ['Plan into + Act x', 'Dispatch new session d', ...REST],
-  reply: ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', ...REPLY, 'Peek v', 'Jump J'],
+  reply: ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Acknowledge a', 'Skip s', 'Context t', 'Later l', 'Peek v', 'Jump J'],
   'report with an open step': ['Plan into + Act x', ...STEP(true), 'Acknowledge & close C', ...REPLY, 'Peek v', 'Jump J'],
   'reply without a final report': ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Request final report r', ...REPLY, 'Peek v', 'Jump J'],
   'ended session': ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Restore run R', ...REPLY, 'Peek v', 'Jump J'],
@@ -242,7 +242,8 @@ test('each key keeps one meaning on every card', () => {
   assert.deepEqual(press(SHAPES['reply without a final report'], 'r'), ['report done:%7:entry']);
   assert.deepEqual(press(SHAPES['ended session'], 'R'), ['restore exited:%8:-']);
   assert.deepEqual(press(finding, 's'), ['skip finding']);
-  assert.deepEqual(press(finding, 't'), ['context finding']);
+  assert.deepEqual(press(finding, 't'), [], 't opens Context only on a card that names an omp session');
+  assert.deepEqual(press(reply, 't'), ['context done:%5:entry']);
   assert.deepEqual(press(finding, 'l'), ['later finding 60'], 'l defers the card one hour at once');
   assert.deepEqual(press(finding, 'n'), ['focus note']);
   assert.deepEqual(press(ask, 'o'), ['other ask']);

@@ -179,6 +179,8 @@ const S = {
     shownPane = (c) => (ompsdkOf(c) || dshOf(c) ? null : paneOf(c)),
     paneApi = (pane) => `/v1/panes/${enc(pane)}`,
     restorable = (c) => c.kind === 'info' && /^(exited|reload:exited):/.test(c.id),
+    // A card names an omp session when one of its refs is that session's transcript.
+    recappable = (c) => (c.refs || []).some((ref) => /_[0-9a-f-]{36}\.jsonl$/.test(ref)),
     // The step a report left open, named by its `Recommended action:` line.
     hasStep = (c) => c.kind === 'info' && Boolean(c.star?.action),
     // A plan card shows its execution fields beside its options, never on a question step.
@@ -279,7 +281,7 @@ const S = {
       run: () => $('.remind button')?.focus({ preventScroll: true }),
     },
     skip: { key: 's', label: 'Skip', run: (c) => act(c, 'skip', {}, 'skip') },
-    context: { key: 't', label: 'Context', run: (c) => openContext(c.id) },
+    context: { key: 't', label: 'Context', offered: recappable, run: (c) => openContext(c.id) },
     later: { key: 'l', label: 'Later', offered: (c) => !choiceOf(c), run: (c) => act(c, 'later', { minutes: 60 }, 'later') },
     peek: {
       key: 'v',
@@ -1138,11 +1140,11 @@ const S = {
       }
     });
   }
-  // Clamp Situation, Task, Plan and context-thread Report prose to keep the rest in reach. A
+  // Clamp Situation, Task and Plan prose to keep the rest in reach. A
   // question's own step shows its Situation whole, because that text is the question's material.
   const clampable = (label, card) =>
     !(label === 'Situation' && card.questions?.length && card.questions[draft(card).step]?.star) &&
-    (label === 'Situation' || label === 'Task' || label === 'Plan' || label === 'Report');
+    (label === 'Situation' || label === 'Task' || label === 'Plan');
   // The final reply and a note with no action above it show no label. Screen readers keep it.
   const BARE = ['Reply', 'Note'];
   function block(c, label, ...kids) {
@@ -1236,7 +1238,7 @@ const S = {
       const p = $('.block-content > .md', section);
       $('.more', section).hidden = !(
         section.classList.contains('open')
-          ? matchMedia('(max-width: 639px)').matches || section.closest('#context') != null
+          ? matchMedia('(max-width: 639px)').matches
           : p && p.scrollHeight > p.clientHeight + 1
       );
     });
@@ -3678,6 +3680,7 @@ const S = {
         ),
         s.action !== 'later' &&
           c.id &&
+          recappable(c) &&
           h(
             'button',
             {
@@ -3841,85 +3844,38 @@ const S = {
     for (const c of cards) await settle(c, api(`/v1/cards/${enc(c.id)}/close`, {}));
   }
 
-  // The context thread: one card's whole story, oldest first.
+  // Context shows a recap of the card's session and a diagnosis of its harness. The facts come first.
   async function openContext(id) {
     S.contextId = id;
     const token = ++S.contextToken,
       d = $('#context'),
-      list = $('#context-list'),
-      hint = $('#context-hint');
-    list.replaceChildren(el('li', 'muted', 'Loading context…'));
-    hint.textContent = '';
+      body = $('#context-body'),
+      hint = $('#context-hint'),
+      path = `/v1/cards/${enc(id)}/context`,
+      live = () => token === S.contextToken && d.open;
+    let shown = '';
+    body.replaceChildren();
+    hint.textContent = 'Reading the session…';
     showDialog(d);
     try {
-      const data = await api(`/v1/cards/${enc(id)}/context`);
-      if (token !== S.contextToken || !d.open) return;
-      const items = data.items || [];
-      list.replaceChildren(
-        ...(items.length
-          ? items.map((item) => contextItem(item, data.anchor))
-          : [el('li', 'muted', 'No cards in this thread.')]),
-      );
-      // Consecutive cards of one transcript hang together under a left rule.
-      [...list.children].forEach((row, i) => {
-        const refs = items[i]?.card?.refs || [],
-          previous = items[i - 1]?.card?.refs || [];
-        row.classList.toggle('in-session', Boolean(refs[0]) && refs[0] === previous[0]);
-      });
-      hint.textContent = data.truncated ? `${data.truncated} older cards not shown.` : '';
-      updateClamps();
-      const row = $('.context-item.anchor', list) ?? list.firstElementChild;
-      // scrollIntoView scrolls the overflow-hidden dialog too and buries its header,
-      // so only the list moves, and the anchor starts at its top edge.
-      if (row) list.scrollTop = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
-      row?.focus({ preventScroll: true });
-      announce('Context opened');
+      for (let view = await api(path, {}); live(); view = await api(path)) {
+        if (view.body !== shown) {
+          shown = view.body;
+          body.replaceChildren(el('div', 'md', md(shown)));
+        }
+        hint.textContent = view.error
+          ? `The recap could not be written: ${view.error}`
+          : view.running && shown
+            ? 'Writing the recap…'
+            : view.running
+              ? 'Reading the session…'
+              : '';
+        if (!view.running) return announce('Context opened');
+        await new Promise((done) => setTimeout(done, 2000));
+      }
     } catch (e) {
-      if (token === S.contextToken && d.open)
-        list.replaceChildren(
-          h('li', { class: 'muted', role: 'status' }, `Context could not be loaded: ${e.message}`),
-        );
+      if (live()) hint.textContent = `Context could not be loaded: ${e.message}`;
     }
-  }
-  function contextItem(item, anchorId) {
-    const c = item?.card || {},
-      swipes = item?.swipes || [],
-      s = swipes[swipes.length - 1] || {},
-      at = stamp(c.created_ms),
-      opt = Number.isInteger(s.option) ? c.options?.[s.option]?.label : null,
-      status =
-        s.action === 'done'
-          ? `done${s.reason ? ` (${s.reason})` : ''}`
-          : String(s.action || 'queued'),
-      details = [opt, s.text !== opt && s.text, s.note && `Note: ${s.note}`].filter(Boolean),
-      anchor = c.id === anchorId,
-      superseded = s.reason === 'superseded';
-    return h(
-      'li',
-      {
-        class: `context-item${anchor ? ' anchor' : ''}${superseded ? ' superseded' : ''}`,
-        tabindex: anchor ? '-1' : null,
-      },
-      el(
-        'div',
-        'h-meta',
-        chip(c.kind || 'unknown'),
-        rowStatus(item),
-        el('span', 'h-source', sourceName(c.source || {})),
-        at == null
-          ? el('span', null, 'Time unknown')
-          : h('time', { datetime: new Date(at).toISOString() }, clock(at)),
-        anchor && el('span', 'tag', 'This card'),
-      ),
-      h('p', { class: 'h-title', title: c.title || null }, c.title || 'Untitled card'),
-      el(
-        'p',
-        'h-result',
-        el('span', 'status', status),
-        details.length ? ` · ${details.join(' · ')}` : '',
-      ),
-      c.body ? block(c, 'Report', el('div', 'md', md(c.body))) : null,
-    );
   }
   function updateAges() {
     document.querySelectorAll('[data-age]').forEach((el) => {
