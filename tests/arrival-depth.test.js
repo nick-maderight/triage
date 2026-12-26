@@ -48,7 +48,7 @@ function queueHarness({ cards = [], idx = 0 }) {
       Date: { now: () => 1000 },
       window: { matchMedia: () => ({ matches: true }) },
     });
-  vm.runInContext(`${functionSource('applyQueue')}\nglobalThis.applyQueue = applyQueue;`, context);
+  vm.runInContext(`${functionSource('setDeck')}\n${functionSource('applyQueue')}\nglobalThis.applyQueue = applyQueue;`, context);
   return { state, update: (incoming) => context.applyQueue({ cards: incoming, version: 2 }) };
 }
 

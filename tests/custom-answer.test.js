@@ -62,7 +62,6 @@ test('custom answers are hidden from findings and available on ask and plan card
       button: (_card, _action, className, props, onClick, ...children) =>
         node('button', { ...props, class: className, onClick }, ...children),
       render() {},
-      micButton: () => null,
       snapshot: () => ({}),
       announce() {},
       focusPrimary() {},
@@ -184,6 +183,7 @@ test('plan cards from the queue render and answer through the answer route', asy
     toasts = [],
     functions = [
       'actionBlocked',
+      'setDeck',
       'applyQueue',
       'countsFrom',
       'draft',
@@ -222,7 +222,6 @@ test('plan cards from the queue render and answer through the answer route', asy
       listPanel: () => null,
       remindRows: () => null,
       choiceOf: (item) => item.kind === 'info' && (item.options?.length ?? 0) >= 2,
-      micButton: () => null,
       emptyHistory() {},
       window: { matchMedia: () => ({ matches: true }) },
       $: (selector) => (selector === '#other-text' || selector === '#other-btn' ? { focus() {} } : null),

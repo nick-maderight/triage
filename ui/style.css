@@ -940,13 +940,12 @@ main {
   background: var(--hue);
   color: var(--on-hue);
 }
-.other-form,
-.field-row {
+.other-form {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-:is(.other-form, .field-row) > .field {
+.other-form > .field {
   flex: 1;
   min-width: 0;
 }
@@ -2271,7 +2270,7 @@ dialog.picker::backdrop {
   .sheet-context-source {
     flex: 0 100 auto;
   }
-  /* The prompt's label shares its row with the microphone and Attach image. */
+  /* The prompt's label shares its row with Attach image. */
   .compose-text {
     display: grid;
     flex: 1 0 auto;
@@ -2744,32 +2743,6 @@ dialog.picker::backdrop {
   white-space: nowrap;
   color: var(--muted);
   font-size: 13px;
-}
-
-/* Dictation puts one microphone beside each text field. It shows once the browser offers speech recognition on any engine. */
-:root:not([data-dictation='on']) .mic {
-  display: none;
-}
-.mic::before {
-  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3ZM19 10v2a7 7 0 0 1-14 0v-2M12 19v3'/%3E%3C/svg%3E");
-  content: '';
-  width: 16px;
-  height: 16px;
-  background: currentColor;
-  -webkit-mask: var(--icon) center / contain no-repeat;
-  mask: var(--icon) center / contain no-repeat;
-}
-.mic[aria-pressed='true'] {
-  background: var(--negative-bg);
-  color: var(--negative-fg);
-}
-.compose > h3 {
-  font-weight: 600;
-}
-.dictation-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin: 12px 0 20px;
 }
 
 /* The on-screen keyboard shrinks the visual viewport without resizing the page. Pin an open sheet

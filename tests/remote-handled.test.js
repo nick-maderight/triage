@@ -53,7 +53,10 @@ function queueHarness({ cards, shownId, idx = 0, pending = null }) {
       return timers.length;
     },
   });
-  vm.runInContext(`${functionSource('unsent')}\n${functionSource('applyQueue')}\nglobalThis.applyQueue = applyQueue;`, context);
+  vm.runInContext(
+    `${['unsent', 'setDeck', 'applyQueue'].map((name) => functionSource(name)).join('\n')}\nglobalThis.applyQueue = applyQueue;`,
+    context,
+  );
   return { state, context, toasts, renders, leaves, timers };
 }
 

@@ -7,7 +7,7 @@ fn db() -> Db {
 }
 
 #[test]
-fn open_drops_the_removed_phrases_column_and_keeps_the_dictionary() {
+fn open_drops_the_removed_dictation_table() {
     let dir = std::env::temp_dir().join(format!("triage-db-migrate-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("triage.sqlite");
@@ -16,27 +16,23 @@ fn open_drops_the_removed_phrases_column_and_keeps_the_dictionary() {
         conn.execute_batch(
             "CREATE TABLE dictation (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
-                dictionary TEXT NOT NULL,
-                phrases TEXT NOT NULL
+                dictionary TEXT NOT NULL
             );
-            INSERT INTO dictation (id, dictionary, phrases) VALUES (1, 'forge jo = Forgejo', 'Ship it.');",
+            INSERT INTO dictation (id, dictionary) VALUES (1, 'forge jo = Forgejo');",
         )
         .unwrap();
     }
     let db = Db::open(&path).unwrap();
-    assert_eq!(db.dictation().unwrap(), "forge jo = Forgejo");
-    let columns: Vec<String> = db
-        .conn
-        .lock()
-        .unwrap()
-        .prepare("SELECT name FROM pragma_table_info('dictation')")
-        .unwrap()
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .collect::<Result<Vec<String>, _>>()
-        .unwrap();
-    assert_eq!(columns, vec!["id", "dictionary"]);
     drop(db);
+    let conn = Connection::open(&path).unwrap();
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'dictation'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

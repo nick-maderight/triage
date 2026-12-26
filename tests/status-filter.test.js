@@ -62,7 +62,7 @@ function queueHarness({ cards = [], idx = 0 } = {}) {
       window: { matchMedia: () => ({ matches: true }) },
     });
   vm.runInContext(
-    `${statusSource}\n${functionSource('applyQueue')}\n${functionSource('filterDeck')}\n` +
+    `${statusSource}\n${functionSource('setDeck')}\n${functionSource('applyQueue')}\n${functionSource('filterDeck')}\n` +
       `${functionSource('finishedCards')}\n${functionSource('closeFinished')}\n` +
       'Object.assign(globalThis, { applyQueue, filterDeck, finishedCards, closeFinished });',
     context,

@@ -20,7 +20,7 @@
       (setq triage-inbox--idx 1
             triage-inbox--shown-id "c2"
             triage-inbox--shown-card second
-            triage-inbox--top first)
+            triage-inbox--ids (mapcar (lambda (card) (alist-get 'id card)) (list first second third)))
       (puthash "c2" t triage-queue--inflight)
       (setq triage-queue-cards (list first third))
       (cl-letf (((symbol-function 'triage-inbox--render) #'ignore))
@@ -166,7 +166,7 @@
        (triage-inbox-mode)
        (setq triage-inbox--shown-card (car triage-queue-cards)
              triage-inbox--shown-id (alist-get 'id triage-inbox--shown-card)
-             triage-inbox--top (car triage-queue-cards)
+             triage-inbox--ids (mapcar (lambda (card) (alist-get 'id card)) triage-queue-cards)
              triage-queue-shown-id triage-inbox--shown-id)
        (unwind-protect
            (cl-letf (((symbol-function 'float-time) (lambda (&optional _) now))
