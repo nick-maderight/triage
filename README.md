@@ -10,7 +10,7 @@ Triage is one decision inbox for scheduled jobs and for omp and ompsdk sessions.
   - [Plan into](#plan-into)
   - [ompsdk sessions](#ompsdk-sessions)
 - [Event input](#event-input)
-- [HTTP routes](#http-routes)
+  - [Usage metrics](#usage-metrics)
 - [CLI](#cli)
 - [Requirements](#requirements)
 - [Build and install](#build-and-install)
@@ -208,7 +208,8 @@ A finding with `record_only: true` launches nothing through its answer. Dispatch
 | GET | `/v1/panes/{pane}/peek` | Return the pane's redacted visible screen with its `width` and `height` in cells and its asking, waiting, working, or other state. For `ompsdk:<sid>`, return the redacted end of that session's transcript with zero width and height. |
 | POST | `/v1/panes/{pane}/send` | Send text to an omp pane or an `ompsdk:<sid>` session at any time. A running turn takes it by steering, which closes an open question, and an idle ompsdk session takes it as its next prompt. Refuses a pane that runs no omp, a composer that holds a draft, and text that opens with a blocked command prefix. |
 | POST | `/v1/panes/{pane}/jump` | Jump tmux to a pane. |
-
+| POST | `/v1/usage` | Count one use of a client control. Body `{client, device, input, name}`. `client` is `web` or `emacs`, `device` is `phone`, `tablet` or `desktop`, `input` is `key` or `pointer`, and `name` holds up to 40 lowercase letters, digits and hyphens. Returns `{ok:true}`, or 400 `invalid usage event`. |
+| GET | `/metrics` | Return the usage metrics in the Prometheus text format. The queue gauges are read as the request arrives. |
 ## CLI
 
 - `triage serve [--listen 127.0.0.1:7340] [--db PATH] [--session NAME] [--engine omp|ompsdk|dsh] [--ompsdk-socket PATH] [--model SELECTOR] [--thinking LEVEL] [--executor SELECTOR] [--allow-host HOST]... [--top-model SELECTOR]...` starts the server and pane tracker.
@@ -251,6 +252,26 @@ install -Dm644 deploy/triage-draft.service ~/.config/systemd/user/triage-draft.s
 systemctl --user daemon-reload
 systemctl --user enable --now triage-draft.service
 ```
+
+## Usage metrics
+
+The daemon counts how the inbox is used with OpenTelemetry instruments and serves them at `GET /metrics` in the Prometheus text format. Nothing leaves the machine until something scrapes that route. Labels hold kinds, names, routes, model selectors and source addresses such as `dagu://rule`, never the text of a card, a note or a prompt. Counters start from zero when the daemon restarts.
+
+The web inbox reports each card action it runs and each sheet it opens to `POST /v1/usage`. The Emacs client reports each card action and sends `X-Triage-Client: emacs` with every request. `client` reads `web` for a browser, `emacs` for that header and `other` for everything else.
+
+`src/metrics.rs` holds every instrument.
+
+| Instrument | Type | Prometheus series | Labels |
+| --- | --- | --- | --- |
+| `triage.cards.created` | counter | `triage_cards_created_total` | `kind`, `priority`, `source`, `status`, `level` |
+| `triage.cards.resolved` | counter | `triage_cards_resolved_total` | `kind`, `priority`, `source`, `status`, `action`, `reason` |
+| `triage.card.wait` | histogram, unit `s` | `triage_card_wait_seconds_bucket`, `_sum`, `_count` | `kind`, `action`, `reason` |
+| `triage.queue.cards` | gauge | `triage_queue_cards` | `kind`, `priority` |
+| `triage.queue.deferred` | gauge | `triage_queue_deferred` | none |
+| `triage.queue.oldest.age` | gauge, unit `s` | `triage_queue_oldest_age_seconds` | none |
+| `http.server.request.duration` | histogram, unit `s` | `http_server_request_duration_seconds_bucket`, `_sum`, `_count` | `http_request_method`, `http_route`, `http_response_status_code`, `client` |
+| `triage.launches` | counter | `triage_launches_total` | `engine`, `mode`, `task`, `model`, `result` |
+| `triage.ui.events` | counter | `triage_ui_events_total` | `client`, `device`, `input`, `name` |
 
 ## Configuration
 

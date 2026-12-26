@@ -112,11 +112,13 @@ STATUS is nil when the daemon could not be reached."
   (message "Triage: %s" message))
 
 (defun triage-api--headers (post)
-  "Return request headers, adding a JSON content type when POST is non-nil."
+  "Return request headers naming this client. Add a JSON content type when POST."
   (if post
       '(("Accept" . "application/json")
-        ("Content-Type" . "application/json"))
-    '(("Accept" . "application/json"))))
+        ("Content-Type" . "application/json")
+        ("X-Triage-Client" . "emacs"))
+    '(("Accept" . "application/json")
+      ("X-Triage-Client" . "emacs"))))
 
 (cl-defun triage-api-request (method path &key body then else (timeout 120))
   "Send METHOD to PATH asynchronously and return the curl process.

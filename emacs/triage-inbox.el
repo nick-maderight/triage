@@ -91,6 +91,7 @@ Every card key comes from `triage-card-actions', so the keys match the table.")
   (add-hook 'window-size-change-functions #'triage-inbox--resized 90 t)
   (add-hook 'window-configuration-change-hook #'triage-inbox--pin-later nil t)
   (add-hook 'pre-command-hook #'triage-inbox--pin-leave nil t)
+  (add-hook 'post-command-hook #'triage-inbox--track nil t)
   (add-hook 'quit-window-hook #'triage-inbox--pin-quit nil t)
   ;; The stretch lines the header up with the centered text below it.
   (setq-local header-line-format
@@ -107,6 +108,16 @@ Every card key comes from `triage-card-actions', so the keys match the table.")
   "Return the current question step of CARD."
   (triage-draft-step (triage-queue-draft card)))
 
+(defun triage-inbox--track ()
+  "Tell the daemon which card action the last command ran.
+The daemon counts the action's name in its usage metrics."
+  (when-let* ((row (seq-find (lambda (row)
+                               (eq (plist-get (cdr row) :command) this-command))
+                             triage-card-actions)))
+    (triage-api-request 'post "/v1/usage"
+      :body `((client . "emacs") (device . "desktop") (input . "key")
+              (name . ,(symbol-name (car row))))
+      :else #'ignore)))
 (defun triage-inbox--offers-p (id)
   "Return non-nil when action ID is available on the shown card.
 Inspect the deck in its buffer, independent of the caller's buffer."
