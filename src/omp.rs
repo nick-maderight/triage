@@ -3302,6 +3302,20 @@ mod tests {
     }
 
     #[test]
+    fn review_files_reads_each_review_file_line() {
+        let report = "R: Batch written.\nRemaining: none\nReview file: /work/leads.csv\n- **Review file:** /work/draft.eml\nReview file: none\nReview file:\nRecommended action: none";
+        assert_eq!(review_files(report), vec!["/work/leads.csv", "/work/draft.eml"]);
+        assert_eq!(
+            recommended_action("R: Batch written.\nRecommended action: Load the batch.\nReview file: /work/leads.csv"),
+            Some((
+                "R: Batch written.\n\nReview file: /work/leads.csv".to_owned(),
+                "Load the batch.".to_owned()
+            )),
+            "a review line ends the recommended step"
+        );
+    }
+
+    #[test]
     fn a_remaining_line_after_the_recommended_action_stays_in_the_report() {
         assert_eq!(
             recommended_action("R: Shipped.\nRecommended action: none\nRemaining: Push main, held by the hook."),

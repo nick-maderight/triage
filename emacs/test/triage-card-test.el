@@ -121,6 +121,12 @@
     (should-not (triage-card-offers-p card 'close 0))
     (should-not (triage-card-offers-p card 'request 0))))
 
+(ert-deftest triage-card-test-files-offered-only-with-files ()
+  "View file needs a card that hands over a file."
+  (let ((card '((id . "f1") (kind . "finding") (title . "Batch"))))
+    (should (triage-card-offers-p (cons '(files . ("/tmp/leads.csv")) card) 'files 0))
+    (should-not (triage-card-offers-p card 'files 0))))
+
 (ert-deftest triage-card-test-request-report-needs-due-and-pane ()
   "Request final report needs report_due and a pane on an info card."
   (should (triage-card-offers-p

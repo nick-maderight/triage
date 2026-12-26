@@ -2835,6 +2835,30 @@ fn agent_done_report_with_an_open_step_keeps_the_warning() {
     assert_eq!(turn.level, "warn");
     assert_eq!(turn.action, "Push the release.");
 }
+
+#[test]
+fn a_report_card_names_its_review_files() {
+    let turn = reply_turn(
+        "ENVOY_STATUS: complete\nR: Batch written.\nRemaining: none\nReview file: out.csv\nRecommended action: none".to_owned(),
+        None,
+        false,
+        true,
+    );
+    let source = Source { cwd: "/work".to_owned(), ..Source::default() };
+    let card = turn_card("done:batch".to_owned(), source, Vec::new(), Star::default(), turn);
+    assert_eq!(card.files, vec!["/work/out.csv"]);
+    assert!(card.body.as_deref().unwrap().contains("Review file: out.csv"), "{:?}", card.body);
+}
+
+#[test]
+fn a_brief_lists_the_files_under_review() {
+    let mut card = finding_card(Path::new("/tmp"));
+    card.refs = vec!["/work/notes.org".to_owned()];
+    card.files = vec!["/work/leads.csv".to_owned()];
+    let brief = dispatch_brief(&card, Start::Goal, Task::Act, None);
+    assert!(brief.contains("## References\n- /work/notes.org\n- /work/leads.csv\n"), "{brief}");
+}
+
 // A report with an open item stays open even when it says `Recommended action: none`.
 #[test]
 fn a_report_with_a_remaining_item_keeps_its_card_open() {

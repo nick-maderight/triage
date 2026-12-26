@@ -336,6 +336,60 @@ async fn remind_refuses_bad_input_with_contract_errors() {
     assert_eq!(call("done:%2:checks", None, 60).await.status(), StatusCode::CONFLICT);
 }
 
+#[tokio::test]
+async fn a_card_file_is_read_only_and_locked_down() {
+    let directory = TestDir::new("triage-card-file");
+    let path = |name: &str| directory.0.join(name);
+    std::fs::write(path("lead \"s\".csv"), "name\nAnn\n").unwrap();
+    std::fs::write(path("page.html"), "<script>1</script>").unwrap();
+    std::fs::write(path("quote.pdf"), "%PDF-1.7\n").unwrap();
+    std::fs::write(path("gone.txt"), "gone").unwrap();
+    let mut card = pending_report("done:files", &[]);
+    card.files = ["lead \"s\".csv", "page.html", "quote.pdf", "gone.txt"]
+        .iter()
+        .map(|name| path(name).display().to_string())
+        .collect();
+    let db = Db::open(&path("triage.sqlite")).unwrap();
+    db.insert_card(&card).unwrap();
+    std::fs::remove_file(path("gone.txt")).unwrap();
+    let state = state(db, None);
+    let get = |id: &str, index: usize| {
+        super::card_file(axum::extract::State(state.clone()), axum::extract::Path((id.to_owned(), index)))
+    };
+    let header = |response: &axum::response::Response, name: &str| {
+        response.headers().get(name).map(|value| value.to_str().unwrap().to_owned())
+    };
+
+    let csv = get("done:files", 0).await;
+    assert_eq!(csv.status(), StatusCode::OK);
+    for (name, value) in [
+        ("content-type", "text/csv; charset=utf-8"),
+        ("x-content-type-options", "nosniff"),
+        ("cache-control", "no-store"),
+        ("cross-origin-resource-policy", "same-origin"),
+        ("referrer-policy", "no-referrer"),
+        ("x-frame-options", "SAMEORIGIN"),
+        ("content-disposition", "inline; filename=\"lead _s_.csv\""),
+        ("content-security-policy", "default-src 'none'; sandbox"),
+    ] {
+        assert_eq!(header(&csv, name).as_deref(), Some(value), "{name}");
+    }
+    assert!(header(&csv, "x-triage-modified").unwrap().parse::<i64>().unwrap() > 0);
+    assert_eq!(axum::body::to_bytes(csv.into_body(), usize::MAX).await.unwrap(), "name\nAnn\n");
+
+    let page = get("done:files", 1).await;
+    assert_eq!(header(&page, "content-type").as_deref(), Some("text/plain; charset=utf-8"));
+    assert_eq!(header(&page, "content-security-policy").as_deref(), Some("default-src 'none'; sandbox"));
+
+    let pdf = get("done:files", 2).await;
+    assert_eq!(header(&pdf, "content-type").as_deref(), Some("application/pdf"));
+    assert_eq!(header(&pdf, "content-security-policy"), None, "a browser's PDF viewer draws nothing under a sandbox");
+
+    for (id, index) in [("done:files", 3), ("done:files", 9), ("done:unknown", 0)] {
+        assert_eq!(get(id, index).await.status(), StatusCode::NOT_FOUND, "{id} {index}");
+    }
+}
+
 struct TestDir(PathBuf);
 
 impl TestDir {
@@ -1532,6 +1586,38 @@ fn info_event_moves_recommended_action_out_of_body() {
 }
 
 #[test]
+fn ingest_reads_files_on_findings_gates_and_info() {
+    let files = |event_type: &str, data: serde_json::Value| {
+        card_from_event(&event(event_type, "urn:test:files", data)).expect("the event makes a card").files
+    };
+    let handed = serde_json::json!(["leads.csv", "/work/draft.eml"]);
+    let expected = ["/work/leads.csv", "/work/draft.eml"];
+    assert_eq!(
+        files(crate::events::T_FINDING, serde_json::json!({"title": "Batch", "cwd": "/work", "files": handed})),
+        expected
+    );
+    assert_eq!(
+        files(
+            crate::events::T_FINDING,
+            serde_json::json!({
+                "title": "Load it?", "cwd": "/work", "files": handed, "record_only": true,
+                "options": [{"label": "Load"}, {"label": "Leave out"}],
+                "gate": {"dag": "autorules-gate", "run": "batch-1", "step": "decide", "decisions": ["apply", "dismiss"]},
+            })
+        ),
+        expected
+    );
+    assert_eq!(
+        files(crate::events::T_INFO, serde_json::json!({"title": "Batch", "cwd": "/work", "files": handed})),
+        expected
+    );
+    assert!(
+        files(crate::events::T_FINDING, serde_json::json!({"title": "Batch", "files": "/work/leads.csv"})).is_empty(),
+        "a value that is not a list hands over nothing and keeps the card"
+    );
+}
+
+#[test]
 fn unknown_event_makes_no_card() {
     let data = serde_json::json!({"detail": "unexpected"});
     assert!(card_from_event(&event("custom.notice", "tool://watcher", data)).is_none());
@@ -2343,6 +2429,24 @@ async fn duplicate_queued_finding_folds_without_queueing() {
         true
     );
     assert_eq!(state.db.queue(crate::events::now_ms()).unwrap().len(), 2);
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_finding_with_other_files_does_not_fold_into_a_queued_one() {
+    let state = state(Db::open(Path::new(":memory:")).unwrap(), None);
+    let (address, server) = start_http_server(state.clone()).await;
+    for (id, file, queued) in [("one", "/work/a.csv", 1), ("two", "/work/b.csv", 2), ("again", "/work/b.csv", 2)] {
+        let event = event_with_id(
+            crate::events::T_FINDING,
+            "jobs://batches",
+            id,
+            serde_json::json!({"title": "Review the batch", "files": [file]}),
+        );
+        let response = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&event).unwrap()).await;
+        assert_eq!(response.status, StatusCode::ACCEPTED);
+        assert_eq!(state.db.queue(crate::events::now_ms()).unwrap().len(), queued, "{id}");
+    }
     server.abort();
 }
 

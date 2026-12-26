@@ -118,6 +118,18 @@
         (should (cl-some (lambda (line) (string-prefix-p heading line)) lines)))
       (should-not (cl-some (lambda (line) (string-prefix-p "Result ─" line)) lines)))))
 
+(ert-deftest triage-render-test-card-lists-its-files ()
+  "A card lists each file it hands over by name, and one without files has no list."
+  (let* ((card '((id . "f1") (kind . "finding") (title . "Batch") (priority . 1)
+                 (source . ((uri . "urn:test") (cwd . "/srv/p")))))
+         (files '(files . ("/srv/p/leads.csv" "/srv/p/draft.eml")))
+         (lines (triage-render-test--draw (cons files card)))
+         (at (lambda (text) (cl-position-if (lambda (line) (string-search text line)) lines))))
+    (should (funcall at "Files ─"))
+    (should (< (funcall at "Files ─") (funcall at "leads.csv") (funcall at "draft.eml")))
+    (should-not (cl-some (lambda (line) (string-prefix-p "Files ─" line))
+                         (triage-render-test--draw card)))))
+
 (ert-deftest triage-render-test-facts-name-the-engine ()
   "The facts name the harness of a session card, and none for a producer card."
   (let ((engine (lambda (card)

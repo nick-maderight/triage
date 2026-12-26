@@ -1242,7 +1242,7 @@ const S = {
     $('#file-state').textContent = files.length > 1 ? `${i + 1} of ${files.length}` : '';
     $('#file-next').hidden = files.length < 2;
     if (fresh) input.value = session ? draft(c).prompt : draft(c).note;
-    input.placeholder = session ? 'Feedback for the session' : 'Feedback, kept as the note on this card';
+    input.placeholder = session ? 'Feedback for the session' : 'Feedback, kept as the card’s note';
     $('#file-send').textContent = session ? 'Send' : 'Done';
     $('#file-hint').textContent = '';
     body.replaceChildren(el('p', 'file-note', 'Reading the file…'));
