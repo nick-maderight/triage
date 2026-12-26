@@ -183,6 +183,7 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/queue", axum::routing::get(queue))
         .route("/v1/stream", axum::routing::get(stream))
         .route("/v1/ingest", axum::routing::post(ingest))
+        .route("/v1/cards/{id}", axum::routing::get(read_card))
         .route("/v1/cards/{id}/context", axum::routing::get(context).post(open_context))
         .route("/v1/cards/{id}/answer", axum::routing::post(answer))
         .route("/v1/cards/{id}/skip", axum::routing::post(skip))
@@ -1810,6 +1811,19 @@ async fn history(
             }
             axum::Json(response).into_response()
         }
+        Ok(Err(error)) => internal_error(error),
+        Err(error) => internal_error(error),
+    }
+}
+
+/// One stored card in full, queued or handled. autorules Leadflow reads it by id.
+async fn read_card(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> axum::response::Response {
+    match tokio::task::spawn_blocking(move || state.db.card(&id)).await {
+        Ok(Ok(Some((card, _)))) => axum::Json(serde_json::json!({"card": card})).into_response(),
+        Ok(Ok(None)) => error_response(axum::http::StatusCode::NOT_FOUND, "card not found"),
         Ok(Err(error)) => internal_error(error),
         Err(error) => internal_error(error),
     }

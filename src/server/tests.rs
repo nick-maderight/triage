@@ -1698,7 +1698,7 @@ async fn history_rows_leave_card_bodies_out() {
     server.abort();
 }
 /// Real card ids carry `/` and `%`. The route only reaches the handler percent-encoded.
-fn context_path(id: &str) -> String {
+fn card_path(id: &str) -> String {
     let id: String = id
         .bytes()
         .map(|byte| match byte {
@@ -1708,7 +1708,83 @@ fn context_path(id: &str) -> String {
             _ => format!("%{byte:02X}"),
         })
         .collect();
-    format!("/v1/cards/{id}/context")
+    format!("/v1/cards/{id}")
+}
+
+fn context_path(id: &str) -> String {
+    format!("{}/context", card_path(id))
+}
+
+/// The autorules rules post cards to these routes and read the answers back. Leadflow and its audit
+/// depend on them too. A removed route or field breaks them with no build error. The Context change
+/// did that on 2026-12-25. Change the autorules caller first, then this test.
+#[tokio::test]
+async fn routes_autorules_reads_keep_their_shape() {
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    let (address, server) = start_http_server(state(db, None)).await;
+    let source = "dagu://autorules-leadflow";
+    let finding = event_with_id(
+        crate::events::T_FINDING,
+        source,
+        "lf-1.v1",
+        serde_json::json!({
+            "title": "Davies: confirm scope",
+            "record_only": true,
+            "star": {"situation": "S", "task": "T", "action": "A"},
+            "options": [{"label": "Send", "draft": "Hi Davies"}],
+        }),
+    );
+    let notice = event_with_id(
+        crate::events::T_INFO,
+        source,
+        "lf-error-1",
+        serde_json::json!({"title": "Notice", "body": "What happened"}),
+    );
+    let mut ids = Vec::new();
+    for event in [finding, notice] {
+        let event = serde_json::to_string(&event).unwrap();
+        let posted = http_request(address, "POST", "/v1/ingest", &event).await;
+        assert_eq!(posted.status, StatusCode::ACCEPTED);
+        ids.push(posted.body["card"].as_str().unwrap().to_owned());
+    }
+
+    let queue = http_request(address, "GET", "/v1/queue", "").await;
+    let queued: Vec<&str> =
+        queue.body["cards"].as_array().unwrap().iter().filter_map(|card| card["id"].as_str()).collect();
+    assert!(ids.iter().all(|id| queued.contains(&id.as_str())), "{queued:?}");
+    assert!(queue.body["deferred"].is_array());
+
+    let read = http_request(address, "GET", &card_path(&ids[0]), "").await;
+    assert_eq!(read.status, StatusCode::OK);
+    let card = &read.body["card"];
+    assert_eq!(card["id"], ids[0].as_str());
+    assert_eq!(card["title"], "Davies: confirm scope");
+    assert!(card["created_ms"].as_i64().unwrap() > 0);
+    assert_eq!(card["star"]["situation"], "S");
+    assert_eq!(card["star"]["task"], "T");
+    assert_eq!(card["star"]["action"], "A");
+    assert_eq!(card["options"][0]["draft"], "Hi Davies");
+    let notice = http_request(address, "GET", &card_path(&ids[1]), "").await;
+    assert_eq!(notice.body["card"]["body"], "What happened");
+    let missing = http_request(address, "GET", "/v1/cards/missing", "").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.body["error"], "card not found");
+
+    let skipped = http_request(address, "POST", &format!("{}/skip", card_path(&ids[0])), "{}").await;
+    assert_eq!(skipped.status, StatusCode::OK);
+    let history_path = "/v1/history?limit=500&source=dagu%3A%2F%2Fautorules-leadflow";
+    let history = http_request(address, "GET", history_path, "").await;
+    let row = &history.body["cards"][0];
+    assert_eq!(row["card"]["id"], ids[0].as_str());
+    assert_eq!(row["card"]["kind"], "finding");
+    assert_eq!(row["card"]["title"], "Davies: confirm scope");
+    assert_eq!(row["card"]["options"][0]["label"], "Send");
+    assert_eq!(row["swipe"]["action"], "skipped");
+    assert!(row["swipe"]["at_ms"].as_i64().unwrap() > 0);
+    // A handled card still reads by id.
+    let handled = http_request(address, "GET", &card_path(&ids[0]), "").await;
+    assert_eq!(handled.status, StatusCode::OK);
+    server.abort();
 }
 
 /// Post for a recap, then read it until its run ends.
