@@ -1040,9 +1040,9 @@ The sheet starts a fresh session for the card."
   (triage-inbox--act (triage-inbox--card 'skip) "skip" nil))
 
 (defun triage-inbox-later ()
-  "Defer the shown card for one hour."
+  "Defer the shown card for 25 minutes."
   (interactive)
-  (triage-inbox--act (triage-inbox--card 'later) "later" '((minutes . 60))))
+  (triage-inbox--act (triage-inbox--card 'later) "later" '((minutes . 25))))
 
 (defun triage-inbox-note ()
   "Edit the draft note of the shown card."

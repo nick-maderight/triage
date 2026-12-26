@@ -474,7 +474,7 @@ Port resultMessage from ui/app.js."
         (answers (alist-get 'answers body)))
     (cond
      ((equal verb "skip") (format "Skipped · %s" title))
-     ((equal verb "later") (format "Later 1 hour · %s" title))
+     ((equal verb "later") (format "Later %d minutes · %s" (alist-get 'minutes body) title))
      ((equal verb "remind") (format "Reminder set · %s" title))
      ((and (equal verb "answer") (alist-get 'gate card)
            (triage-card--first-text (alist-get 'text body) (alist-get 'note body)))

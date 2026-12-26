@@ -277,8 +277,8 @@
                    "Restoring run · T"))
     (should (equal (triage-card-result-message finding "cli" nil)
                    "Opened in CLI · T"))
-    (should (equal (triage-card-result-message finding "later" '((minutes . 60)))
-                   "Later 1 hour · T"))
+    (should (equal (triage-card-result-message finding "later" '((minutes . 25)))
+                   "Later 25 minutes · T"))
     (should (equal (triage-card-result-message
                     info "answer" '((option . :null) (text . :null) (note . :null)))
                    "Acknowledged · T"))

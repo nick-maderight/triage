@@ -244,7 +244,7 @@ test('each key keeps one meaning on every card', () => {
   assert.deepEqual(press(finding, 's'), ['skip finding']);
   assert.deepEqual(press(finding, 't'), [], 't opens Context only on a card that names an omp session');
   assert.deepEqual(press(reply, 't'), ['context done:%5:entry']);
-  assert.deepEqual(press(finding, 'l'), ['later finding 60'], 'l defers the card one hour at once');
+  assert.deepEqual(press(finding, 'l'), ['later finding 25'], 'l defers the card 25 minutes at once');
   assert.deepEqual(press(finding, 'n'), ['focus note']);
   assert.deepEqual(press(ask, 'o'), ['other ask']);
   assert.deepEqual(press(ask, 'v'), ['peek ask']);
@@ -271,7 +271,7 @@ test('an action announces the same result on every kind of card', () => {
     const card = { id: kind, kind, title: 'Title', options: [{ label: 'Yes' }] },
       said = (verb, body = {}) => context.resultMessage(card, verb, body);
     assert.equal(said('skip'), 'Skipped · Title', kind);
-    assert.equal(said('later', { minutes: 60 }), 'Later 1 hour · Title', kind);
+    assert.equal(said('later', { minutes: 25 }), 'Later 25 minutes · Title', kind);
     assert.equal(said('close'), 'Closed · Title', kind);
     assert.equal(said('next-prompt', { text: 'go' }), 'Sent next prompt · Title', kind);
     assert.equal(said('dispatch', { mode: 'goal', task: 'investigate' }), 'Investigating · Title', kind);

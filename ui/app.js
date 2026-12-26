@@ -282,7 +282,7 @@ const S = {
     },
     skip: { key: 's', label: 'Skip', run: (c) => act(c, 'skip', {}, 'skip') },
     context: { key: 't', label: 'Context', offered: recappable, run: (c) => openContext(c.id) },
-    later: { key: 'l', label: 'Later', offered: (c) => !choiceOf(c), run: (c) => act(c, 'later', { minutes: 60 }, 'later') },
+    later: { key: 'l', label: 'Later', offered: (c) => !choiceOf(c), run: (c) => act(c, 'later', { minutes: 25 }, 'later') },
     peek: {
       key: 'v',
       label: 'Peek',
@@ -2010,7 +2010,7 @@ const S = {
   }
   function resultMessage(c, verb, body) {
     if (verb === 'skip') return `Skipped · ${c.title}`;
-    if (verb === 'later') return `Later 1 hour · ${c.title}`;
+    if (verb === 'later') return `Later ${body.minutes} minutes · ${c.title}`;
     // Typed words on a gated card start a session with those words.
     if (verb === 'answer' && c.gate && `${body.text ?? ''}${body.note ?? ''}`.trim()) return `Launching · ${c.title}`;
     if (verb === 'answer' && c.record_only) {

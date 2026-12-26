@@ -1570,7 +1570,7 @@ struct LaterRequest {
 }
 
 fn later_until(request: Option<axum::Json<LaterRequest>>) -> Result<i64, Box<axum::response::Response>> {
-    let minutes = request.and_then(|request| request.0.minutes).unwrap_or(60);
+    let minutes = request.and_then(|request| request.0.minutes).unwrap_or(25);
     if minutes < 0 {
         return Err(Box::new(error_response(axum::http::StatusCode::BAD_REQUEST, "invalid minutes")));
     }
