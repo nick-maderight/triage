@@ -112,7 +112,8 @@ STATUS is nil when the daemon could not be reached."
   (message "Triage: %s" message))
 
 (defun triage-api--headers (post)
-  "Return request headers naming this client. Add a JSON content type when POST."
+  "Return request headers naming this client.
+Add a JSON content type when POST."
   (if post
       '(("Accept" . "application/json")
         ("Content-Type" . "application/json")

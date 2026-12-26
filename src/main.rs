@@ -65,6 +65,9 @@ enum Commands {
         /// starts with. A dsh launch is refused without it.
         #[arg(long)]
         dsh_route_dir: Option<PathBuf>,
+        /// Dagu home that holds bin/dagu and config.yaml. Gated cards are answered through it.
+        #[arg(long)]
+        dagu_home: Option<PathBuf>,
     },
     Emit {
         #[arg(default_value = "-")]
@@ -115,7 +118,7 @@ fn main() {
 async fn run() -> Result<(), String> {
     match Cli::parse().command {
         Commands::Draft(args) => cards::draft::run(args),
-        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, top_models, ompsdk_socket, dsh_bin, dsh_route_dir } => {
+        Commands::Serve { listen, db, session, engine, model, thinking, executor, allow_hosts, top_models, ompsdk_socket, dsh_bin, dsh_route_dir, dagu_home } => {
             // Validate before opening the DB so a bad flag exits 1 before anything is created.
             // omp's flags and thinking levels are checked by the omp selector family.
             // dsh's selectors are checked against its catalog, the same way a launch checks them.
@@ -156,6 +159,7 @@ async fn run() -> Result<(), String> {
                     ompsdk_socket: Some(ompsdk_socket.unwrap_or_else(ompsdk::default_socket)),
                     dsh_bin: Some(dsh_bin),
                     dsh_route_dir,
+                    dagu_home,
                 },
                 allowed_hosts: allow_hosts,
                 pinned_models: top_models,

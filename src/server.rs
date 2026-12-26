@@ -810,7 +810,11 @@ async fn close(
     request: Option<axum::Json<CardNoteRequest>>,
 ) -> axum::response::Response {
     let note = request.and_then(|request| request.0.note).filter(|note| !note.trim().is_empty());
-    card_action(state, id, move |db, card| crate::cards::close(db, &card, note.as_deref())).await
+    let launch = state.launch.clone();
+    card_action(state, id, move |db, card| {
+        crate::cards::close(db, &card, note.as_deref()).inspect(|()| crate::cards::end_gate(&card, &launch))
+    })
+    .await
 }
 async fn request_report(
     State(state): State<Arc<AppState>>,
@@ -1622,7 +1626,7 @@ async fn write_swipe(
     let result = tokio::task::spawn_blocking(move || {
         let lock = write_state.db.answer_lock(&id);
         let _guard = lock.lock().unwrap();
-        let Some((_, swipe)) = write_state.db.card(&id)? else {
+        let Some((card, swipe)) = write_state.db.card(&id)? else {
             return Ok::<_, rusqlite::Error>(Err((axum::http::StatusCode::NOT_FOUND, "card not found")));
         };
         let queued = crate::cards::queued_for_answer(swipe.as_ref());
@@ -1633,6 +1637,7 @@ async fn write_swipe(
         if let Some(gate) = &prewrite_gate {
             gate.pause(&id);
         }
+        let skipped = action == "skipped";
         let swipe = crate::events::Swipe {
             card: id,
             action,
@@ -1645,6 +1650,9 @@ async fn write_swipe(
             at_ms: crate::events::now_ms(),
         };
         write_state.db.swipe(&swipe)?;
+        if skipped {
+            crate::cards::end_gate(&card, &write_state.launch);
+        }
         Ok(Ok(()))
     })
     .await;
@@ -1720,6 +1728,7 @@ async fn remind(
             level: Some("info".to_owned()),
             tool_call_id: None,
             record_only: false,
+            gate: None,
             report_due: false,
             engine: None,
             status: Some(crate::events::CardStatus::Notice),
@@ -1992,6 +2001,31 @@ fn source_for_event(ev: &crate::events::CloudEvent) -> crate::events::Source {
     }
 }
 
+/// Reads a Dagu gate off a record-only finding. Absent is `None`, and any other kind of event
+/// ignores the field. A gate that fails its checks rejects the event, the same as a malformed question.
+fn parse_gate(data: &serde_json::Value, record_only: bool, finding: bool) -> Option<Option<crate::events::Gate>> {
+    let Some(value) = data.get("gate").filter(|_| finding) else {
+        return Some(None);
+    };
+    if !record_only {
+        return None;
+    }
+    let gate: crate::events::Gate = serde_json::from_value(value.clone()).ok()?;
+    let safe = |text: &str| {
+        let mut chars = text.chars();
+        chars.next().is_some_and(|first| first.is_ascii_alphanumeric() || first == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    if !safe(&gate.dag) || !safe(&gate.run) || !safe(&gate.step) || !gate.decisions.iter().all(|decision| safe(decision)) {
+        return None;
+    }
+    let options = data.get("options").and_then(serde_json::Value::as_array).map_or(0, Vec::len);
+    if gate.decisions.len() != options {
+        return None;
+    }
+    Some(Some(gate))
+}
+
 fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card> {
     use crate::events::{Card, CardOption, Kind, Star};
 
@@ -2005,6 +2039,7 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
     } else {
         false
     };
+    let gate = parse_gate(data, record_only, ev.r#type == crate::events::T_FINDING)?;
     // Malformed finding questions reject the event. A finding decision takes one option, and a
     // multi-select question is malformed. A record-only finding answers with an option, text or
     // note. Questions on one are malformed too.
@@ -2103,6 +2138,7 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
         level,
         tool_call_id: None,
         record_only,
+        gate,
         report_due: false,
         engine: None,
         // A producer sends its own result, which reports no run of its own. A finding card

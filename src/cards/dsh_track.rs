@@ -300,6 +300,7 @@ fn ask_permission(db: &Db, permission: &Permission, alive: impl Fn() -> bool) ->
         level: Some("warning".to_owned()),
         tool_call_id: None,
         record_only: false,
+        gate: None,
         report_due: false,
         // The card names no engine. The clients then offer no next prompt to a session that is mid-turn.
         engine: None,
@@ -710,6 +711,7 @@ mod tests {
             level: Some("info".to_owned()),
             tool_call_id: None,
             record_only: false,
+            gate: None,
             report_due: false,
             engine: None,
             status: None,
@@ -2204,6 +2206,7 @@ done
             level: Some("info".to_owned()),
             tool_call_id: None,
             record_only: false,
+            gate: None,
             report_due: false,
             engine: Some("dsh".to_owned()),
             status: None,
