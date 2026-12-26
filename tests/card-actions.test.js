@@ -172,6 +172,7 @@ const KEYS = {
   context: 't',
   later: 'l',
   peek: 'v',
+  files: 'V',
   jump: 'J',
   note: 'n',
   other: 'o',
