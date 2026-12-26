@@ -1,0 +1,9 @@
+[Unit]
+Description=Archive the triage usage metrics
+
+[Service]
+Type=oneshot
+TimeoutStartSec=2min
+UMask=0077
+WorkingDirectory=%h/.local/share/triage/metrics
+ExecStart=/bin/bash -c 'set -o pipefail; /usr/bin/curl -fsS -m 10 --retry 5 --retry-delay 3 --retry-connrefused http://127.0.0.1:7340/metrics | %h/.local/bin/duckdb -no-agent -bail -f %h/.config/triage/metrics-archive.sql today.duckdb'

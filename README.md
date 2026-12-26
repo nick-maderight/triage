@@ -223,7 +223,7 @@ The client commands use `TRIAGE_URL` when set. Otherwise they connect to `http:/
 
 ## Requirements
 
-Triage needs Linux, tmux, and `omp` on `PATH`. The ompsdk engine, which is the default, requires the ompsdk daemon, `ompsdkd.service`, from `~/Documents/projects/ompsdk`. Building requires Rust 1.89 or newer, because the locked `uuid 1.28.0` declares `rust-version = "1.89"`. The test suite also needs Node.js, `curl`, `jq`, and `ss`.
+Triage needs Linux, tmux, and `omp` on `PATH`. The ompsdk engine, which is the default, requires the ompsdk daemon, `ompsdkd.service`, from `~/Documents/projects/ompsdk`. Building requires Rust 1.89 or newer, because the locked `uuid 1.28.0` declares `rust-version = "1.89"`. The test suite also needs Node.js, `curl`, `jq`, `ss`, and DuckDB 2.0 or newer for the metrics archive.
 
 The omp engine opens new windows in the tmux session given by `--session`, which is `triage` by default. That session must exist. Create it once with this command.
 
@@ -274,6 +274,29 @@ The web inbox reports each card action it runs and each sheet it opens to `POST 
 | `http.server.request.duration` | histogram, unit `s` | `http_server_request_duration_seconds_bucket`, `_sum`, `_count` | `http_request_method`, `http_route`, `http_response_status_code`, `client` |
 | `triage.launches` | counter | `triage_launches_total` | `engine`, `mode`, `task`, `model`, `result` |
 | `triage.ui.events` | counter | `triage_ui_events_total` | `client`, `device`, `input`, `name` |
+| `process.start.time` | gauge, unit `s` | `process_start_time_seconds` | none |
+
+### Archive
+
+`deploy/metrics-archive.sql` keeps every series of `GET /metrics` on this machine. The user timer `triage-metrics-archive.timer` runs it every minute at second 15. It reads the daemon's scrape and writes into `~/.local/share/triage/metrics/today.duckdb`. Each row holds the scrape time `ts`, the daemon's start time `started`, the series `name`, its labels as JSON, and its `value`.
+
+`started` tells one run of the daemon from the next, because counters restart from zero with it. Sum a counter per run with `max(value)` grouped by `started`, then add the runs. The `uses.sql` query in the same directory does this for `triage_ui_events_total`.
+
+When a UTC day ends, its rows move to `archive/day=YYYY-MM-DD/data_0.parquet`, zstd-compressed. DuckDB, pandas, Polars and Spark read those files as they are. Files are never deleted.
+
+Install the archive:
+
+```sh
+install -Dm644 deploy/metrics-archive.sql ~/.config/triage/metrics-archive.sql
+install -m 644 deploy/triage-metrics-archive.service deploy/triage-metrics-archive.timer ~/.config/systemd/user/
+install -d -m 700 ~/.local/share/triage/metrics
+systemctl --user daemon-reload
+systemctl --user enable --now triage-metrics-archive.timer
+```
+
+Each run opens `today.duckdb` for a few seconds. A query run while the timer fires waits on DuckDB's file lock, so query a copy: `cp today.duckdb /tmp/q.duckdb` and read the copy.
+
+Run `duckdb -no-agent` for every command. DuckDB's agent mode takes over standard input, and the archive reads its scrape from standard input.
 
 ## Configuration
 
