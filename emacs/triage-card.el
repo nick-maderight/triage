@@ -651,6 +651,9 @@ Port of quickOf in ui/app.js."
         :offered (lambda (card _step) (alist-get 'checks card))
         :command 'triage-inbox-remind)
   (list 'skip :key "s" :label "Skip" :command 'triage-inbox-skip)
+  (list 'files :key "V"
+        :offered (lambda (card _step) (alist-get 'files card))
+        :command 'triage-inbox-view-file)
   (list 'context :key "t" :label "Context"
         :offered (lambda (card _step) (triage-card-recappable-p card))
         :command 'triage-inbox-context)

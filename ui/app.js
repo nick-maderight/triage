@@ -15,6 +15,10 @@ const S = {
   connection: 'connecting',
   idx: 0,
   shownId: undefined,
+  fileToken: 0,
+  fileCardId: null,
+  fileIndex: 0,
+  fileUrl: null,
   direction: 1,
   drafts: new Map(),
   pending: null,
@@ -281,6 +285,8 @@ const S = {
       run: () => $('.remind button')?.focus(),
     },
     skip: { key: 's', label: 'Skip', run: (c) => act(c, 'skip', {}, 'skip') },
+    // The files a card hands over open in the file view. Their buttons sit in the card's Files block.
+    files: { key: 'V', offered: (c) => Boolean(c.files?.length), run: (c) => openFile(c, 0) },
     context: { key: 't', label: 'Context', offered: recappable, run: (c) => openContext(c.id) },
     later: { key: 'l', label: 'Later', offered: (c) => !choiceOf(c), run: (c) => act(c, 'later', { minutes: 25 }, 'later') },
     peek: {
@@ -1141,6 +1147,115 @@ const S = {
       }
     });
   }
+
+  function filesView(c) {
+    const files = c.files || [];
+    if (!files.length) return null;
+    return el('div', 'files', files.map((path, i) =>
+      button(c, 'files', 'btn ghost', { 'data-od-id': ident(`button-file-${i}`, c), title: path, 'aria-keyshortcuts': i ? null : ACTIONS.files.key },
+        () => openFile(c, i), path.split('/').pop(), !i && h('kbd', { class: 'hint', 'aria-hidden': 'true' }, ACTIONS.files.key))));
+  }
+
+  function parseDelimited(text, sep) {
+    if (text.startsWith('\uFEFF')) text = text.slice(1);
+    const rows = [];
+    let row = [];
+    let field = '';
+    let quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (quoted) {
+        if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
+        else if (ch === '"') quoted = false;
+        else field += ch;
+      } else if (ch === '"' && !field) {
+        quoted = true;
+      } else if (ch === sep) {
+        row.push(field); field = '';
+      } else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        row.push(field); rows.push(row); row = []; field = '';
+      } else {
+        field += ch;
+      }
+    }
+    if (quoted || field.length || row.length) { row.push(field); rows.push(row); }
+    return rows;
+  }
+
+  const FILE_ROWS = 5000;
+  function tableView(rows) {
+    if (!rows.length) return [el('p', 'file-meta', 'No rows')];
+    const [head, ...body] = rows;
+    const shown = body.slice(0, FILE_ROWS);
+    const meta = body.length > FILE_ROWS
+      ? `${body.length.toLocaleString()} rows, first 5,000 shown`
+      : `${body.length.toLocaleString()} rows`;
+    return [
+      el('p', 'file-meta', meta),
+      el('div', 'file-table', el('table', null,
+        el('thead', null, el('tr', null, el('th', 'file-n', '#'), head.map((cell) => el('th', null, cell)))),
+        el('tbody', null, shown.map((row, i) => el('tr', null,
+          el('td', 'file-n', String(i + 1)),
+          row.map((cell) => el('td', null, cell))))))),
+    ];
+  }
+
+  async function fileView(res, url, name) {
+    const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (type === 'text/csv' || type === 'text/tab-separated-values') {
+      return tableView(parseDelimited(await res.text(), type === 'text/csv' ? ',' : '\t'));
+    }
+    if (type === 'text/plain') return el('pre', 'file-text', await res.text());
+    if (type.startsWith('image/')) {
+      S.fileUrl = URL.createObjectURL(await res.blob());
+      return h('img', { class: 'file-image', src: S.fileUrl, alt: name });
+    }
+    if (type === 'application/pdf') {
+      void res.body?.cancel();
+      const link = el('p', 'file-note', h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Open the PDF in a new tab'));
+      if (navigator.pdfViewerEnabled && !matchMedia('(pointer: coarse)').matches) {
+        return [link, h('iframe', { class: 'file-frame', src: url, title: name })];
+      }
+      return [link];
+    }
+    throw new Error('no preview for this file type');
+  }
+
+  async function openFile(c, i = 0) {
+    const files = c.files || [], d = $('#file'), body = $('#file-body');
+    if (!files.length) return;
+    i = ((i % files.length) + files.length) % files.length;
+    const token = ++S.fileToken, path = files[i], name = path.split('/').pop(),
+      url = `/v1/cards/${enc(c.id)}/files/${i}`, session = Boolean(paneOf(c)), input = $('#file-input');
+    // Moving to the next file keeps the feedback typed so far.
+    const fresh = !d.open || S.fileCardId !== c.id;
+    S.fileCardId = c.id;
+    S.fileIndex = i;
+    if (S.fileUrl) URL.revokeObjectURL(S.fileUrl);
+    S.fileUrl = null;
+    $('#file-name').textContent = name;
+    $('#file-state').textContent = files.length > 1 ? `${i + 1} of ${files.length}` : '';
+    $('#file-next').hidden = files.length < 2;
+    if (fresh) input.value = session ? draft(c).prompt : draft(c).note;
+    input.placeholder = session ? 'Feedback for the session' : 'Feedback, kept as the note on this card';
+    $('#file-send').textContent = session ? 'Send' : 'Done';
+    $('#file-hint').textContent = '';
+    body.replaceChildren(el('p', 'file-note', 'Reading the file…'));
+    showDialog(d);
+    try {
+      const res = await fetch(url);
+      if (token !== S.fileToken || !d.open) return;
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `${res.status} ${res.statusText}`);
+      const view = await fileView(res, url, name), at = Number(res.headers.get('x-triage-modified'));
+      if (token !== S.fileToken || !d.open) return;
+      body.replaceChildren(...[view].flat().filter(Boolean));
+      if (at) $('#file-state').textContent = [$('#file-state').textContent, age(at) === 'now' ? 'changed just now' : `changed ${age(at)} ago`].filter(Boolean).join(' · ');
+    } catch (e) {
+      if (token === S.fileToken) body.replaceChildren(el('p', 'file-note', `No preview: ${e.message}.`), el('p', 'file-note', path));
+    }
+  }
+
   // Clamp Situation, Task and Plan prose to keep the rest in reach. A
   // question's own step shows its Situation whole, because that text is the question's material.
   const clampable = (label, card) =>
@@ -1783,6 +1898,7 @@ const S = {
     // follows the card's title under no STAR label.
     // An ask's STAR task repeats its question, which the title already shows.
     const evidence = [
+        c.files?.length && block(c, 'Files', filesView(c)),
         block(c, 'Situation', prose(star.situation)),
         c.kind === 'plan' && block(c, 'Plan', prose(c.body)),
         star.task !== c.title && block(c, 'Task', prose(star.task)),
@@ -3570,30 +3686,35 @@ const S = {
     showDialog($('#prompt'));
     $('#prompt-text').focus();
   }
-  function sendNextPrompt(e) {
-    e.preventDefault();
-    const c = promptCard(),
-      field = $('#prompt-text'),
-      hint = $('#prompt-hint'),
-      text = field.value;
-    if (!c) {
-      hint.textContent = 'This card is no longer in the queue.';
-      return;
-    }
-    if (!text.trim()) {
-      hint.textContent = 'Type a prompt first.';
-      field.focus();
-      return;
-    }
-    if (c.id === S.stale) {
-      hint.textContent = 'Handled elsewhere. Copy your text first.';
-      return;
-    }
-    if (S.pending || actionBlocked(c, 'next-prompt')) return;
+  // Sends `text` to the card's own session. `close` runs just before the send leaves. Returns
+  // why nothing was sent, or '' when the send left or the card is busy.
+  function deliverPrompt(c, text, close) {
+    if (!c) return 'This card is no longer in the queue.';
+    if (!text.trim()) return 'Type a prompt first.';
+    if (c.id === S.stale) return 'Handled elsewhere. Copy your text first.';
+    if (S.pending || actionBlocked(c, 'next-prompt')) return '';
     draft(c).prompt = text;
-    $('#prompt').close();
+    close();
     // The card leaves as it does for an answer. The daemon delivers the prompt on its own time.
     void act(c, 'next-prompt', { text }, 'next-prompt');
+    return '';
+  }
+  function sendNextPrompt(e) {
+    e.preventDefault();
+    const field = $('#prompt-text'),
+      why = deliverPrompt(promptCard(), field.value, () => $('#prompt').close());
+    $('#prompt-hint').textContent = why;
+    if (why === 'Type a prompt first.') field.focus();
+  }
+  function sendFileFeedback(e) {
+    e.preventDefault();
+    const c = S.cards.find((x) => x.id === S.fileCardId),
+      input = $('#file-input');
+    // On a card with no session the text is already the card's note.
+    if (c && !paneOf(c)) return $('#file').close();
+    const why = deliverPrompt(c, input.value, () => $('#file').close());
+    $('#file-hint').textContent = why;
+    if (why) input.focus();
   }
   // The field clears at once. Sends to one pane go one at a time, in order, because the daemon
   // types them into the pane. A refused send gets its text back.
@@ -3922,7 +4043,7 @@ const S = {
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     const t = e.target,
       // Peek, History, In flight and Context take the keys of their Emacs buffers. Context opens above History.
-      view = ['context', 'history', 'peek', 'working'].map((id) => $(`#${id}`)).find((d) => d?.open);
+      view = ['context', 'history', 'peek', 'working', 'file'].map((id) => $(`#${id}`)).find((d) => d?.open);
     if (view) {
       if (textField(t)) return;
       const shown = current(),
@@ -3943,6 +4064,7 @@ const S = {
             },
             working: { g: loadWorking },
             context: { g: () => openContext(S.contextId) },
+            file: { s: () => $('#file-input').focus(), V: () => $('#file-next').click() },
           }[view.id][e.key] || (e.key === 'q' && (() => view.close()));
       if (fn) {
         e.preventDefault();
@@ -4120,6 +4242,25 @@ const S = {
   $('#context').addEventListener('close', () => {
     S.contextToken++;
     closeDialog($('#context'));
+  });
+  $('#file-form').addEventListener('submit', sendFileFeedback);
+  $('#file-next').addEventListener('click', () => {
+    const c = S.cards.find((x) => x.id === S.fileCardId);
+    if (c) void openFile(c, S.fileIndex + 1);
+  });
+  $('#file').addEventListener('close', () => {
+    S.fileToken++;
+    if (S.fileUrl) URL.revokeObjectURL(S.fileUrl);
+    S.fileUrl = null;
+    $('#file-body').replaceChildren();
+    const c = S.cards.find((x) => x.id === S.fileCardId);
+    // The feedback stays with the card. A session's card keeps it as its next prompt, any other as its note.
+    if (c) draft(c)[paneOf(c) ? 'prompt' : 'note'] = $('#file-input').value;
+    if (c && S.shownId === c.id && !S.pending) {
+      $('.note')?.replaceWith(noteRow(c));
+      $('.dock')?.replaceWith(dock(c));
+    }
+    closeDialog($('#file'));
   });
   $('#history').addEventListener('close', () => closeDialog($('#history')));
   $('#working').addEventListener('close', () => closeDialog($('#working')));

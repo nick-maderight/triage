@@ -183,6 +183,10 @@ pub struct Card {
     /// Pending verification items for a completed report. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
+    /// Files the card hands the user to look over, as absolute paths. The inbox previews each
+    /// through `GET /v1/cards/{id}/files/{index}`. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 /// One question of a card that asks several, or that asks one multi-select question.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

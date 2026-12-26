@@ -228,6 +228,7 @@ fn test_plan_card(pane: &str) -> crate::events::Card {
         engine: None,
         status: None,
         checks: Vec::new(),
+        files: Vec::new(),
     }
 }
 
@@ -283,6 +284,7 @@ fn pending_report(id: &str, checks: &[&str]) -> crate::events::Card {
         engine: None,
         status: Some(crate::events::CardStatus::CompletePendingVerification),
         checks: checks.iter().map(|check| (*check).to_owned()).collect(),
+        files: Vec::new(),
     }
 }
 

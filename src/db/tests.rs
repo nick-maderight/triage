@@ -182,6 +182,7 @@ fn card(id: &str, priority: u8, created_ms: i64, pane: &str) -> Card {
         engine: None,
         status: None,
         checks: Vec::new(),
+        files: Vec::new(),
     }
 }
 

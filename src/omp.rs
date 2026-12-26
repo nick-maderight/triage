@@ -2098,9 +2098,10 @@ pub fn final_report(text: &str) -> Option<(FinalStatus, &str)> {
 const ACTION_LABEL: &str = "recommended action";
 const REMAINING_LABEL: &str = "remaining";
 const VERIFICATION_LABEL: &str = "pending verification";
+const REVIEW_LABEL: &str = "review file";
 /// Whether a line opens one of the item lists a report writes after `R:`.
 fn opens_item_list(line: &str) -> bool {
-    [REMAINING_LABEL, VERIFICATION_LABEL].iter().any(|label| labelled(line, label).is_some())
+    [REMAINING_LABEL, VERIFICATION_LABEL, REVIEW_LABEL].iter().any(|label| labelled(line, label).is_some())
 }
 
 /// The text after `label` on a line that opens with it, as in `Remaining: push main`. List,
@@ -2232,6 +2233,16 @@ pub fn without_none_items(report: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The files a report hands over, one per `Review file:` line, in report order.
+pub fn review_files(report: &str) -> Vec<String> {
+    report
+        .lines()
+        .filter_map(|line| labelled(line, REVIEW_LABEL))
+        .filter(|text| !text.is_empty() && !text.eq_ignore_ascii_case("none"))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// One-pass audit of a transcript whose omp process is gone: was the session

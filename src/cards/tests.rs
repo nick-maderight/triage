@@ -419,6 +419,7 @@ fn ask_card(pane: &str, call_id: &str) -> Card {
         engine: None,
         status: None,
         checks: Vec::new(),
+        files: Vec::new(),
     }
 }
 
@@ -453,6 +454,7 @@ fn finding_card(root: &Path) -> Card {
         engine: None,
         status: None,
         checks: Vec::new(),
+        files: Vec::new(),
     }
 }
 
@@ -488,6 +490,7 @@ fn plan_card(pane: &tmux::Pane, index: usize) -> Card {
         engine: None,
         status: None,
         checks: Vec::new(),
+        files: Vec::new(),
     }
 }
 
@@ -534,6 +537,7 @@ fn info_card(id: &str, pane: &str) -> Card {
         engine: None,
         status: None,
         checks: Vec::new(),
+        files: Vec::new(),
     }
 }
 
@@ -10380,6 +10384,7 @@ fn ompsdk_card(db: &Db, id: &str, kind: Kind) -> Card {
         engine: Some("ompsdk".to_owned()),
         status: None,
         checks: Vec::new(),
+        files: Vec::new(),
     };
     db.insert_card(&card).unwrap();
     card

@@ -259,12 +259,14 @@ Signal a `user-error' when CARD is no longer in the queue."
 (defun triage-inbox--action-fn (card)
   "Return a callback for CARD's buttons in `triage-render-card'.
 Map action ids to command thunks.  Option picks arrive as `(pick . INDEX)',
-review rows as `(step . INDEX)' and a multi-select step's Next as `next'."
+review rows as `(step . INDEX)', files as `(file . INDEX)' and a
+multi-select step's Next as `next'."
   (lambda (id)
     (pcase id
       (`(show . ,shown-id) (lambda () (triage-inbox--show-id shown-id)))
       (`(pick . ,i) (lambda () (triage-inbox--pick card i)))
       (`(step . ,k) (lambda () (triage-inbox--go-step card k)))
+      (`(file . ,i) (lambda () (triage-inbox--view-file card i)))
       ('next (lambda () (triage-inbox--primary-step card)))
       ('send-answers (lambda () (triage-inbox--send-answers card)))
       ('acknowledge-list (lambda () (triage-inbox-acknowledge-list)))
@@ -1101,6 +1103,28 @@ The choices come from the engine's catalog."
   (interactive)
   (triage-peek-open (triage-inbox--card 'peek)))
 
+(defun triage-inbox--view-file (card index)
+  "Show file INDEX of CARD read-only.
+A file this machine can read opens in another window with file-local
+variables off.  Any other file opens the card in the web inbox, which
+previews it from the daemon."
+  (let ((path (nth index (alist-get 'files card))))
+    (if (and path (file-regular-p path) (file-readable-p path))
+        (let ((enable-local-variables nil)
+              (enable-local-eval nil))
+          (find-file-read-only-other-window path))
+      (browse-url (concat (triage-api-url "/") "#card="
+                          (url-hexify-string (alist-get 'id card)))))))
+
+(defun triage-inbox-view-file (index)
+  "View file INDEX of the shown card.  With several files, ask which."
+  (interactive
+   (let ((files (alist-get 'files (triage-inbox--card 'files))))
+     (list (if (cdr files)
+               (cl-position (completing-read "File: " files nil t) files :test #'equal)
+             0))))
+  (triage-inbox--view-file (triage-inbox--card 'files) index))
+
 (defun triage-inbox-context ()
   "Open the recap of the shown card's session."
   (interactive)
@@ -1202,6 +1226,8 @@ With no STATUS, show every card."
    ["Session"
     ("v" "Peek" triage-inbox-peek
      :inapt-if-not (lambda () (triage-inbox--offers-p 'peek)))
+    ("V" "View file" triage-inbox-view-file
+     :inapt-if-not (lambda () (triage-inbox--offers-p 'files)))
     ("t" "Context" triage-inbox-context
      :inapt-if-not (lambda () (triage-inbox--offers-p 'context)))
     ("J" "Jump" triage-inbox-jump
