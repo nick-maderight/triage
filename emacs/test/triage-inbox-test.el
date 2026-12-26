@@ -20,7 +20,7 @@
       (setq triage-inbox--idx 1
             triage-inbox--shown-id "c2"
             triage-inbox--shown-card second
-            triage-inbox--top first)
+            triage-inbox--ids (mapcar (lambda (card) (alist-get 'id card)) (list first second third)))
       (puthash "c2" t triage-queue--inflight)
       (setq triage-queue-cards (list first third))
       (cl-letf (((symbol-function 'triage-inbox--render) #'ignore))
@@ -166,7 +166,7 @@
        (triage-inbox-mode)
        (setq triage-inbox--shown-card (car triage-queue-cards)
              triage-inbox--shown-id (alist-get 'id triage-inbox--shown-card)
-             triage-inbox--top (car triage-queue-cards)
+             triage-inbox--ids (mapcar (lambda (card) (alist-get 'id card)) triage-queue-cards)
              triage-queue-shown-id triage-inbox--shown-id)
        (unwind-protect
            (cl-letf (((symbol-function 'float-time) (lambda (&optional _) now))
@@ -776,6 +776,34 @@ A click leaves the pinned window selected, and so does marked text."
                    (funcall (plist-get args :then) nil))))
         (triage-inbox-acknowledge-list))
       (should (equal (reverse paths) '("/v1/cards/a/answer" "/v1/cards/b/answer"))))))
+
+(defun triage-inbox-test--two-gone-above (remove)
+  "Return the shown card id after REMOVE takes two of five cards.
+The deck shows the third card.  The first and third share a list."
+  (triage-inbox-test--with-deck
+      (mapcar (pcase-lambda (`(,id ,uri ,created))
+                `((id . ,id) (kind . "info") (priority . 5) (created_ms . ,created)
+                  (title . ,id) (source . ((uri . ,uri)))))
+              '(("a" "test://list" 1) ("b" "test://b" 2) ("c" "test://list" 3)
+                ("d" "test://d" 4) ("e" "test://e" 5)))
+    (setq triage-inbox--idx 2)
+    (triage-inbox--render)
+    (funcall remove)
+    triage-inbox--shown-id))
+
+(ert-deftest triage-inbox-test-acknowledge-list-mid-deck-shows-the-next-card ()
+  "Acknowledging a list with a member above shows the card after the shown one."
+  (should (equal (triage-inbox-test--two-gone-above #'triage-inbox-acknowledge-list) "d")))
+
+(ert-deftest triage-inbox-test-cards-handled-elsewhere-show-the-next-card ()
+  "Cards that leave above and at the shown card show the one after it."
+  (should (equal (triage-inbox-test--two-gone-above
+                  (lambda ()
+                    (setq triage-queue-cards
+                          (seq-filter (lambda (card) (member (alist-get 'id card) '("b" "d" "e")))
+                                      triage-queue-cards))
+                    (run-hooks 'triage-queue-update-hook)))
+                 "d")))
 
 (ert-deftest triage-inbox-test-remind-posts-check-and-minutes ()
   "M posts the chosen check and minutes for a pending-verification card."

@@ -67,6 +67,7 @@ function harness({ cards, inflight = [], api = async () => ({}), idx = 0, clock 
       functionSource('countsFrom'),
       functionSource('resultMessage'),
       actionBlockedSource,
+      functionSource('setDeck'),
       functionSource('applyQueue'),
       functionSource('act', true),
       functionSource('settle', true),
@@ -101,15 +102,37 @@ test('an action moves to the next card before the daemon answers', async () => {
   assert.equal(state.drafts.has('a'), false);
 });
 
-test('answering mid-deck lands on the top-ranked card', async () => {
+test('acting on a card reached by hand shows the one after it', async () => {
   const cards = [card('a'), card('b'), card('c')],
     { state, context } = harness({ cards, idx: 1 });
 
   await context.act(state.cards[1], 'answer', { option: 0 }, 'opt-0');
 
-  assert.equal(state.idx, 0);
-  assert.equal(state.shownId, 'a');
+  assert.equal(state.idx, 1);
+  assert.equal(state.shownId, 'c');
+  assert.equal(state.direction, 1);
+});
+
+test('acting on the last card shows the one before it from the left', async () => {
+  const cards = [card('a'), card('b'), card('c')],
+    { state, context } = harness({ cards, idx: 2 });
+
+  await context.act(state.cards[2], 'answer', { option: 0 }, 'opt-0');
+
+  assert.equal(state.shownId, 'b');
   assert.equal(state.direction, -1);
+});
+
+test('a queue update that arrives while the card leaves keeps the next card', async () => {
+  const cards = [card('a'), card('b'), card('c')],
+    { state, context } = harness({ cards, idx: 1, api: () => new Promise(() => {}) });
+
+  await context.act(state.cards[1], 'answer', { option: 0 }, 'opt-0');
+  context.applyQueue({ cards, version: 2 });
+
+  assert.deepEqual(state.cards.map((c) => c.id), ['a', 'c']);
+  assert.equal(state.cards[state.idx].id, 'c');
+  assert.equal(state.shownId, 'c');
 });
 
 test('answering the top card advances forward', async () => {

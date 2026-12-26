@@ -24,7 +24,7 @@
 
 (defconst triage-api-client-files
   '("triage-api.el" "triage-card.el" "triage-queue.el" "triage-render.el"
-    "triage-launch.el" "triage-peek.el" "triage-history.el" "triage-settings.el"
+    "triage-launch.el" "triage-peek.el" "triage-history.el"
     "triage-inbox.el" "triage-context.el" "triage-clock.el" "triage.el")
   "Client source files, in the order the daemon hashes them.")
 

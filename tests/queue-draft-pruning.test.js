@@ -7,8 +7,9 @@ const test = require('node:test');
 const source = readFileSync(join(__dirname, '..', 'ui', 'app.js'), 'utf8');
 
 test('queue refresh prunes drafts for removed cards', () => {
-  const applyQueueSource = source.match(/^  function applyQueue\(q\) \{[\s\S]*?^  \}/m)?.[0];
-  assert.ok(applyQueueSource, 'app.js defines applyQueue');
+  const setDeckSource = source.match(/^  function setDeck\(deck\) \{[\s\S]*?^  \}/m)?.[0],
+    applyQueueSource = source.match(/^  function applyQueue\(q\) \{[\s\S]*?^  \}/m)?.[0];
+  assert.ok(setDeckSource && applyQueueSource, 'app.js defines setDeck and applyQueue');
 
   const current = { id: 'current' };
   const S = {
@@ -25,7 +26,7 @@ test('queue refresh prunes drafts for removed cards', () => {
     history: {},
     inflight: new Set(),
   };
-  const applyQueue = vm.runInNewContext(`(${applyQueueSource})`, {
+  const applyQueue = vm.runInNewContext(`${setDeckSource}\n(${applyQueueSource})`, {
     S,
     snapshot: () => ({}),
     byPriority: () => 0,

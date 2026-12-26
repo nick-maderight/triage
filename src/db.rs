@@ -166,10 +166,7 @@ DROP INDEX IF EXISTS events_refs_idx;
                 ON events(json_extract(data, '$.source.pane'), ts_ms);
             CREATE INDEX IF NOT EXISTS events_source_uri_idx
                 ON events(json_extract(data, '$.source.uri'), ts_ms);
-            CREATE TABLE IF NOT EXISTS dictation (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                dictionary TEXT NOT NULL
-            );
+            DROP TABLE IF EXISTS dictation;
             CREATE TABLE IF NOT EXISTS model_use (
                 ts_ms INTEGER NOT NULL,
                 space TEXT NOT NULL,
@@ -210,15 +207,6 @@ DROP INDEX IF EXISTS events_refs_idx;
                   AND (swipes.data IS NULL OR json_extract(swipes.data, '$.action') = 'later');
             COMMIT;",
         )?;
-        // Drop only the obsolete column so existing dictionaries survive upgrades.
-        let phrases_column: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('dictation') WHERE name = 'phrases'",
-            [],
-            |row| row.get(0),
-        )?;
-        if phrases_column > 0 {
-            conn.execute("ALTER TABLE dictation DROP COLUMN phrases", [])?;
-        }
         Ok(Db {
             conn: Mutex::new(conn),
             path: path.to_path_buf(),
@@ -669,26 +657,6 @@ DROP INDEX IF EXISTS events_refs_idx;
     pub fn version(&self) -> Result<i64> {
         let conn = self.conn.lock().unwrap();
         conn.query_row("SELECT count(*) FROM events", [], |row| row.get(0))
-    }
-
-    /// The saved dictation dictionary, empty until the first save.
-    pub fn dictation(&self) -> Result<String> {
-        self.conn
-            .lock()
-            .unwrap()
-            .query_row("SELECT dictionary FROM dictation WHERE id = 1", [], |row| row.get(0))
-            .optional()
-            .map(Option::unwrap_or_default)
-    }
-
-    /// Stores the dictionary exactly as typed. The page checks each line before it saves.
-    pub fn set_dictation(&self, dictionary: &str) -> Result<()> {
-        self.conn.lock().unwrap().execute(
-            "INSERT INTO dictation (id, dictionary) VALUES (1, ?1)
-             ON CONFLICT(id) DO UPDATE SET dictionary = excluded.dictionary",
-            params![dictionary],
-        )?;
-        Ok(())
     }
 
     /// Log that a launch named `selector`, a model of the engines that share `space`. Rows

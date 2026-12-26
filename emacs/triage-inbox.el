@@ -22,7 +22,6 @@
 (require 'triage-launch)
 (require 'triage-peek)
 (require 'triage-history)
-(require 'triage-settings)
 
 (declare-function mwheel-scroll "mwheel" (event &optional arg))
 
@@ -49,8 +48,8 @@
 (defvar-local triage-inbox--drawn-stale nil
   "Value of `triage-queue-client-stale' the deck was last drawn with.")
 
-(defvar-local triage-inbox--top nil
-  "First card of the queue at the last update, or nil when it was empty.")
+(defvar-local triage-inbox--ids nil
+  "Card ids of the deck at the last update.")
 
 (defvar-local triage-inbox--history
   (list :today nil :last-at nil :error nil :loaded nil :loading nil)
@@ -73,7 +72,6 @@ A plist with :today (the count), :last-at (milliseconds), :error,
     (keymap-set map "g" #'triage-inbox-refresh)
     (keymap-set map "h" #'triage-history)
     (keymap-set map "c" #'triage-new-session)
-    (keymap-set map "S" #'triage-settings)
     (keymap-set map "E" #'triage-inbox-edit-draft)
     (keymap-set map "?" #'triage-inbox-menu)
     (keymap-set map "q" #'quit-window)
@@ -177,10 +175,11 @@ Signal a `user-error' when CARD is no longer in the queue."
 (defun triage-inbox--apply ()
   "Update the deck state from `triage-queue-cards' and redraw when needed."
   (let* ((cards triage-queue-cards)
+         (ids (mapcar (lambda (card) (alist-get 'id card)) cards))
          (old-id triage-inbox--shown-id)
          (old-card triage-inbox--shown-card)
          (old-idx triage-inbox--idx)
-         (old-top triage-inbox--top)
+         (old-ids triage-inbox--ids)
          (pos (and old-id
                    (cl-position old-id cards
                                 :key (lambda (card) (alist-get 'id card))
@@ -196,16 +195,18 @@ Signal a `user-error' when CARD is no longer in the queue."
       (setq idx pos))
      (hidden-old
       (setq idx 0))
-     ((and old-id (gethash old-id triage-queue--inflight))
-      ;; Our own action removed the card, so the next card takes its place.
-      nil)
      (old-id
-      (setq remote-title (triage-card-title-of old-card))))
+      ;; The card left the deck. The next one that stayed takes its place.
+      (when-let* ((next (cl-find-if (lambda (id) (member id ids))
+                                    (nthcdr old-idx old-ids))))
+        (setq idx (cl-position next ids :test #'equal)))
+      (unless (gethash old-id triage-queue--inflight)
+        (setq remote-title (triage-card-title-of old-card)))))
     (setq idx (max 0 (min idx (1- (length cards)))))
     (setq triage-inbox--idx idx
-          triage-inbox--top (car cards))
+          triage-inbox--ids ids)
     (when (null cards)
-      (when old-top
+      (when old-ids
         (triage-inbox--set-history :loaded nil :error nil))
       (unless (or (plist-get triage-inbox--history :loaded)
                   (plist-get triage-inbox--history :loading))
@@ -1248,7 +1249,6 @@ With no STATUS, show every card."
    ("Z" "Close finished cards" triage-inbox-close-finished
     :inapt-if-not (lambda () (triage-queue-finished)))
    ("c" "New session" triage-new-session)
-   ("S" "Settings" triage-settings)
    ("q" "Quit" quit-window)]])
 
 (provide 'triage-inbox)

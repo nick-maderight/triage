@@ -202,7 +202,6 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/working", axum::routing::get(working))
         .route("/v1/models", axum::routing::get(models))
         .route("/v1/history", axum::routing::get(history))
-        .route("/v1/dictation", axum::routing::get(dictation_settings).post(save_dictation))
         .route("/v1/panes/{pane}/peek", axum::routing::get(peek))
         .route("/v1/panes/{pane}/send", axum::routing::post(send))
         .route("/v1/panes/{pane}/jump", axum::routing::post(jump))
@@ -262,7 +261,6 @@ const EMACS_CLIENT: &[(&str, &str)] = emacs_client!(
     "triage-launch.el",
     "triage-peek.el",
     "triage-history.el",
-    "triage-settings.el",
     "triage-inbox.el",
     "triage-context.el",
     "triage-clock.el",
@@ -370,11 +368,6 @@ fn default_history_limit() -> usize {
 struct ModelsQuery {
     #[serde(default)]
     engine: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-struct DictationReq {
-    dictionary: String,
 }
 
 async fn queue(State(state): State<Arc<AppState>>) -> axum::response::Response {
@@ -1945,25 +1938,6 @@ async fn context_view(
     match view(path) {
         Ok(view) => axum::Json(view).into_response(),
         Err(error) => error_response(axum::http::StatusCode::NOT_FOUND, error.as_str()),
-    }
-}
-
-async fn dictation_settings(State(state): State<Arc<AppState>>) -> axum::response::Response {
-    match tokio::task::spawn_blocking(move || state.db.dictation()).await {
-        Ok(Ok(dictionary)) => axum::Json(serde_json::json!({"dictionary": dictionary})).into_response(),
-        Ok(Err(error)) => internal_error(error),
-        Err(error) => internal_error(error),
-    }
-}
-
-async fn save_dictation(
-    State(state): State<Arc<AppState>>,
-    axum::Json(request): axum::Json<DictationReq>,
-) -> axum::response::Response {
-    match tokio::task::spawn_blocking(move || state.db.set_dictation(&request.dictionary)).await {
-        Ok(Ok(())) => axum::Json(serde_json::json!({"ok": true})).into_response(),
-        Ok(Err(error)) => internal_error(error),
-        Err(error) => internal_error(error),
     }
 }
 
