@@ -205,6 +205,7 @@ A record-only finding may carry `gate`, an object with `dag`, `run`, `step` and 
 
 | GET | `/v1/dictation` | Return `{dictionary}`, the saved dictation dictionary, an empty string until the first save. |
 | POST | `/v1/dictation` | Store `{dictionary}` exactly as typed and return `{ok:true}`. The inbox checks each dictionary line before it saves. |
+| GET | `/v1/cards/{id}` | Return `{card}`, the stored card in full, queued or handled. autorules reads it. 404 `card not found` when Triage holds no such card. |
 | POST | `/v1/cards/{id}/context` | Start a recap of the card's omp session and return `{running, body, error}`. Return the running recap when there is one, or the last recap when the transcript has not grown since. `body` is Markdown. It is empty at first, then holds the facts, then the recap, the harness findings and the facts. When the model fails, `error` names the cause and `body` keeps the facts. 404 when the card or its transcript is missing, 422 when the card names no omp session. |
 | GET | `/v1/cards/{id}/context` | Return the same view as it stands and start nothing. A client posts once, then reads here while `running` is true. 404 when no recap was started. |
 | GET | `/v1/panes/{pane}/peek` | Return the pane's redacted visible screen with its `width` and `height` in cells and its asking, waiting, working, or other state. For `ompsdk:<sid>`, return the redacted end of that session's transcript with zero width and height. |
