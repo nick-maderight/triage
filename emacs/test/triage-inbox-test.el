@@ -36,8 +36,8 @@
     (triage-peek--show '((text . "x") (state . "waiting") (width . 80) (height . 24)))
     (should truncate-lines)))
 
-(ert-deftest triage-inbox-test-later-defers-an-hour-without-asking ()
-  "Later defers the shown card for 60 minutes and asks nothing."
+  (ert-deftest triage-inbox-test-later-defers-25-minutes-without-asking ()
+  "Later defers the shown card for 25 minutes and asks nothing."
   (with-temp-buffer
     (triage-inbox-mode)
     (let ((card '((id . "c1") (kind . "info") (title . "First")))
@@ -50,7 +50,7 @@
                    (setq sent (list (alist-get 'id shown) verb body))
                    t)))
         (triage-inbox-later))
-      (should (equal sent '("c1" "later" ((minutes . 60))))))))
+      (should (equal sent '("c1" "later" ((minutes . 25))))))))
 
 (defun triage-inbox-test--arrival (shown)
   "Return deck ids after an urgent card joins six while SHOWN is shown."

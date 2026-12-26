@@ -3637,18 +3637,24 @@ async fn skip_and_later_reject_missing_or_nonqueued_cards() {
     .await;
     assert_eq!(skipped_later.status, StatusCode::CONFLICT);
     assert_eq!(skipped_later.body["error"], "card is not queued");
+    let before = crate::events::now_ms();
     assert_eq!(
         http_request(
             address,
             "POST",
             &format!("/v1/cards/{deferred_id}/later"),
-            r#"{"minutes":60}"#,
+            "{}",
         )
         .await
         .status,
         StatusCode::OK,
     );
     let deferred_swipe = state.db.card(&deferred_id).unwrap().unwrap().1.unwrap();
+    let until_ms = deferred_swipe.until_ms.unwrap();
+    assert!(
+        (before + 25 * 60_000..=crate::events::now_ms() + 25 * 60_000).contains(&until_ms),
+        "Later without minutes defers 25 minutes: {until_ms}"
+    );
     let deferred_skip = http_request(
         address,
         "POST",
