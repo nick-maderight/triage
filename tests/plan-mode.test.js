@@ -240,7 +240,7 @@ test('a acknowledges the shown card even when a button holds focus', () => {
       altKey: false,
       isComposing: false,
       defaultPrevented: false,
-      target: { closest: (selector) => (onButton && selector === 'button,a,select' ? {} : null) },
+      target: { closest: (selector) => (onButton && selector.split(',').includes('button') ? {} : null) },
       preventDefault() {
         this.defaultPrevented = true;
       },

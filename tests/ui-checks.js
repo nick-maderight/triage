@@ -1299,6 +1299,11 @@
         `the empty inbox does not scroll sideways (${frame.scrollWidth} in ${frame.clientWidth})`,
       );
     if (scroll) {
+      const dock = frame.querySelector('.dock');
+      assert(
+        !dock || dock.getBoundingClientRect().bottom <= frame.getBoundingClientRect().bottom + 1,
+        'the dock ends inside the card',
+      );
       // The split card's evidence column is its first child. It must scroll with the card body.
       const evidence = scroll.classList.contains('split') && scroll.firstElementChild;
       assert(
@@ -1314,6 +1319,39 @@
       }
     }
     return { scenario: 'page', passed: true, frame: frame.className };
+  };
+  // The list above the card is one line. Its rows open over the card and leave the card body its height.
+  const checkCardList = async () => {
+    await waitFor(() => document.querySelector('main > .card'), 'a card');
+    const panel = () => document.querySelector('.list-panel'),
+      list = () => panel().querySelector('details'),
+      height = () => document.querySelector('.card-scroll').clientHeight,
+      next = () => document.querySelector('#next-btn:not([disabled])');
+    while (!panel() && next()) next().click();
+    assert(panel(), 'the queue holds a list of two or more cards');
+    assert(
+      panel().getBoundingClientRect().height <= 60,
+      `the closed list is one line (${panel().getBoundingClientRect().height}px)`,
+    );
+    const before = height();
+    list().querySelector('summary').click();
+    await waitFor(() => list().open, 'the list to open');
+    const rows = list().querySelector('.list-rows').getBoundingClientRect();
+    assert(height() === before, `the open list leaves the card body its height (${before}, then ${height()})`);
+    assert(
+      rows.left >= 0 && rows.top >= 0 && rows.right <= innerWidth && rows.bottom <= innerHeight,
+      'the open list stays inside the window',
+    );
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await waitFor(() => !list().open, 'Escape to close the list');
+    const row = list().querySelector('.list-row:not([aria-current])'),
+      index = [...list().querySelectorAll('.list-row')].indexOf(row);
+    row.click();
+    await waitFor(
+      () => panel()?.querySelectorAll('.list-row')[index]?.hasAttribute('aria-current'),
+      'a press on a row to show the card of that row',
+    );
+    return { scenario: 'card-list', passed: true };
   };
   // Touch tablets use a tighter frame. Each fact keeps its label beside its value.
   // The card body scrolls, except for code and tables. Split cards show their first option without scrolling.
@@ -1875,6 +1913,7 @@
     if (scenario === 'sheet-text') return checkSheetText();
     if (scenario === 'sheet-keyboard') return checkSheetKeyboard();
     if (scenario === 'page') return checkPage();
+    if (scenario === 'card-list') return checkCardList();
     if (scenario === 'plan-into') return checkPlanInto();
     if (scenario === 'plan-approval') return checkPlanApproval();
     if (scenario === 'header') return checkHeader();
