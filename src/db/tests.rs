@@ -177,6 +177,7 @@ fn card(id: &str, priority: u8, created_ms: i64, pane: &str) -> Card {
         level: None,
         tool_call_id: None,
         record_only: false,
+        gate: None,
         report_due: false,
         engine: None,
         status: None,

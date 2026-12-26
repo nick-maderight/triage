@@ -223,6 +223,7 @@ fn test_plan_card(pane: &str) -> crate::events::Card {
         level: None,
         tool_call_id: None,
         record_only: false,
+        gate: None,
         report_due: false,
         engine: None,
         status: None,
@@ -277,6 +278,7 @@ fn pending_report(id: &str, checks: &[&str]) -> crate::events::Card {
         level: Some("info".to_owned()),
         tool_call_id: None,
         record_only: false,
+        gate: None,
         report_due: false,
         engine: None,
         status: Some(crate::events::CardStatus::CompletePendingVerification),
@@ -1964,6 +1966,169 @@ async fn ingest_rejects_malformed_finding_questions_and_stores_unknown_events() 
     assert_eq!(stored.status, StatusCode::ACCEPTED);
     assert_eq!(stored.body["stored"], true);
     assert!(state.db.queue(crate::events::now_ms()).unwrap().is_empty());
+    server.abort();
+}
+
+/// A Dagu home whose `dagu` logs its arguments, and fails while a file named `fail` exists.
+#[cfg(unix)]
+fn fake_dagu_home(root: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = root.join("dagu");
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    let dagu = home.join("bin/dagu");
+    let script = format!(
+        "#!/bin/sh\nif [ -f '{home}/fail' ]; then echo 'dag-run ID not found' >&2; exit 1; fi\necho \"$*\" >> '{home}/calls'\n",
+        home = home.display()
+    );
+    std::fs::write(&dagu, script).unwrap();
+    std::fs::set_permissions(&dagu, std::fs::Permissions::from_mode(0o755)).unwrap();
+    home
+}
+
+#[cfg(unix)]
+fn gate_call(home: &Path, run: &str, decision: &str) -> String {
+    format!(
+        "human-task complete --dagu-home {home} --config {home}/config.yaml --run-id {run} --step decide --input decision={decision} autorules-gate",
+        home = home.display()
+    )
+}
+
+#[cfg(unix)]
+async fn post_gate_card(address: std::net::SocketAddr, run: &str) -> String {
+    let event = event_with_id(
+        crate::events::T_FINDING,
+        "urn:test:gate",
+        run,
+        serde_json::json!({
+            "title": format!("Start {run}?"),
+            "record_only": true,
+            "gate": {"dag": "autorules-gate", "run": run, "step": "decide", "decisions": ["apply", "dismiss"]},
+            "options": [{"label": "Start nudges"}, {"label": "Leave out"}],
+        }),
+    );
+    let posted = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&event).unwrap()).await;
+    assert_eq!(posted.status, StatusCode::ACCEPTED, "{}", posted.body);
+    posted.body["card"].as_str().unwrap().to_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn gate_option_answer_completes_the_run_or_leaves_the_card_queued() {
+    let dir = TestDir::new("triage-gate-answer");
+    let home = fake_dagu_home(&dir.0);
+    let launch = crate::cards::Launch { dagu_home: Some(home.clone()), ..crate::cards::Launch::default() };
+    let gated = state_with(Db::open(&dir.0.join("triage.db")).unwrap(), launch);
+    let (address, server) = start_http_server(gated.clone()).await;
+    let id = post_gate_card(address, "run-1").await;
+    let answer = format!("/v1/cards/{id}/answer");
+
+    std::fs::write(home.join("fail"), "").unwrap();
+    let refused = http_request(address, "POST", &answer, r#"{"option":0}"#).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.body["error"], "Dagu gate: dag-run ID not found");
+    assert_eq!(gated.db.queue(crate::events::now_ms()).unwrap().len(), 1, "a refused answer leaves the card queued");
+
+    std::fs::remove_file(home.join("fail")).unwrap();
+    let answered = http_request(address, "POST", &answer, r#"{"option":0}"#).await;
+    assert_eq!(answered.status, StatusCode::OK, "{}", answered.body);
+    let swipe = gated.db.card(&id).unwrap().unwrap().1.unwrap();
+    assert_eq!((swipe.option, swipe.reason.as_deref()), (Some(0), Some("recorded")));
+    let second = post_gate_card(address, "run-2").await;
+    http_request(address, "POST", &format!("/v1/cards/{second}/answer"), r#"{"option":1}"#).await;
+    let calls = std::fs::read_to_string(home.join("calls")).unwrap();
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        [gate_call(&home, "run-1", "apply"), gate_call(&home, "run-2", "dismiss")]
+    );
+    server.abort();
+
+    let unconfigured = state(Db::open(Path::new(":memory:")).unwrap(), None);
+    let (address, server) = start_http_server(unconfigured.clone()).await;
+    let id = post_gate_card(address, "run-3").await;
+    let refused = http_request(address, "POST", &format!("/v1/cards/{id}/answer"), r#"{"option":0}"#).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.body["error"], "Dagu gate needs --dagu-home");
+    assert_eq!(unconfigured.db.queue(crate::events::now_ms()).unwrap().len(), 1);
+    server.abort();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn gate_card_handled_without_a_decision_dismisses_its_run() {
+    if run_with_fake_tmux_child("server::tests::gate_card_handled_without_a_decision_dismisses_its_run") {
+        return;
+    }
+    let dir = TestDir::new("triage-gate-dismiss");
+    let home = fake_dagu_home(&dir.0);
+    let launch = crate::cards::Launch { dagu_home: Some(home.clone()), ..crate::cards::Launch::default() };
+    let state = state_with(Db::open(&dir.0.join("triage.db")).unwrap(), launch);
+    let (address, server) = start_http_server(state.clone()).await;
+    let calls = || std::fs::read_to_string(home.join("calls")).unwrap_or_default();
+
+    let id = post_gate_card(address, "run-open").await;
+    let out_of_range = http_request(address, "POST", &format!("/v1/cards/{id}/answer"), r#"{"option":5,"note":"n"}"#).await;
+    assert_eq!(out_of_range.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let later = http_request(address, "POST", &format!("/v1/cards/{id}/later"), r#"{"minutes":60}"#).await;
+    assert_eq!(later.status, StatusCode::OK, "{}", later.body);
+    assert_eq!(calls(), "", "a refused answer and Later leave the gate waiting");
+
+    let mut expected = String::new();
+    for (run, route, body, launched) in [
+        ("run-skip", "skip", "", false),
+        ("run-close", "close", "{}", false),
+        ("run-dispatch", "dispatch-new", r#"{"mode":"goal","task":"act"}"#, true),
+        ("run-note", "answer", r#"{"mode":"goal","option":0,"note":"first one on Monday"}"#, true),
+        ("run-text", "answer", r#"{"mode":"goal","text":"once a week"}"#, true),
+    ] {
+        let id = post_gate_card(address, run).await;
+        let handled = http_request(address, "POST", &format!("/v1/cards/{id}/{route}"), body).await;
+        assert_eq!(handled.status, StatusCode::OK, "{run}: {}", handled.body);
+        let swipe = state.db.card(&id).unwrap().unwrap().1.unwrap();
+        let reason = swipe.reason.as_deref().unwrap_or_default();
+        assert_eq!(reason.starts_with("launched "), launched, "{run}: {swipe:?}");
+        expected += &format!("{}\n", gate_call(&home, run, "dismiss"));
+        assert_eq!(calls(), expected, "{run}");
+    }
+    let briefs = std::fs::read_dir(dir.0.join("briefs"))
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect::<Vec<_>>();
+    assert!(briefs.iter().any(|brief| brief.contains("Chosen option: Start nudges\nfirst one on Monday")), "{briefs:?}");
+    assert!(briefs.iter().any(|brief| brief.contains("once a week")), "{briefs:?}");
+    server.abort();
+}
+
+#[tokio::test]
+async fn ingest_keeps_a_valid_gate_and_rejects_a_gate_that_is_misshaped() {
+    let state = state(Db::open(Path::new(":memory:")).unwrap(), None);
+    let (address, server) = start_http_server(state.clone()).await;
+    let gate = serde_json::json!({"dag": "autorules-gate", "run": "followup-0000000000000001-aaaaaaaaaaaa-enroll_later", "step": "decide", "decisions": ["apply", "dismiss"]});
+    let options = serde_json::json!([{"label": "Start nudges"}, {"label": "Leave out"}]);
+    let valid = event(
+        crate::events::T_FINDING,
+        "urn:test:gate-valid",
+        serde_json::json!({"title": "Start?", "record_only": true, "gate": gate, "options": options}),
+    );
+    let stored = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&valid).unwrap()).await;
+    assert_eq!(stored.status, StatusCode::ACCEPTED);
+    let queued = state.db.queue(crate::events::now_ms()).unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].gate.as_ref().map(|gate| gate.run.as_str()), Some("followup-0000000000000001-aaaaaaaaaaaa-enroll_later"));
+    let not_record_only = event(
+        crate::events::T_FINDING,
+        "urn:test:gate-not-record-only",
+        serde_json::json!({"title": "Start?", "gate": gate, "options": options}),
+    );
+    let rejected = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&not_record_only).unwrap()).await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
+    let mismatched = event(
+        crate::events::T_FINDING,
+        "urn:test:gate-mismatch",
+        serde_json::json!({"title": "Start?", "record_only": true, "gate": {"dag": "autorules-gate", "run": "followup-0000000000000002-bbbbbbbbbbbb-enroll_later", "step": "decide", "decisions": ["apply"]}, "options": options}),
+    );
+    let rejected = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&mismatched).unwrap()).await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
     server.abort();
 }
 

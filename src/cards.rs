@@ -802,7 +802,11 @@ pub(crate) fn answer_with_image_handoff(
     image_may_be_handed_off: &mut bool,
 ) -> Result<(), String> {
     if card.record_only {
-        return answer_record_only(db, card, req);
+        // Typed words are open work, which a gate decision cannot carry.
+        if card.gate.is_some() && [&req.text, &req.note].into_iter().flatten().any(|words| !words.trim().is_empty()) {
+            return answer_gated_with_words(db, card, req, launch);
+        }
+        return answer_record_only(db, card, req, launch);
     }
     let target_mutex = target_lock(db, card);
     let _target_guard = target_mutex.as_ref().map(|mutex| mutex.lock().unwrap());
@@ -1028,6 +1032,7 @@ pub fn dispatch(
         )
     };
     if recorded {
+        end_gate(card, launch);
         Ok(())
     } else {
         Err("could not record swipe".to_owned())
@@ -1791,6 +1796,7 @@ fn add_ask_card(
         level: None,
         tool_call_id: Some(call.tool_call_id.clone()),
         record_only: false,
+        gate: None,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Waiting),
@@ -1979,6 +1985,7 @@ fn queue_startup_card(db: &Db, pane: &tmux::Pane, entry: &Startup, written: &mut
         level: Some("error".to_owned()),
         tool_call_id: None,
         record_only: false,
+        gate: None,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Notice),
@@ -2049,6 +2056,7 @@ fn recover_no_model_launch(db: &Db, pane: &tmux::Pane, relaunched: &mut HashSet<
         level: Some("error".to_owned()),
         tool_call_id: None,
         record_only: false,
+        gate: None,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Notice),
@@ -2278,6 +2286,7 @@ fn turn_card(id: String, source: Source, refs: Vec<String>, trail: Star, turn: T
         level: Some(turn.level.to_owned()),
         tool_call_id: None,
         record_only: false,
+        gate: None,
         report_due: turn.report_due,
         engine: None,
         status: Some(turn.status),
@@ -2598,6 +2607,7 @@ fn queue_ended_card(
         level: Some("warn".to_owned()),
         tool_call_id: None,
         record_only: false,
+        gate: None,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::NoFinalReport),
@@ -2674,6 +2684,7 @@ fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize
         level: Some("warn".to_owned()),
         tool_call_id: None,
         record_only: false,
+        gate: None,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::Notice),
@@ -2734,6 +2745,7 @@ fn add_plan_card(
         level: None,
         tool_call_id: None,
         record_only: false,
+        gate: None,
         report_due: false,
         engine: None,
         status: Some(events::CardStatus::PlanReady),
@@ -3594,9 +3606,73 @@ fn refine_plan(pane: &str, refinement: &str) -> Result<(), String> {
     Err("plan review approved the plan instead of refining".to_owned())
 }
 
+/// Completes a card's Dagu gate with one decision. Dagu refuses a repeat with other input, so a
+/// completed gate keeps its first answer.
+fn complete_gate(launch: &Launch, gate: &events::Gate, decision: &str) -> Result<(), String> {
+    let home = launch
+        .dagu_home
+        .as_deref()
+        .ok_or_else(|| "Dagu gate needs --dagu-home".to_owned())?;
+    let output = std::process::Command::new(home.join("bin/dagu"))
+        .arg("human-task")
+        .arg("complete")
+        .arg("--dagu-home")
+        .arg(home)
+        .arg("--config")
+        .arg(home.join("config.yaml"))
+        .arg("--run-id")
+        .arg(&gate.run)
+        .arg("--step")
+        .arg(&gate.step)
+        .arg("--input")
+        .arg(format!("decision={decision}"))
+        .arg(&gate.dag)
+        .output()
+        .map_err(|error| format!("Dagu gate: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&output.stderr).into_owned() + &String::from_utf8_lossy(&output.stdout);
+    let last = text.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("exit failed");
+    Err(format!("Dagu gate: {}", last.trim()))
+}
+
+/// Dismisses the gate of a card that was handled without a decision. A failure goes to stderr.
+pub(crate) fn end_gate(card: &Card, launch: &Launch) {
+    let Some(gate) = card.gate.as_ref() else {
+        return;
+    };
+    if let Err(error) = complete_gate(launch, gate, "dismiss") {
+        eprintln!("triage: {error}");
+    }
+}
+
+/// Starts a session from the words typed on a gated card. Dispatch dismisses the gate.
+fn answer_gated_with_words(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result<(), String> {
+    let chosen = match req.option {
+        Some(index) => {
+            let option = card.options.get(index).ok_or_else(|| "finding option is out of range".to_owned())?;
+            Some(format!("Chosen option: {}", option.label))
+        }
+        None => None,
+    };
+    let note = [chosen.as_deref(), req.text.as_deref(), req.note.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let task = match req.task.as_deref() {
+        None => Task::Act,
+        Some(value) => Task::parse(value).ok_or_else(|| "unknown task".to_owned())?,
+    };
+    dispatch(db, card, answer_start(req, launch)?, task, Some(&note), launch, None, true)
+}
+
 /// A record-only finding launches nothing. Its answer is the swipe alone, an option, the text
 /// verbatim, or both. An option that carries a draft may come with the user's edit of it.
-fn answer_record_only(db: &Db, card: &Card, req: &AnswerReq) -> Result<(), String> {
+fn answer_record_only(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result<(), String> {
     let text = req.text.clone().filter(|text| !text.trim().is_empty());
     let draft = req.draft.clone().filter(|draft| !draft.trim().is_empty());
     if req.option.is_none() && text.is_none() {
@@ -3628,6 +3704,10 @@ fn answer_record_only(db: &Db, card: &Card, req: &AnswerReq) -> Result<(), Strin
         .and_then(|(_, swipe)| swipe);
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
+    }
+    if let (Some(gate), Some(index)) = (card.gate.as_ref(), req.option) {
+        let decision = gate.decisions.get(index).ok_or_else(|| "finding option is out of range".to_owned())?;
+        complete_gate(launch, gate, decision)?;
     }
     db.swipe(&Swipe {
         card: card.id.clone(),
@@ -4101,6 +4181,7 @@ mod grace_tests {
             level: Some("info".to_owned()),
             tool_call_id: None,
             record_only: false,
+            gate: None,
             report_due: true,
             engine: None,
             status: Some(events::CardStatus::NoFinalReport),
@@ -4507,6 +4588,8 @@ pub struct Launch {
     /// Directory holding `models.patch.json`, the route overlay each dsh phase starts with.
     /// Set by `--dsh-route-dir`.
     pub dsh_route_dir: Option<PathBuf>,
+    /// Dagu home that holds bin/dagu and config.yaml. Set by `--dagu-home`. A gated card cannot be answered without it.
+    pub dagu_home: Option<PathBuf>,
 }
 
 impl Launch {

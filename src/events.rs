@@ -124,6 +124,15 @@ pub struct CardOption {
     pub draft: Option<String>,
 }
 
+/// The Dagu gate run a record-only finding answers. `decisions[i]` is the decision for `options[i]`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Gate {
+    pub dag: String,
+    pub run: String,
+    pub step: String,
+    pub decisions: Vec<String>,
+}
+
 /// What the inbox shows. Serialized as-is by `GET /v1/queue`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Card {
@@ -167,6 +176,10 @@ pub struct Card {
     /// reads it back from history. Dispatch launches a session from it like any other finding.
     #[serde(default, skip_serializing_if = "is_false")]
     pub record_only: bool,
+    /// Finding only. The Dagu gate run this card answers. Triage completes its human task
+    /// with the option's decision. Omitted for a card that answers no gate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<Gate>,
     /// Pending verification items for a completed report. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
