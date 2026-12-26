@@ -90,6 +90,7 @@ test('multi-question asks are answered step by step and sent from the review', a
     functions = [
       'actionBlocked',
       'otherAllowed',
+      'setDeck',
       'applyQueue',
       'countsFrom',
       'refresh',
@@ -133,7 +134,6 @@ test('multi-question asks are answered step by step and sent from the review', a
       setConnection() {},
       listPanel: () => null,
       remindRows: () => null,
-      micButton: () => null,
       emptyHistory() {},
       window: { matchMedia: () => ({ matches: true }) },
       $: (selector) => (selector === '#other-text' || selector === '#other-btn' ? { focus() {} } : null),

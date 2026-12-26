@@ -37,7 +37,7 @@ const modes = (list) =>
   }));
 const checked = (group) => group.find((button) => button.getAttribute('aria-checked') === 'true').dataset.value;
 
-test('d, A, p, P and c open the session sheet with matching modes and tasks while g refreshes, S opens Settings and v keeps Peek', () => {
+test('d, A, p, P and c open the session sheet with matching modes and tasks while g refreshes and v keeps Peek', () => {
   const card = { id: 'card-1', kind: 'plan', title: 'Plan ready: Update tests', source: { pane: '%7' } },
     modeButtons = modes(['goal', 'plan', 'plan-into']),
     taskButtons = modes(['investigate', 'fix', 'act']),
@@ -120,7 +120,6 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
       pick: (current, index) => actions.push(['pick', current.id, index]),
       primary: (current) => actions.push(['primary', current.id]),
       retryNow: () => actions.push(['refresh']),
-      openSettings: () => actions.push(['settings']),
     });
   vm.runInContext(
     `${tableSources}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('shownSheetMode')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('openCompose')}\n${functionSource('refreshEfforts')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${keydownSource}`,
@@ -185,13 +184,11 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
   assert.equal(task(), 'fix');
   dialog.open = false;
   press('g');
-  press('S');
   press('v');
   press('2');
   press('Enter');
   assert.deepEqual(actions, [
     ['refresh'],
-    ['settings'],
     ['peek', card.id],
     ['pick', card.id, 1],
     ['primary', card.id],

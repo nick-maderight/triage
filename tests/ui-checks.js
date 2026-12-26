@@ -1644,7 +1644,7 @@
   };
   const checkHeader = async () => {
     const bar = document.querySelector('.bar');
-    assert(visible(document.querySelector('#btn-settings')), 'the Settings button is visible');
+    assert(visible(document.querySelector('#btn-theme')), 'the theme button is visible');
     assert(document.documentElement.scrollWidth <= innerWidth, 'the page does not scroll sideways');
     assert(bar.scrollWidth <= bar.clientWidth, 'the header bar does not overflow');
     const filter = document.querySelector('#status-filter');
@@ -1775,122 +1775,6 @@
     return { scenario: 'card-keys', passed: true, keys: shown };
   };
 
-  // Fakes the browser's speech engines to run the scenario in any browser. The first press uses the on-device
-  // engine, the second one the engine Safari offers, which has neither available() nor processLocally. Both report
-  // starting, as a real engine does, so the microphone shows that it listens.
-  const checkDictation = async () => {
-    const NativeRecognition = window.SpeechRecognition,
-      settings = document.querySelector('#settings'),
-      compose = document.querySelector('#compose'),
-      prompt = document.querySelector('#compose-prompt'),
-      mic = document.querySelector('[data-dictate="compose-prompt"]'),
-      made = [],
-      safari = [],
-      // What both browsers hand back: array-like lists with no iterator, so spreading one throws.
-      heard = (...transcripts) =>
-        Object.assign({ length: transcripts.length }, ...transcripts.map((transcript, i) => ({ [i]: { 0: { transcript }, length: 1, isFinal: true } })));
-    class FakeRecognition {
-      static available = async () => 'available';
-      static install = async () => true;
-      constructor() {
-        made.push(this);
-      }
-      start() {
-        this.onstart();
-      }
-      stop() {
-        this.onresult({ resultIndex: 0, results: heard('dictated words') });
-        this.onend();
-      }
-      abort() {
-        this.onend();
-      }
-    }
-    class SafariRecognition {
-      constructor() {
-        safari.push(this);
-      }
-      start() {
-        this.started = (this.started ?? 0) + 1;
-        this.onstart();
-      }
-      stop() {
-        this.onend();
-      }
-      abort() {
-        this.onend();
-      }
-      end() {
-        this.onend();
-      }
-    }
-    FakeRecognition.prototype.processLocally = false;
-    window.SpeechRecognition = FakeRecognition;
-    try {
-      document.querySelector('#btn-settings').click();
-      await waitFor(
-        () => settings.open && document.documentElement.dataset.dictation === 'on',
-        'the Settings sheet and dictation on',
-      );
-      for (const id of ['#dictation-dictionary', '#dictation-save'])
-        assert(visible(document.querySelector(id)), `${id} is visible`);
-      assert(document.documentElement.scrollWidth <= innerWidth, 'the page does not scroll sideways');
-      settings.close();
-      const note = document.querySelector('#note');
-      if (note) {
-        const beside = document.querySelector('[data-dictate="note"]').getBoundingClientRect(),
-          row = note.getBoundingClientRect();
-        assert(beside.width && beside.top < row.bottom && row.top < beside.bottom, 'the note microphone sits beside the note');
-      }
-      document.querySelector('#btn-compose').click();
-      await waitFor(() => compose.open, 'the New session sheet');
-      assert(visible(mic), 'the prompt has a visible microphone');
-      prompt.value = 'Fix the build';
-      prompt.setSelectionRange(prompt.value.length, prompt.value.length);
-      mic.click();
-      await waitFor(() => mic.getAttribute('aria-pressed') === 'true', 'the microphone to show it listens');
-      assert(made.length === 1 && made[0].processLocally === true, 'the recognizer is told to stay on this device');
-      mic.click();
-      await waitFor(() => prompt.value === 'Fix the build dictated words', 'the dictated words in the prompt');
-      await waitFor(() => mic.getAttribute('aria-pressed') === 'false', 'the microphone to reset');
-      // Safari: only webkitSpeechRecognition, and no on-device recognition can be required.
-      window.SpeechRecognition = undefined;
-      window.webkitSpeechRecognition = SafariRecognition;
-      document.querySelector('#btn-settings').click();
-      await waitFor(
-        () => settings.open && /speech service/.test(document.querySelector('#dictation-status').textContent),
-        'the Settings sheet to name the browser speech service',
-      );
-      settings.close();
-      assert(document.documentElement.dataset.dictation === 'on', 'Safari shows the microphones');
-      prompt.value = 'Safari';
-      prompt.setSelectionRange(prompt.value.length, prompt.value.length);
-      mic.click();
-      await waitFor(() => mic.getAttribute('aria-pressed') === 'true', 'the Safari microphone to show it listens');
-      assert(safari.length === 1, 'the Safari recognizer starts on the press');
-      assert(!('processLocally' in safari[0]), 'the Safari recognizer is not told to stay on this device');
-      assert(safari[0].continuous === true, 'the Safari recognizer keeps listening');
-      assert(safari[0].lang, 'the Safari recognizer is told the language');
-      safari[0].onresult({ resultIndex: 0, results: heard('words') });
-      await waitFor(() => prompt.value === 'Safari words', 'the Safari words in the prompt');
-      safari[0].end();
-      await waitFor(() => mic.getAttribute('aria-pressed') === 'false', 'Safari ending the run to reset the microphone');
-      mic.click();
-      await waitFor(() => safari[0].started === 2 && mic.getAttribute('aria-pressed') === 'true', 'the next press to reuse the Safari recognizer');
-      assert(safari.length === 1, 'the next run reuses the Safari recognizer');
-      mic.click();
-      await waitFor(() => mic.getAttribute('aria-pressed') === 'false', 'the Safari microphone to stop on the press');
-      return { scenario: 'dictation', passed: true };
-    } finally {
-      window.SpeechRecognition = NativeRecognition;
-      delete window.webkitSpeechRecognition;
-      prompt.value = '';
-      prompt.dispatchEvent(new Event('input', { bubbles: true }));
-      settings.close();
-      compose.close();
-    }
-  };
-
   globalThis.checkTriage = async (scenario) => {
     if (scenario === 'peek') return checkPeek();
     if (scenario === 'dimensions') return checkDimensions();
@@ -1918,7 +1802,6 @@
     if (scenario === 'plan-approval') return checkPlanApproval();
     if (scenario === 'header') return checkHeader();
     if (scenario === 'card-keys') return checkCardKeys();
-    if (scenario === 'dictation') return checkDictation();
     if (scenario === 'in-flight') return checkInFlight();
     if (scenario === 'context') return checkContext();
     fail(`unknown scenario ${String(scenario)}`);

@@ -14,7 +14,6 @@
 ;;   M-x triage             open the inbox
 ;;   M-x triage-new-session start a session
 ;;   M-x triage-history     browse handled cards
-;;   M-x triage-settings    edit the dictation dictionary
 ;;   M-x triage-delegate   dispatch the current Org, mail, Dired, region or buffer context
 ;;   M-x triage-clock-mode  clock an Org heading while you review cards
 ;;   M-x triage-reload      load changed Triage files, keymaps included
@@ -32,7 +31,6 @@
 (require 'triage-context)
 (require 'triage-peek)
 (require 'triage-history)
-(require 'triage-settings)
 (require 'triage-inbox)
 (require 'triage-clock)
 
@@ -125,7 +123,8 @@ hold.  A key added to a Triage keymap at run time is lost."
     (unwind-protect
         (let ((load-prefer-newer t))
           (dolist (file files)
-            (load file nil t))
+            ;; `load-history' still names a file that the client dropped.
+            (load file t t))
           (triage-queue--update-drafts slots))
       (pcase-dolist (`(,symbol . ,map) maps)
         (let ((fresh (and (boundp symbol) (symbol-value symbol))))

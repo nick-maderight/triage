@@ -13,4 +13,8 @@ if [ "$(realpath "$src")" = "$(realpath "$dest")" ]; then
 fi
 mkdir -p "$dest"
 cp -p "$src"/*.el "$dest"/
+# A file the client dropped would otherwise stay in the load directory and on the Mac.
+for file in "$dest"/*.el; do
+    [ -e "$src/${file##*/}" ] || rm -f "$file"
+done
 rm -f "$dest"/*.elc

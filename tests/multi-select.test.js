@@ -57,7 +57,6 @@ function open(card) {
       },
       act: (_card, action, body) => sent.push({ action, body }),
       render() {},
-      micButton: () => null,
       $: () => null,
       ident: (name) => name,
       mdInline: (text) => text,

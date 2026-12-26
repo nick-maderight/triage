@@ -68,8 +68,6 @@ const S = {
   contextId: null,
   composeNote: '',
   picker: null,
-  dictating: null,
-  dictionary: [],
 };
 (() => {
   const $ = (s, r = document) => r.querySelector(s),
@@ -575,6 +573,15 @@ const S = {
       Boolean(d && (d.other.trim() || d.note.trim() || d.prompt?.trim()))
     );
   }
+  // Deals a deck that cards joined or left. The view stays on its card. When that card left, the next one
+  // that stayed takes its place, or the last card when none follows.
+  function setDeck(deck) {
+    const ids = deck.map((c) => c.id),
+      next = S.cards.slice(S.idx).find((c) => ids.includes(c.id));
+    S.idx = next ? ids.indexOf(next.id) : Math.max(0, Math.min(S.idx, deck.length - 1));
+    S.cards = deck;
+    if (!deck.length && S.hidden.length) filterDeck('');
+  }
   function applyQueue(q) {
     if (!Array.isArray(q?.cards)) throw new Error('Unexpected queue response');
     const view = snapshot(),
@@ -608,15 +615,12 @@ const S = {
       while (at < deck.length && byPriority(deck[at], c) <= 0) at++;
       deck.splice(at, 0, c);
     }
-    S.cards = deck;
-    if (!S.cards.length && S.hidden.length) filterDeck('');
+    setDeck(deck);
     S.deferred = Array.isArray(q.deferred) ? q.deferred : [];
     S.counts = countsFrom([...S.cards, ...S.hidden]);
     for (const id of S.drafts.keys()) {
       if (!incomingIds.has(id)) S.drafts.delete(id);
     }
-    const keep = S.cards.findIndex((c) => c.id === S.shownId);
-    S.idx = keep >= 0 ? keep : Math.min(S.idx, Math.max(0, S.cards.length - 1));
     S.initialized = true;
     if (!S.cards.length && (!empty || version !== S.version)) {
       S.history.loaded = false;
@@ -633,7 +637,7 @@ const S = {
     } else if (staleNow) {
       announce(`Handled elsewhere · ${titleOf(shown)}`);
       render(view);
-    } else if (shownId && keep >= 0) {
+    } else if (shownId && S.cards.some((c) => c.id === shownId)) {
       // Card data never changes under an id, so the shown card keeps its DOM, focus and scroll.
       updateHeader();
       updateQueueLine();
@@ -656,7 +660,7 @@ const S = {
       S.shell = q.shell ?? '';
       return false;
     }
-    if (q.shell === S.shell || S.inflight.size || S.peekSends.size || S.peekUnsent.size || S.dictating || $('dialog[open]')) return false;
+    if (q.shell === S.shell || S.inflight.size || S.peekSends.size || S.peekUnsent.size || $('dialog[open]')) return false;
     const edited = [...S.drafts.values()].some(
       (d) =>
         d.note.trim() ||
@@ -1642,7 +1646,6 @@ const S = {
             draft(c).other = e.target.value;
           },
         }),
-        micButton('other-text', 'Dictate your answer'),
         button(c, 'other', 'btn secondary', { type: 'submit' }, null, 'Submit'),
       ),
     );
@@ -1658,26 +1661,21 @@ const S = {
       'div',
       'note',
       h('label', { for: 'note' }, 'Note', h('kbd', { class: 'hint', 'aria-hidden': 'true' }, ACTIONS.note.key)),
-      el(
-        'div',
-        'field-row',
-        h('input', {
-          id: 'note',
-          class: 'field',
-          type: 'text',
-          autocomplete: 'off',
-          enterkeyhint: 'done',
-          placeholder: 'Optional note for this action',
-          value: oneLine(d.note),
-          disabled: busy,
-          oninput: (e) => {
-            const was = Boolean(draft(c).note);
-            draft(c).note = e.target.value;
-            if (was !== Boolean(draft(c).note) && S.shownId === c.id) $('.dock')?.replaceWith(dock(c));
-          },
-        }),
-        micButton('note', 'Dictate the note'),
-      ),
+      h('input', {
+        id: 'note',
+        class: 'field',
+        type: 'text',
+        autocomplete: 'off',
+        enterkeyhint: 'done',
+        placeholder: 'Optional note for this action',
+        value: oneLine(d.note),
+        disabled: busy,
+        oninput: (e) => {
+          const was = Boolean(draft(c).note);
+          draft(c).note = e.target.value;
+          if (was !== Boolean(draft(c).note) && S.shownId === c.id) $('.dock')?.replaceWith(dock(c));
+        },
+      }),
     );
   }
   // Each label takes the first free letter its words offer, lower case before upper, then a
@@ -2054,12 +2052,9 @@ const S = {
     const after = snapshot();
     S.pending = null;
     const i = S.cards.findIndex((x) => x.id === c.id);
-    if (i >= 0) S.cards.splice(i, 1);
     S.counts = { ...S.counts, [c.kind]: Math.max(0, (Number(S.counts[c.kind]) || 1) - 1) };
-    // After an answer below the top, show the deck's top card.
-    S.idx = i > 0 ? 0 : Math.min(S.idx, Math.max(0, S.cards.length - 1));
-    if (!S.cards.length && S.hidden.length) filterDeck('');
-    S.direction = i > 0 ? -1 : 1;
+    setDeck(S.cards.filter((x) => x.id !== c.id));
+    S.direction = S.idx < i ? -1 : 1;
     if (!S.cards.length) {
       S.history.loaded = false;
       S.history.error = null;
@@ -2240,378 +2235,6 @@ const S = {
     if (prior?.isConnected) prior.focus({ preventScroll: true });
     else if (!document.querySelector('dialog[open]')) focusPrimary();
   }
-  // Dictation runs in the browser and the daemon only stores the dictionary. A browser that can
-  // recognize speech on this device is told to keep the audio there. iPhone and iPad Safari offers only
-  // webkitSpeechRecognition, which sends the audio to Apple's speech service, so those microphones still work.
-  const DICTATION_STATUS = {
-    available:
-      'Your browser turns speech into text on this device. Please press the microphone beside a text field, speak, then press it again.',
-    downloadable:
-      "Your browser turns speech into text on this device. The first press of a microphone sets up the browser's speech model for this site, which can take a few minutes.",
-    downloading: 'Your browser is downloading its speech model. The microphones work once it finishes.',
-    online:
-      "Your browser turns speech into text with its own speech service, so the words you dictate leave this device for that service. Please press the microphone beside a text field and speak. It keeps listening across short pauses until you press it again.",
-    unavailable:
-      "The microphones stay hidden because this browser has no speech recognition. Any dictation your keyboard or operating system provides still types into triage's text fields.",
-    insecure: 'The microphones stay hidden because dictation requires the inbox over HTTPS or on localhost.',
-  };
-  const DICTATION_READY = ['available', 'downloadable', 'downloading', 'online'];
-  const DICTATION_ERRORS = {
-    'audio-capture': 'The browser could not read the microphone.',
-    'language-not-supported': 'This browser cannot recognize the language of this page.',
-    network: "The browser's speech service could not be reached.",
-    'no-speech': 'The microphone heard no speech.',
-    'no-start':
-      'The microphone did not start. Please allow the microphone for this site, turn on Dictation and Siri in Settings, then press again.',
-    'not-allowed': 'Please allow the microphone for this site to dictate.',
-    'service-not-allowed': "Please turn on Dictation and Siri in this device's Settings to dictate.",
-  };
-  // Safari reports its silence timeout as one of these, which ends a run without failing it.
-  const DICTATION_PAUSES = ['aborted', 'no-speech'];
-  // A recogniser on iPhone can be left dead: start() returns without an event, so nothing ever ends the run.
-  // The first wait is long because the microphone permission question can sit open; later waits are short.
-  const DICTATION_FIRST_GRACE = 120000;
-  const DICTATION_START_TIMEOUT = 4000;
-  const DICTATION_END_TIMEOUT = 1500;
-  const DICTATION_PAUSE_TIMEOUT = 2500;
-  // The one recogniser this page runs. iPhone asks for the microphone again for a new recogniser and can leave a
-  // replaced one dead, so every run reuses it and the page drops it only when it stops answering.
-  const speech = {
-    recognition: null,
-    engine: null,
-    granted: false,
-    attempts: 0,
-    timer: 0,
-  };
-  function speechApi() {
-    return window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
-  }
-  // The recognition to run and whether it can keep the audio on this device. Safari names it webkitSpeechRecognition
-  // and has neither available() nor processLocally, so it takes the browser's speech service instead.
-  function speechEngine() {
-    const Recognition = speechApi();
-    if (!window.isSecureContext || typeof Recognition !== 'function') return null;
-    return { Recognition, local: typeof Recognition.available === 'function' && 'processLocally' in Recognition.prototype };
-  }
-  function speechLang() {
-    return navigator.language || 'en-US';
-  }
-  function speechOptions() {
-    return { langs: [speechLang()], processLocally: true };
-  }
-  function micButton(id, label) {
-    return paintMic(h('button', { type: 'button', class: 'btn ghost square mic', 'data-dictate': id, 'aria-label': label }));
-  }
-  function paintMic(b) {
-    const phase = S.dictating?.id === b.dataset.dictate ? S.dictating.phase : '';
-    b.dataset.phase = phase;
-    b.setAttribute('aria-pressed', String(phase === 'listening'));
-    return b;
-  }
-  function paintMics() {
-    document.querySelectorAll('.mic').forEach(paintMic);
-  }
-  function endDictation() {
-    S.dictating = null;
-    paintMics();
-  }
-  async function toggleDictation(id) {
-    const active = S.dictating;
-    if (active) {
-      if (active.id !== id) return;
-      // A press while the microphone is listening stops it. A press while it is still starting ends the wait,
-      // so a start the browser never finishes cannot swallow every later press.
-      if (active.phase === 'listening') stopDictation(active);
-      else cancelDictation(active);
-      return;
-    }
-    const field = $(`#${id}`),
-      engine = speechEngine();
-    if (!field || field.disabled || !engine) return;
-    const run = { id, card: field.closest('.card') ? current()?.id : null, phase: 'starting', recognition: null, cancelled: false, stopped: false, announced: false, heard: false, error: '' };
-    S.dictating = run;
-    paintMics();
-    // Safari starts recognition only inside the press that asked for it, so its engine starts before any await.
-    if (!engine.local) return startDictation(run, engine);
-    try {
-      if ((await engine.Recognition.available(speechOptions())) !== 'available') return await installSpeech(engine.Recognition, run);
-      if (run.cancelled || S.dictating !== run) return;
-      startDictation(run, engine);
-    } catch (e) {
-      if (S.dictating === run) {
-        endDictation();
-        toast(`Dictation failed (${e.message}).`, true);
-      }
-    }
-  }
-  // One recogniser for the whole page, rebuilt only when its engine changes or it stops answering.
-  function speechRecognition(engine) {
-    if (speech.recognition && speech.engine === engine.Recognition) return speech.recognition;
-    const recognition = new engine.Recognition();
-    Object.assign(recognition, { lang: speechLang(), interimResults: false, continuous: true });
-    if (engine.local) recognition.processLocally = true;
-    recognition.onstart = () => speechStarted(recognition);
-    recognition.onaudiostart = () => speechStarted(recognition);
-    recognition.onresult = (e) => speechResult(recognition, e);
-    recognition.onerror = (e) => speechError(recognition, e);
-    recognition.onend = () => speechEnded(recognition);
-    speech.recognition = recognition;
-    speech.engine = engine.Recognition;
-    return recognition;
-  }
-  function clearSpeechTimer() {
-    if (!speech.timer) return;
-    clearTimeout(speech.timer);
-    speech.timer = 0;
-  }
-  function startDictation(run, engine) {
-    try {
-      const recognition = speechRecognition(engine);
-      run.recognition = recognition;
-      run.heard = false;
-      speech.attempts += 1;
-      // The wait is armed before start() so an engine that reports starting synchronously still clears it.
-      watchSpeech(run, recognition);
-      recognition.start();
-    } catch (e) {
-      speech.recognition = null;
-      speech.engine = null;
-      clearSpeechTimer();
-      endDictation();
-      toast(`Dictation failed (${e.message}).`, true);
-      return;
-    }
-    paintMics();
-    if (!run.announced) {
-      run.announced = true;
-      announce('The microphone is listening. Please press it again to stop.');
-    }
-  }
-  // A recogniser that reports nothing after start() is dead on iPhone. It ends the run and is dropped so the next
-  // press builds a fresh one, instead of leaving a microphone that looks live and answers no press.
-  function watchSpeech(run, recognition) {
-    clearSpeechTimer();
-    speech.timer = setTimeout(
-      () => {
-        speech.timer = 0;
-        if (S.dictating !== run || run.recognition !== recognition) return;
-        speech.recognition = null;
-        speech.engine = null;
-        run.error = 'no-start';
-        finishDictation(run);
-      },
-      // Only the first press can be waiting on a permission question; later presses say so quickly.
-      speech.attempts > 1 ? DICTATION_START_TIMEOUT : DICTATION_FIRST_GRACE,
-    );
-  }
-  function speechStarted(recognition) {
-    speech.granted = true;
-    const run = S.dictating;
-    if (!run || run.recognition !== recognition) return;
-    clearSpeechTimer();
-    if (run.phase === 'listening') return;
-    run.phase = 'listening';
-    paintMics();
-  }
-  function speechResult(recognition, e) {
-    const run = S.dictating;
-    if (!run || run.recognition !== recognition) return;
-    speechStarted(recognition);
-    // The result list is array-like, not iterable, in Safari and in Chromium, so it is read by index.
-    // A browser that hands back something else ends the run with its message instead of a live microphone.
-    try {
-      const words = readResults(e)
-        .map((result) => result[0].transcript.trim())
-        .filter(Boolean);
-      if (!words.length || run.cancelled) return;
-      if (placeDictation(run, applyDictionary(words.join(' '), S.dictionary))) run.heard = true;
-      else cancelDictation(run);
-    } catch (err) {
-      run.error = err.message;
-      finishDictation(run);
-      try {
-        recognition.abort();
-      } catch {}
-    }
-  }
-  function speechError(recognition, e) {
-    const run = S.dictating;
-    if (!run || run.recognition !== recognition) return;
-    // An error is an answer from the recogniser, so this page is no longer waiting on a silent start.
-    speech.granted = true;
-    clearSpeechTimer();
-    run.error = e.error;
-    // A real failure ends the run now. Safari sends this without a following onend in some versions.
-    if (!DICTATION_PAUSES.includes(e.error)) return finishDictation(run);
-    // A pause ends the run itself; only a browser that never ends it needs the timer.
-    speech.timer = setTimeout(() => finishDictation(run), DICTATION_PAUSE_TIMEOUT);
-  }
-  function speechEnded(recognition) {
-    const run = S.dictating;
-    if (run?.recognition === recognition) finishDictation(run);
-  }
-  // The final results from `resultIndex` on, read by index because the list has no iterator.
-  function readResults(e) {
-    const results = e.results,
-      finals = [];
-    for (let i = Number(e.resultIndex) || 0; i < Number(results.length); i += 1) {
-      const result = results[i];
-      if (result?.isFinal && result[0]) finals.push(result);
-    }
-    return finals;
-  }
-  function stopDictation(run) {
-    run.stopped = true;
-    clearSpeechTimer();
-    try {
-      run.recognition?.stop();
-    } catch {
-      speech.recognition = null;
-      speech.engine = null;
-      return finishDictation(run);
-    }
-    // A stop the browser never answers would leave the button dead, so the run ends anyway and a fresh
-    // recogniser takes the next press.
-    speech.timer = setTimeout(() => {
-      speech.timer = 0;
-      if (S.dictating !== run) return;
-      speech.recognition = null;
-      speech.engine = null;
-      finishDictation(run);
-    }, DICTATION_END_TIMEOUT);
-  }
-  function cancelDictation(run) {
-    run.cancelled = true;
-    clearSpeechTimer();
-    try {
-      run.recognition?.abort();
-    } catch {}
-    if (S.dictating === run) endDictation();
-  }
-  function finishDictation(run) {
-    clearSpeechTimer();
-    if (S.dictating === run) endDictation();
-    const error = run.error;
-    if (!run.cancelled && !run.stopped && error) toast(DICTATION_ERRORS[error] ?? `Dictation stopped (${error}).`, true);
-  }
-  // The first press on each site installs the browser's speech model. Press again to dictate.
-  async function installSpeech(Recognition, run) {
-    const wait = toast('Your browser is setting up speech recognition…', false, true);
-    try {
-      const ready = await Recognition.install(speechOptions());
-      toast(
-        ready
-          ? 'Speech recognition is ready. Please press the microphone again to dictate.'
-          : 'This browser could not set up speech recognition.',
-        !ready,
-      );
-    } catch {
-      toast('This browser could not set up speech recognition.', true);
-    } finally {
-      wait.remove();
-      if (S.dictating === run) endDictation();
-      void checkSpeech();
-    }
-  }
-  // A field outside the view sends its words to a toast, never to another card.
-  function placeDictation(run, text) {
-    const field = $(`#${run.id}`),
-      dialog = field?.closest('dialog');
-    if (!field || field.disabled || (dialog && !dialog.open) || (run.card && run.card !== current()?.id)) {
-      toast(`The field closed before the words arrived: ${text}`, true);
-      return false;
-    }
-    insertText(field, text);
-    return true;
-  }
-  function insertText(field, text) {
-    const start = field.selectionStart ?? field.value.length,
-      end = field.selectionEnd ?? start,
-      before = field.value.slice(0, start),
-      after = field.value.slice(end),
-      words = `${before && !/\s$/.test(before) ? ' ' : ''}${text}${after && !/^\s/.test(after) ? ' ' : ''}`;
-    field.value = before + words + after;
-    field.selectionStart = field.selectionEnd = before.length + words.length;
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-    field.focus({ preventScroll: true });
-  }
-  // One "heard = written" entry per line, blank lines skipped. The longest heard form sorts first so it wins.
-  function parseDictionary(text) {
-    const entries = [];
-    text.split('\n').forEach((line, index) => {
-      const at = line.indexOf('='),
-        heard = line.slice(0, at).trim(),
-        written = line.slice(at + 1).trim();
-      if (!line.trim()) return;
-      if (at < 0 || !heard || !written) throw new Error(`Please write dictionary line ${index + 1} as heard = written.`);
-      entries.push([heard, written]);
-    });
-    return entries.sort((a, b) => b[0].length - a[0].length);
-  }
-  // Matches whole words and ignores letter case. One pass means replaced text never matches again. The letter
-  // before a match comes back as a capture group because Safari before 16.4 rejects a lookbehind at construction.
-  function applyDictionary(text, entries) {
-    if (!entries.length) return text;
-    const heard = entries.map(([form]) => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
-      written = new Map(entries.map(([form, word]) => [form.toLowerCase(), word]));
-    return text.replace(
-      new RegExp(`(^|[^\\p{L}\\p{N}])(?:${heard})(?![\\p{L}\\p{N}])`, 'giu'),
-      (match, before) => {
-        const form = match.slice(before.length);
-        return before + (written.get(form.toLowerCase()) ?? form);
-      },
-    );
-  }
-  async function checkSpeech() {
-    const engine = speechEngine();
-    let status = window.isSecureContext ? 'unavailable' : 'insecure';
-    if (engine && !engine.local) status = 'online';
-    else if (engine)
-      try {
-        status = (await engine.Recognition.available(speechOptions())) ?? status;
-      } catch {}
-    if (!Object.prototype.hasOwnProperty.call(DICTATION_STATUS, status)) status = 'unavailable';
-    document.documentElement.dataset.dictation = DICTATION_READY.includes(status) ? 'on' : 'off';
-    $('#dictation-status').textContent = DICTATION_STATUS[status];
-  }
-  async function loadDictation() {
-    try {
-      const data = await api('/v1/dictation');
-      $('#dictation-dictionary').value = data.dictionary;
-      S.dictionary = parseDictionary(data.dictionary);
-    } catch (e) {
-      $('#dictation-hint').textContent = `Could not load dictation settings (${e.message}).`;
-    }
-  }
-  async function saveDictation(e) {
-    e.preventDefault();
-    const save = $('#dictation-save'),
-      hint = $('#dictation-hint'),
-      dictionary = $('#dictation-dictionary').value;
-    try {
-      parseDictionary(dictionary);
-    } catch (err) {
-      hint.textContent = err.message;
-      return;
-    }
-    save.disabled = true;
-    hint.textContent = 'Saving…';
-    try {
-      await api('/v1/dictation', { dictionary });
-      hint.textContent = 'Saved.';
-      await loadDictation();
-    } catch (err) {
-      hint.textContent = err.message;
-    } finally {
-      save.disabled = false;
-    }
-  }
-  function openSettings() {
-    $('#dictation-hint').textContent = '';
-    showDialog($('#settings'));
-    void checkSpeech();
-    void loadDictation();
-  }
   function peekAtBottom(pre) {
     return pre.scrollHeight - pre.scrollTop - pre.clientHeight <= 1;
   }
@@ -2775,7 +2398,7 @@ const S = {
   function openCompose() {
     openSheet(null, S.composeMode, S.composeTask);
   }
-  // The session sheet, Plan approval and the settings fields share the picker.
+  // The session sheet, Plan approval and the status filter share the picker.
   const PICKERS = {
     'compose-cwd': { title: 'Working directory', placeholder: 'Search or type a path', free: true, fallback: 'Home directory', options: [] },
     'compose-session': { title: 'tmux session', placeholder: 'Search sessions', free: false, fallback: 'Daemon default', options: [] },
@@ -3787,8 +3410,7 @@ const S = {
   async function ackCards(cards) {
     const view = snapshot();
     for (const c of cards) S.inflight.add(c.id);
-    S.cards = S.cards.filter((c) => !cards.includes(c));
-    filterDeck(S.status);
+    setDeck(S.cards.filter((c) => !cards.includes(c)));
     S.counts = countsFrom([...S.cards, ...S.hidden]);
     closeCounts();
     render(view, `Acknowledging ${cards.length} ${cards.length === 1 ? 'card' : 'cards'}`);
@@ -3864,8 +3486,7 @@ const S = {
     for (const c of cards) {
       S.inflight.add(c.id);
     }
-    S.cards = S.cards.filter((c) => !cards.includes(c));
-    filterDeck(S.status);
+    setDeck(S.cards.filter((c) => !cards.includes(c)));
     S.counts = countsFrom([...S.cards, ...S.hidden]);
     closeCounts();
     render(view, `Closing ${cards.length} finished ${cards.length === 1 ? 'card' : 'cards'}`);
@@ -3989,7 +3610,6 @@ const S = {
         keyPicker('status-filter');
       });
     if (key === 'c') return run(openCompose);
-    if (key === 'S') return run(openSettings);
     if (key === 'g') return run(retryNow);
     const c = current();
     if (!c) return;
@@ -4039,23 +3659,11 @@ const S = {
       e.target.close();
       return;
     }
-    const mic = e.target.closest?.('[data-dictate]');
-    if (mic) void toggleDictation(mic.dataset.dictate);
   });
   document.addEventListener('focusin', (e) => {
     if (S.countsExpanded && !e.target.closest?.('#count-toggle, #counts, #picker')) closeCounts();
     if (!e.target.closest?.('.list-panel')) closeList();
   });
-  // Closing the sheet that holds the field being dictated stops listening and drops the words.
-  document.addEventListener(
-    'close',
-    (e) => {
-      const run = S.dictating;
-      if (!run || !e.target.contains($(`#${run.id}`))) return;
-      cancelDictation(run);
-    },
-    true,
-  );
   $('#btn-history').addEventListener('click', openHistory);
   $('#btn-working').addEventListener('click', openWorking);
   $('#close-finished').addEventListener('click', closeFinished);
@@ -4070,8 +3678,6 @@ const S = {
     });
   }
   $('#count-toggle')?.addEventListener('click', countToggle);
-  $('#btn-settings').addEventListener('click', openSettings);
-  $('#dictation-form').addEventListener('submit', saveDictation);
   const icon = (d) =>
       `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`,
     SUN = icon(
@@ -4396,8 +4002,6 @@ const S = {
       selectHashCard();
       connectStream();
     });
-    void checkSpeech();
-    void loadDictation();
   }
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   function resumeStream() {
@@ -4416,9 +4020,6 @@ const S = {
       resumeStream();
       loadWorking();
     }
-    // WebKit refuses speech recognition while the page is not visible, so a hidden inbox drops the run instead
-    // of leaving a microphone that can never come back.
-    else if (S.dictating) cancelDictation(S.dictating);
   });
   boot();
 })();

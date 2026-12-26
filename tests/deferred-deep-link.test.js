@@ -197,7 +197,7 @@ test('a deferred deep link stays deferred, then opens when a queue refresh activ
       location: { hash: `#card=${encodeURIComponent(cardId)}` },
     });
     vm.runInContext(
-      `${['applyQueue', 'refresh', 'selectHashCard', 'answeredLinkView', 'render'].map(functionSource).join('\n')}\n${deferredLinkSource}\n` +
+      `${['setDeck', 'applyQueue', 'refresh', 'selectHashCard', 'answeredLinkView', 'render'].map(functionSource).join('\n')}\n${deferredLinkSource}\n` +
         'Object.assign(globalThis, { refresh });',
       context,
     );
