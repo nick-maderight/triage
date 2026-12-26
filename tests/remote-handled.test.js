@@ -90,6 +90,14 @@ test('queue refresh after the local action splice does not announce remote handl
   assert.deepEqual(harness.leaves, []);
 });
 
+test('cards handled elsewhere above and at the shown card leave the next one that stayed', () => {
+  const [above, current, next, last] = ['above', 'current', 'next', 'last'].map((id) => ({ id, title: id })),
+    harness = queueHarness({ cards: [above, current, next, last], shownId: 'current', idx: 1 });
+
+  harness.context.applyQueue({ cards: [next, last], version: 1 });
+
+  assert.equal(harness.state.shownId, 'next');
+});
 
 test('pick ignores input during the remote swap guard', () => {
   const start = source.indexOf('  const byPriority ='),
