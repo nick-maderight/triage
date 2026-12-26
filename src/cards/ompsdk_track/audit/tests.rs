@@ -261,6 +261,7 @@ fn open_card(db: &Db, sid: &str, kind: Kind, id: &str, status: CardStatus) {
         record_only: false,
         gate: None,
         checks: Vec::new(),
+        files: Vec::new(),
     })
     .unwrap();
 }

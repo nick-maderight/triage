@@ -530,6 +530,7 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
             engine: Some("ompsdk".to_owned()),
             status: Some(CardStatus::PlanReady),
             checks: Vec::new(),
+            files: Vec::new(),
         };
     }
     let asked = questions(&elicitation.schema);
@@ -618,6 +619,7 @@ fn prompt_card(entry: &Entry, elicitation: &Elicitation) -> Card {
         engine: Some("ompsdk".to_owned()),
         status: Some(CardStatus::Waiting),
         checks: Vec::new(),
+        files: Vec::new(),
     }
 }
 

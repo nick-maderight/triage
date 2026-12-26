@@ -307,6 +307,31 @@ test('an ask whose task repeats its title has no Task block', () => {
   assert.ok(textOf(distinct.Task).includes('Pick a port'), 'a task that adds detail still shows');
 });
 
+test('a card that hands over files lists them first', () => {
+  const opened = [],
+    context = cardContext(
+      {},
+      {
+        ACTIONS: { files: { key: 'V' } },
+        button: (card, key, cls, attrs, run, ...children) => node('button', { ...attrs, class: cls, onclick: run }, ...children),
+      },
+      ['cardView', 'filesView'],
+    ),
+    { cardView } = context,
+    card = { id: 'batch', kind: 'finding', title: 'Review the batch', star: { situation: 'A batch is ready.' }, options: [{ label: 'Keep' }] },
+    labels = (item) => findNodes(cardView(item, false), (part) => part.tag === 'section').map((section) => textOf(section.children[0])),
+    withFiles = { ...card, files: ['/work/leads.csv', '/work/draft.eml'] };
+  context.openFile = (card, index) => opened.push(index);
+
+  assert.deepEqual(labels(withFiles).slice(0, 2), ['Files', 'Situation'], 'the files come before the situation');
+  const list = findNodes(cardView(withFiles, false), (part) => part.props?.class === 'files')[0],
+    buttons = findNodes(list, (part) => part.tag === 'button');
+  assert.deepEqual(buttons.map(textOf), ['leads.csvV', 'draft.eml'], 'one button per file, the key on the first');
+  buttons[1].props.onclick();
+  assert.deepEqual(opened, [1], 'a button opens its own file');
+  assert.ok(!labels(card).includes('Files'), 'a card without files has no Files block');
+});
+
 test('the source name drops the tmux window prefix and leading emoji from a session label', () => {
   const context = vm.createContext({});
   vm.runInContext(`${functionSource('sourceName')}\nObject.assign(globalThis, { sourceName });`, context);

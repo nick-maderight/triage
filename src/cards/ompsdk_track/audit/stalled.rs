@@ -123,6 +123,7 @@ fn stalled_card(sid: &str, cwd: &str, entry_id: &str, headline: &str, detail: &s
         record_only: false,
         gate: None,
         checks: Vec::new(),
+        files: Vec::new(),
     }
 }
 

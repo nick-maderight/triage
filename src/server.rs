@@ -184,6 +184,7 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/stream", axum::routing::get(stream))
         .route("/v1/ingest", axum::routing::post(ingest))
         .route("/v1/cards/{id}", axum::routing::get(read_card))
+        .route("/v1/cards/{id}/files/{index}", axum::routing::get(card_file))
         .route("/v1/cards/{id}/context", axum::routing::get(context).post(open_context))
         .route("/v1/cards/{id}/answer", axum::routing::post(answer))
         .route("/v1/cards/{id}/skip", axum::routing::post(skip))
@@ -431,6 +432,7 @@ async fn ingest(
                     && queued.options == card.options
                     && queued.refs == card.refs
                     && queued.questions == card.questions
+                    && queued.files == card.files
             }));
         let stored = db.db.insert_event(&event, card.as_ref())?;
         if stored && let Some(target) = &fold_target {
@@ -1727,6 +1729,7 @@ async fn remind(
             engine: None,
             status: Some(crate::events::CardStatus::Notice),
             checks: Vec::new(),
+            files: Vec::new(),
         };
         write_state.db.insert_card(&reminder)?;
         write_state.db.swipe(&crate::events::Swipe {
@@ -1817,6 +1820,72 @@ async fn read_card(
     match tokio::task::spawn_blocking(move || state.db.card(&id)).await {
         Ok(Ok(Some((card, _)))) => axum::Json(serde_json::json!({"card": card})).into_response(),
         Ok(Ok(None)) => error_response(axum::http::StatusCode::NOT_FOUND, "card not found"),
+        Ok(Err(error)) => internal_error(error),
+        Err(error) => internal_error(error),
+    }
+}
+
+/// One file a card hands over, read as it stands on disk now. The response can only be a PDF,
+/// a raster image or text, and its headers stop a browser from treating it as anything else.
+async fn card_file(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path((id, index)): axum::extract::Path<(String, usize)>,
+) -> axum::response::Response {
+    use crate::files::{Preview, Refusal};
+    match tokio::task::spawn_blocking(move || -> Result<Result<(Preview, String), Refusal>, String> {
+        let card = state.db.card(&id).map_err(|error| error.to_string())?;
+        let Some(path) = card.and_then(|(card, _)| card.files.get(index).map(std::path::PathBuf::from)) else {
+            return Ok(Err(Refusal::Missing));
+        };
+        Ok(match crate::files::read(&path) {
+            Ok(preview) => {
+                let name: String = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("file")
+                    .chars()
+                    .map(|ch| {
+                        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | ' ') {
+                            ch
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                Ok((preview, name))
+            }
+            Err(refusal) => Err(refusal),
+        })
+    })
+    .await
+    {
+        Ok(Ok(Ok((preview, name)))) => {
+            let mut response = axum::http::Response::builder()
+                .status(axum::http::StatusCode::OK)
+                .header(axum::http::header::CONTENT_TYPE, preview.content_type)
+                .header(axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                .header(axum::http::header::CACHE_CONTROL, "no-store")
+                .header("cross-origin-resource-policy", "same-origin")
+                .header(axum::http::header::REFERRER_POLICY, "no-referrer")
+                .header(axum::http::header::X_FRAME_OPTIONS, "SAMEORIGIN")
+                .header(
+                    axum::http::header::CONTENT_DISPOSITION,
+                    format!("inline; filename=\"{name}\""),
+                );
+            if let Some(modified_ms) = preview.modified_ms {
+                response = response.header("x-triage-modified", modified_ms.to_string());
+            }
+            if preview.content_type != "application/pdf" {
+                response = response.header(
+                    axum::http::header::CONTENT_SECURITY_POLICY,
+                    "default-src 'none'; sandbox",
+                );
+            }
+            response.body(axum::body::Body::from(preview.body)).unwrap_or_else(|_| {
+                error_response(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "file response failed")
+            })
+        }
+        Ok(Ok(Err(refusal))) => error_response(refusal.status(), refusal.message()),
         Ok(Err(error)) => internal_error(error),
         Err(error) => internal_error(error),
     }
@@ -2046,6 +2115,13 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
     if record_only && !questions.is_empty() {
         return None;
     }
+    let files = crate::files::resolve(
+        &data
+            .get("files")
+            .and_then(|value| serde_json::from_value::<Vec<String>>(value.clone()).ok())
+            .unwrap_or_default(),
+        &source.cwd,
+    );
     let (kind, priority, title, star, options, allow_other, body, refs, level) =
         if ev.r#type == crate::events::T_FINDING {
             let mut options = data
@@ -2135,6 +2211,7 @@ fn card_from_event(ev: &crate::events::CloudEvent) -> Option<crate::events::Card
             Kind::Finding => crate::events::CardStatus::Waiting,
             _ => crate::events::CardStatus::Notice,
         }),
+        files,
         checks: Vec::new(),
     })
 }

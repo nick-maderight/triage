@@ -68,6 +68,21 @@ try {
 </form>
 <p class="send-hint" id="peek-hint" aria-live="polite" data-od-id="peek-hint"></p>
 </dialog>
+<dialog id="file" class="sheet" aria-labelledby="file-title" data-od-id="file-panel">
+<header class="sheet-head" data-od-id="file-header">
+<h2 id="file-title" data-od-id="file-title">File <code id="file-name"></code></h2>
+<span class="state" id="file-state"></span>
+<button type="button" class="btn ghost" id="file-next" aria-keyshortcuts="V" hidden data-od-id="file-next">Next file <kbd class="hint" aria-hidden="true">V</kbd></button>
+<button type="button" class="btn ghost" data-close data-od-id="file-close">Close <kbd class="hint" aria-hidden="true">Esc</kbd></button>
+</header>
+<div class="file-body" id="file-body" role="region" aria-labelledby="file-title" tabindex="0" data-od-id="file-body"></div>
+<form class="send" id="file-form" data-od-id="file-form">
+<label for="file-input" class="sr-only">Feedback</label>
+<input class="field" id="file-input" type="text" autocomplete="off" enterkeyhint="send" data-od-id="file-input">
+<button type="submit" class="btn primary" id="file-send" data-od-id="file-send">Send</button>
+</form>
+<p class="send-hint" id="file-hint" aria-live="polite" data-od-id="file-hint"></p>
+</dialog>
 <dialog id="history" class="sheet" aria-labelledby="history-title" data-od-id="history-drawer">
 <header class="sheet-head" data-od-id="history-header">
 <h2 id="history-title" data-od-id="history-title">History</h2>
@@ -230,6 +245,8 @@ try {
 <dt><kbd>s</kbd></dt><dd>Skip</dd>
 <dt><kbd>l</kbd></dt><dd>Later, which brings the card back in 25 minutes</dd>
 <dt><kbd>v</kbd></dt><dd>Peek at the card's pane</dd>
+<dt><kbd>V</kbd></dt><dd>View the first file the card hands over. In the file view, the next file</dd>
+<dt><kbd>s</kbd></dt><dd>In the file view, move to the feedback field</dd>
 <dt><kbd>t</kbd></dt><dd>Recap of the shown card's session and what its harness did</dd>
 <dt><kbd>J</kbd></dt><dd>Jump to the tmux pane</dd>
 <dt><kbd>j</kbd> <kbd>k</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Next / previous without acting</dd>
@@ -244,7 +261,7 @@ try {
 <dt><kbd>?</kbd></dt><dd>This sheet</dd>
 <dt><kbd>f</kbd> <kbd>s</kbd> <kbd>J</kbd></dt><dd>In Peek, switch Fit and Readable, move to the text to send, or jump to the pane</dd>
 <dt><kbd>t</kbd> <kbd>r</kbd></dt><dd>In History, open the context or reload the card of the row with focus</dd>
-<dt><kbd>q</kbd></dt><dd>Close the session sheet, Peek, History, In flight or Context</dd>
+<dt><kbd>q</kbd></dt><dd>Close the session sheet, Peek, History, In flight, Context or the file view</dd>
 <dt><kbd>Esc</kbd></dt><dd>Close a dialog or popover, or cancel inline Other</dd>
 </dl>
 </dialog>

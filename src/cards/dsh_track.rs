@@ -306,6 +306,7 @@ fn ask_permission(db: &Db, permission: &Permission, alive: impl Fn() -> bool) ->
         engine: None,
         status: None,
         checks: Vec::new(),
+        files: Vec::new(),
     };
     if db.insert_card(&card).is_err() {
         return None;
@@ -716,6 +717,7 @@ mod tests {
             engine: None,
             status: None,
             checks: Vec::new(),
+            files: Vec::new(),
         };
         db.insert_card(&original).unwrap();
         let run = format!("{FOLLOWUP_PREFIX}done:dsh:original");
@@ -2211,6 +2213,7 @@ done
             engine: Some("dsh".to_owned()),
             status: None,
             checks: Vec::new(),
+            files: Vec::new(),
         }
     }
 

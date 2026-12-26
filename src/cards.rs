@@ -1801,6 +1801,7 @@ fn add_ask_card(
         engine: None,
         status: Some(events::CardStatus::Waiting),
         checks: Vec::new(),
+        files: Vec::new(),
     };
     match db.insert_card(&card) {
         Ok(inserted) => {
@@ -1990,6 +1991,7 @@ fn queue_startup_card(db: &Db, pane: &tmux::Pane, entry: &Startup, written: &mut
         engine: None,
         status: Some(events::CardStatus::Notice),
         checks: Vec::new(),
+        files: Vec::new(),
     };
     match db.insert_card(&card) {
         Ok(inserted) => {
@@ -2061,6 +2063,7 @@ fn recover_no_model_launch(db: &Db, pane: &tmux::Pane, relaunched: &mut HashSet<
         engine: None,
         status: Some(events::CardStatus::Notice),
         checks: Vec::new(),
+        files: Vec::new(),
     };
     match db.insert_card(&card) {
         Ok(inserted) => {
@@ -2104,6 +2107,7 @@ fn queue_turn_card(
                 action: String::new(),
                 report_due: false,
                 status: events::CardStatus::Incomplete,
+                files: Vec::new(),
             };
             (entry_id, turn)
         }
@@ -2258,11 +2262,13 @@ struct Turn {
     action: String,
     report_due: bool,
     status: events::CardStatus,
+    files: Vec<String>,
 }
 
 /// The info card for a finished turn. Its launch trail becomes the star. Its one option is
 /// Acknowledge.
 fn turn_card(id: String, source: Source, refs: Vec<String>, trail: Star, turn: Turn) -> Card {
+    let files = crate::files::resolve(&turn.files, &source.cwd);
     Card {
         id,
         kind: Kind::Info,
@@ -2291,6 +2297,7 @@ fn turn_card(id: String, source: Source, refs: Vec<String>, trail: Star, turn: T
         engine: None,
         status: Some(turn.status),
         checks: Vec::new(),
+        files,
     }
 }
 
@@ -2349,6 +2356,7 @@ fn reply_turn(
     let pending_verification = !remaining
         && !omp::verification_items(&body).is_empty()
         && (investigation || action.is_empty());
+    let files = omp::review_files(&body);
     // The status above the title says whether a step is open, so `Remaining: none` and
     // `Pending verification: none` lines in the body could only contradict it.
     let body = omp::without_none_items(&body);
@@ -2395,7 +2403,7 @@ fn reply_turn(
         Some((omp::FinalStatus::AgentDone, _)) => events::CardStatus::StepOpen,
         Some((omp::FinalStatus::Incomplete, _)) => events::CardStatus::Incomplete,
     };
-    Turn { title, body: Some(body), level, action, report_due: reported.is_none() || missing_report, status }
+    Turn { title, body: Some(body), level, action, report_due: reported.is_none() || missing_report, status, files }
 }
 
 /// Where a launched session's work came from. The situation is the title of the card whose
@@ -2612,6 +2620,7 @@ fn queue_ended_card(
         engine: None,
         status: Some(events::CardStatus::NoFinalReport),
         checks: Vec::new(),
+        files: Vec::new(),
     };
     let known = if entry == "-" {
         false
@@ -2689,6 +2698,7 @@ fn report_unreadable_plan_review(db: &Db, pane: &tmux::Pane, written: &mut usize
         engine: None,
         status: Some(events::CardStatus::Notice),
         checks: Vec::new(),
+        files: Vec::new(),
     };
     if let Ok(inserted) = db.insert_card(&card) {
         *written += usize::from(inserted);
@@ -2750,6 +2760,7 @@ fn add_plan_card(
         engine: None,
         status: Some(events::CardStatus::PlanReady),
         checks: Vec::new(),
+        files: Vec::new(),
     };
     match db.insert_card(&card) {
         Ok(inserted) => *written += usize::from(inserted),
@@ -4186,6 +4197,7 @@ mod grace_tests {
             engine: None,
             status: Some(events::CardStatus::NoFinalReport),
             checks: Vec::new(),
+            files: Vec::new(),
         };
         db.insert_card(&card).unwrap();
         hold_for_grace(&db, &card.id);
@@ -4209,12 +4221,17 @@ fn brief_heading(brief: &Path, limit: usize) -> Result<String, String> {
 }
 
 fn push_refs(brief: &mut String, card: &Card) {
-    if card.refs.is_empty() {
+    if card.refs.is_empty() && card.files.is_empty() {
         brief.push_str("- None\n");
     } else {
         for reference in &card.refs {
             brief.push_str("- ");
             brief.push_str(reference);
+            brief.push('\n');
+        }
+        for path in &card.files {
+            brief.push_str("- ");
+            brief.push_str(path);
             brief.push('\n');
         }
     }
@@ -4282,6 +4299,8 @@ After `R:`, write one `Remaining:` line for each action item still open, then on
 - A step the requested outcome does not need is not an open item, even when only Nick could approve it, such as an extra check that would sign him out. Name it in the summary only.
 - Write `Remaining: none` when no item is open, as every `complete` report does, and `Pending verification: none` when no check waits.
 
+When the work hands back a file for the user to look over before deciding, such as a draft, a batch or a document made for them, write one `Review file:` line for each after those lines, holding only the file's absolute path. Triage shows each one on the card. Leave out source files you changed, and write no `Review file:` line when there is no such file.
+
 Then write one line that starts `Recommended action:`.
 
 - A non-investigation `complete` report writes `Recommended action: none`.
@@ -4291,7 +4310,7 @@ Then write one line that starts `Recommended action:`.
 - Never recommend unfinished requested work, another slice of the same task, an optional improvement, or a guessed approval blocker. Resume and finish anything your instructions allow.
 - The recommended action is never a remaining item that only the user can do or that waits on a later event, never a pending verification check, and never advice for future work, a standing rule or a finished step.
 
-After that line, leave one blank line and end the reply with the summary you would write if this brief asked for no report format. Write it in full for a person to read, including how you checked the work. Keep the STAR, `Remaining`, `Pending verification` and `Recommended action` labels out of the summary, because triage reads those labels anywhere in the reply.
+After that line, leave one blank line and end the reply with the summary you would write if this brief asked for no report format. Write it in full for a person to read, including how you checked the work. Keep the STAR, `Remaining`, `Pending verification`, `Review file` and `Recommended action` labels out of the summary, because triage reads those labels anywhere in the reply.
 
 Never ask for, suggest or invite a send anywhere in the reply, and never tell the user how to open or send a draft, because the draft Nick asked for is the finished work. A direction from the user overrides the action above and any skill's default flow. Leave out how you checked, except in the summary.
 

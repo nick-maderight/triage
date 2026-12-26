@@ -12,6 +12,7 @@ mod ompsdk;
 mod server;
 mod tmux;
 mod uploads;
+mod files;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -90,6 +91,9 @@ enum Commands {
         options: Vec<String>,
         #[arg(long = "ref")]
         refs: Vec<String>,
+        /// Files the card hands the user to look over, one path per flag.
+        #[arg(long = "file")]
+        files: Vec<PathBuf>,
         #[arg(long)]
         org_id: Option<String>,
         #[arg(long)]
@@ -187,6 +191,7 @@ async fn run() -> Result<(), String> {
             result,
             options,
             refs,
+            files,
             org_id,
             cwd,
             priority,
@@ -201,6 +206,14 @@ async fn run() -> Result<(), String> {
                 .enumerate()
                 .map(|(index, label)| serde_json::json!({"label": label, "recommended": index == 0}))
                 .collect();
+            let files: Vec<String> = files
+                .into_iter()
+                .map(|path| {
+                    std::path::absolute(&path)
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .map_err(|error| format!("{}: {error}", path.display()))
+                })
+                .collect::<Result<_, _>>()?;
             let cwd = cwd
                 .map(|path| path.to_string_lossy().into_owned())
                 .or_else(|| std::env::current_dir().ok().map(|path| path.to_string_lossy().into_owned()))
@@ -218,6 +231,7 @@ async fn run() -> Result<(), String> {
                     "star": {"situation": situation, "task": task, "action": action, "result": result},
                     "options": options,
                     "refs": refs,
+                    "files": files,
                     "org_id": org_id,
                     "cwd": cwd
                 }),

@@ -305,6 +305,22 @@ STEP is the draft step, QUESTION is the current question and STATUS is the
     (insert "\n")
     (triage-render--gap)))
 
+(defun triage-render--files (card actions-fn)
+  "Insert the files CARD hands over, one button per file.
+The first file shows the key V.  ACTIONS-FN is called with `(file . INDEX)'."
+  (when-let* ((files (alist-get 'files card)))
+    (magit-insert-section (triage-files 'files)
+      (magit-insert-heading (triage-render--rule "Files"))
+      (seq-do-indexed
+       (lambda (path index)
+         (insert triage-render--indent)
+         (triage-render-button (file-name-nondirectory path)
+                               (if (zerop index) "V" " ") nil
+                               (funcall actions-fn (cons 'file index)))
+         (insert "\n"))
+       files)
+      (triage-render--gap))))
+
 (defun triage-render--star (key heading text)
   "Insert a section named KEY with HEADING whose Markdown body is TEXT."
   (magit-insert-section (triage-star key)
@@ -644,6 +660,7 @@ runs the action."
                'triage-title)
               "\n")
       (triage-render--facts card)
+      (triage-render--files card actions-fn)
       (triage-render--stars card star)
       (triage-render--action card draft actions-fn star)
       (insert (triage-render--rule) "\n")
