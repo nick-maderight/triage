@@ -650,6 +650,12 @@ Defaults name the execution row and high."
             (should (eq (key-binding "T") #'triage-launch-set-task)))
         (keymap-set triage-launch-options-map "T" #'triage-launch-set-task)))))
 
+(ert-deftest triage-launch-test-reload-finishes-without-a-dropped-file ()
+  "`triage-reload' passes over a file that left the client since it loaded."
+  (let* ((dir (file-name-directory (symbol-file 'triage-reload 'defun)))
+         (load-history (append load-history (list (list (concat dir "triage-gone.el"))))))
+    (should (equal (triage-reload) "Reloaded Triage"))))
+
 (ert-deftest triage-launch-test-executor-default-names-the-daemon-executor ()
   "The Exec model Default row names the daemon's execution model."
   (with-temp-buffer

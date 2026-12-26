@@ -18,7 +18,7 @@ const comparatorStart = source.indexOf('  const byPriority ='),
 const labelsStart = source.indexOf('  const STATUS_LABELS'),
   statusSource = source.slice(labelsStart, source.indexOf('  // A recorded record-only answer', labelsStart));
 
-// Runs applyQueue, filterDeck, finishedCards, closeFinished and the status helpers on a fresh state.
+// Runs applyQueue, filterDeck, finishedCards, closeFinished, ackCards and the status helpers on a fresh state.
 function queueHarness({ cards = [], idx = 0 } = {}) {
   const state = {
       cards,
@@ -63,8 +63,8 @@ function queueHarness({ cards = [], idx = 0 } = {}) {
     });
   vm.runInContext(
     `${statusSource}\n${functionSource('setDeck')}\n${functionSource('applyQueue')}\n${functionSource('filterDeck')}\n` +
-      `${functionSource('finishedCards')}\n${functionSource('closeFinished')}\n` +
-      'Object.assign(globalThis, { applyQueue, filterDeck, finishedCards, closeFinished });',
+      `${functionSource('finishedCards')}\n${functionSource('closeFinished')}\n${functionSource('ackCards')}\n` +
+      'Object.assign(globalThis, { applyQueue, filterDeck, finishedCards, closeFinished, ackCards });',
     context,
   );
   return {
@@ -74,6 +74,7 @@ function queueHarness({ cards = [], idx = 0 } = {}) {
     filter: (status) => context.filterDeck(status),
     finished: () => Array.from(context.finishedCards()),
     close: () => context.closeFinished(),
+    acknowledge: (cards) => context.ackCards(cards),
   };
 }
 
@@ -182,6 +183,40 @@ test('closeFinished leaves a finished card the filter holds back and sends nothi
   assert.deepEqual(harness.requests, []);
   assert.deepEqual(ids(harness.state.cards), ['rl']);
   assert.deepEqual(ids(harness.state.hidden), ['r1']);
+});
+
+test('closing finished cards above and at the shown card shows the next one that stayed', async () => {
+  const { state, close } = queueHarness({
+    cards: [info('a'), report('r1', 'Plan into + Fix: a'), report('r2', 'Plan into + Fix: b'), info('b'), info('c')],
+    idx: 2,
+  });
+
+  await close();
+
+  assert.deepEqual(ids(state.cards), ['a', 'b', 'c']);
+  assert.equal(state.shownId, 'b');
+});
+
+test('closing finished cards above the shown card keeps it on show', async () => {
+  const { state, close } = queueHarness({
+    cards: [report('r1', 'Plan into + Fix: a'), info('a'), info('b'), info('c')],
+    idx: 2,
+  });
+
+  await close();
+
+  assert.deepEqual(ids(state.cards), ['a', 'b', 'c']);
+  assert.equal(state.shownId, 'b');
+});
+
+test('acknowledging a list from mid-deck shows the next card that stayed', async () => {
+  const cards = [info('a'), info('rl1', { priority: 5 }), info('rl2', { priority: 5 }), info('b'), info('c')],
+    { state, acknowledge } = queueHarness({ cards, idx: 2 });
+
+  await acknowledge([cards[1], cards[2]]);
+
+  assert.deepEqual(ids(state.cards), ['a', 'b', 'c']);
+  assert.equal(state.shownId, 'b');
 });
 
 test('a finished report is not finished while its session asks a question', () => {
