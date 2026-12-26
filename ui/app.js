@@ -4317,6 +4317,34 @@ const S = {
   loadWorking();
 
   // #card=<encoded card id> opens that card, as the link leadflow posts to the CRM does.
+  // Usage tells the daemon which controls get used, by name only. Nothing typed or shown is sent.
+  let usageInput = 'pointer';
+  document.addEventListener('keydown', () => (usageInput = 'key'), true);
+  document.addEventListener('pointerdown', () => (usageInput = 'pointer'), true);
+  function track(name) {
+    const device = matchMedia('(max-width: 639px)').matches
+      ? 'phone'
+      : matchMedia('(pointer: coarse)').matches
+        ? 'tablet'
+        : 'desktop';
+    navigator.sendBeacon?.(
+      '/v1/usage',
+      new Blob([JSON.stringify({ client: 'web', device, input: usageInput, name })], { type: 'application/json' }),
+    );
+  }
+  // Every action in the table reports itself, whichever key, button or Enter ran it.
+  for (const [id, action] of Object.entries(ACTIONS)) {
+    const run = action.run;
+    action.run = (c) => {
+      track(id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`));
+      return run(c);
+    };
+  }
+  // A dialog or a details element that opens reports its id, which covers every sheet and view.
+  new MutationObserver((records) => {
+    for (const { target } of records) if (target.open && target.id) track(`open-${target.id}`);
+  }).observe(document.body, { attributes: true, attributeFilter: ['open'], subtree: true });
+
   function selectHashCard() {
     S.linkDeferred = null;
     const match = /^#card=(.+)$/.exec(location.hash);

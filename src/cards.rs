@@ -995,7 +995,7 @@ pub fn dispatch(
         db,
         dispatch_brief(card, start, task, note),
     )?;
-    let pane = launch_brief(db, card, launch, &path, start, image, new_window, None, task == Task::Investigate)?;
+    let pane = crate::metrics::launched(launch, start, task, launch_brief(db, card, launch, &path, start, image, new_window, None, task == Task::Investigate))?;
     let label = launch_label(start, task);
     let recorded = if matches!(card.kind, Kind::Ask | Kind::Plan) {
         let doing = match start {
@@ -1300,9 +1300,9 @@ pub fn start_session(
     task: Task,
     image: Option<&Upload>,
 ) -> Result<String, String> {
-    launch_text(db, prompt, cwd, launch, start, image, || {
+    crate::metrics::launched(launch, start, task, launch_text(db, prompt, cwd, launch, start, image, || {
         session_brief(prompt, start, task)
-    })
+    }))
 }
 
 /// Launch a session that dispatches free text the way a card is dispatched. The brief is about
@@ -1319,9 +1319,9 @@ pub fn dispatch_context(
     start: Start,
     image: Option<&Upload>,
 ) -> Result<String, String> {
-    launch_text(db, context, cwd, launch, start, image, || {
+    crate::metrics::launched(launch, start, task, launch_text(db, context, cwd, launch, start, image, || {
         context_brief(context, start, task, note)
-    })
+    }))
 }
 
 /// Launch a brief written from free text in a new omp window or ompsdk session.
@@ -3685,7 +3685,7 @@ fn answer_finding(
         swipe.as_ref(),
         start,
         (index, req.note.as_deref(), &label),
-        task == Task::Investigate,
+        task,
         || finding_brief(card, option, req.note.as_deref(), start, task),
     )?;
     // A request that names no mode or task keeps the option label as the reply card's Task.
@@ -3718,7 +3718,7 @@ fn finding_pane_for_answer(
     swipe: Option<&Swipe>,
     start: Start,
     (option, note, label): (usize, Option<&str>, &str),
-    read_only: bool,
+    task: Task,
     brief: impl FnOnce() -> String,
 ) -> Result<String, String> {
     // ompsdk sessions have no tmux pane to find or tag.
@@ -3739,7 +3739,7 @@ fn finding_pane_for_answer(
         (pane, true)
     } else {
         let path = write_brief(db, brief())?;
-        let pane = launch_brief(
+        let pane = crate::metrics::launched(launch, start, task, launch_brief(
             db,
             card,
             launch,
@@ -3748,8 +3748,8 @@ fn finding_pane_for_answer(
             image,
             false,
             Some(image_may_be_handed_off),
-            read_only,
-        )?;
+            task == Task::Investigate,
+        ))?;
         let pending = record_pending_finding_pane(db, &card.id, option, note, &pane, label);
         if !no_pane {
             tmux::tag_finding_pane(&pane, &card.id, option, note, label)
@@ -3831,7 +3831,7 @@ fn answer_finding_questions(
             swipe,
             start,
             (card.options.len(), Some(identity.as_str()), &label),
-            task == Task::Investigate,
+        task,
             || finding_answers_brief(card, &decisions, req.note.as_deref(), start, task),
         )?;
         record_swipe(

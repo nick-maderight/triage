@@ -277,6 +277,9 @@ DROP INDEX IF EXISTS events_refs_idx;
                 ],
             )?;
         }
+        if let Some(card) = card {
+            crate::metrics::card_created(card);
+        }
         tx.commit()?;
         Ok(true)
     }
@@ -286,7 +289,7 @@ DROP INDEX IF EXISTS events_refs_idx;
     pub fn insert_card(&self, card: &Card) -> Result<bool> {
         let data = to_json(card)?;
         let conn = self.conn.lock().unwrap();
-        Ok(conn.execute(
+        let inserted = conn.execute(
             "INSERT OR IGNORE INTO events(id, ts_ms, source, type, card_id, priority, data)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
@@ -298,7 +301,11 @@ DROP INDEX IF EXISTS events_refs_idx;
                 i64::from(card.priority),
                 data,
             ],
-        )? != 0)
+        )? != 0;
+        if inserted {
+            crate::metrics::card_created(card);
+        }
+        Ok(inserted)
     }
 
     /// Record a swipe. Always appends.
@@ -317,6 +324,21 @@ DROP INDEX IF EXISTS events_refs_idx;
                 data,
             ],
         )?;
+        if let Ok((kind, priority, created_ms, source, status)) = conn.query_row(
+            "SELECT type, priority, ts_ms, source, json_extract(data, '$.status') FROM events WHERE id = ?1",
+            [format!("card:{}", s.card)],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        ) {
+            crate::metrics::card_resolved(s, kind.trim_start_matches("card."), priority, created_ms, &source, status);
+        }
         Ok(())
     }
 

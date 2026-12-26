@@ -6,6 +6,7 @@ mod client;
 mod dsh;
 mod db;
 mod events;
+mod metrics;
 mod omp;
 mod ompsdk;
 mod server;

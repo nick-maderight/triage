@@ -204,9 +204,12 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/panes/{pane}/peek", axum::routing::get(peek))
         .route("/v1/panes/{pane}/send", axum::routing::post(send))
         .route("/v1/panes/{pane}/jump", axum::routing::post(jump))
-        // A prompt image rides the request as base64; everything else stays far below this.
+        .route("/v1/usage", axum::routing::post(usage))
+        .route("/metrics", axum::routing::get(usage_metrics))
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(state)
+        // The request check runs inside this layer. A request the check refuses is not timed.
+        .layer(axum::middleware::from_fn(crate::metrics::http))
         .layer(axum::middleware::from_fn(validate_host_origin))
         .layer(axum::Extension(policy))
         // Fonts are compressed already; DefaultPredicate also skips images, bodies under 32 bytes and SSE.
@@ -1308,6 +1311,40 @@ async fn tmux_sessions(State(state): State<Arc<AppState>>) -> axum::response::Re
         Err(error) => internal_error(error),
     }
 }
+#[derive(serde::Deserialize)]
+struct UsageRequest {
+    client: String,
+    device: String,
+    input: String,
+    name: String,
+}
+
+/// Count one use of a client control.
+async fn usage(axum::Json(request): axum::Json<UsageRequest>) -> axum::response::Response {
+    if crate::metrics::ui_event(&request.client, &request.device, &request.input, &request.name) {
+        axum::Json(serde_json::json!({"ok": true})).into_response()
+    } else {
+        error_response(axum::http::StatusCode::BAD_REQUEST, "invalid usage event")
+    }
+}
+
+/// The usage metrics in the Prometheus text format. The queue gauges are read as of now.
+async fn usage_metrics(State(state): State<Arc<AppState>>) -> axum::response::Response {
+    let now = crate::events::now_ms();
+    let read = tokio::task::spawn_blocking(move || {
+        Ok::<_, rusqlite::Error>((state.db.queue(now)?, state.db.deferred(now)?.len()))
+    })
+    .await;
+    match read {
+        Ok(Ok((cards, deferred))) => {
+            crate::metrics::queue(&cards, deferred, now);
+            ([(axum::http::header::CONTENT_TYPE, "text/plain; version=0.0.4")], crate::metrics::render()).into_response()
+        }
+        Ok(Err(error)) => internal_error(error),
+        Err(error) => internal_error(error),
+    }
+}
+
 
 /// The sessions at work, which the In flight view lists.
 async fn working(State(state): State<Arc<AppState>>) -> axum::response::Response {
