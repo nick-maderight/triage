@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const script = path.join(__dirname, '..', 'deploy', 'metrics-archive.sql');
+const usesScript = path.join(__dirname, '..', 'deploy', 'uses.sql');
 
 function workspace(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-metrics-archive-'));
@@ -23,6 +24,8 @@ function workspace(t) {
       }
     },
     query: (sql) => JSON.parse(execFileSync('duckdb', ['-no-agent', '-json', '-c', sql, 'today.duckdb'], { cwd, encoding: 'utf8' }) || '[]'),
+    uses: () => JSON.parse(execFileSync('duckdb', ['-no-agent', '-json', '-f', usesScript, 'today.duckdb'], { cwd, encoding: 'utf8' }) || '[]')
+      .map(({ client, control, uses }) => ({ client, control, uses })),
     files: () => fs.readdirSync(path.join(cwd, 'archive'), { recursive: true }).filter((name) => name.endsWith('.parquet')).sort(),
   };
 }
@@ -71,6 +74,18 @@ test('a finished day moves to one Parquet file, and a run cut before its delete 
   );
   assert.deepEqual(query('SELECT count(*) AS rows FROM samples WHERE epoch(ts) < epoch(now()) - 90000'), [{ rows: 0 }]);
   assert.deepEqual(query('SELECT count(DISTINCT ts) AS scrapes FROM samples'), [{ scrapes: 3 }]);
+});
+
+test('the usage query runs before the first Parquet file and adds the runs of the daemon after it', (t) => {
+  const { archive, query, uses } = workspace(t);
+  assert.equal(archive(scrape(1798000000, 2)).status, 0);
+  assert.equal(archive(scrape(1798000000, 3)).status, 0);
+  assert.deepEqual(uses(), [{ client: 'web', control: 'skip', uses: 3 }]);
+
+  query(`INSERT INTO samples SELECT to_timestamp(epoch(now()) - 172800), to_timestamp(start), 'triage_ui_events_total',
+    '{"client":"web","name":"skip"}', 1 FROM (VALUES (1797000000), (1797000500)) AS runs(start)`);
+  assert.equal(archive(scrape(1798000000, 3)).status, 0);
+  assert.deepEqual(uses(), [{ client: 'web', control: 'skip', uses: 2 }, { client: 'web', control: 'skip', uses: 3 }]);
 });
 
 test('a scrape that is empty or not metrics fails the run and stores nothing', (t) => {

@@ -280,21 +280,27 @@ The web inbox reports each card action it runs and each sheet it opens to `POST 
 
 `deploy/metrics-archive.sql` keeps every series of `GET /metrics` on this machine. The user timer `triage-metrics-archive.timer` runs it every minute at second 15. It reads the daemon's scrape and writes into `~/.local/share/triage/metrics/today.duckdb`. Each row holds the scrape time `ts`, the daemon's start time `started`, the series `name`, its labels as JSON, and its `value`.
 
-`started` tells one run of the daemon from the next, because counters restart from zero with it. Sum a counter per run with `max(value)` grouped by `started`, then add the runs. The `uses.sql` query in the same directory does this for `triage_ui_events_total`.
+Counters restart from zero with the daemon, and `started` tells one run of it from the next. `deploy/uses.sql` counts the increases within each run and prints how often each control was used per day.
 
 When a UTC day ends, its rows move to `archive/day=YYYY-MM-DD/data_0.parquet`, zstd-compressed. DuckDB, pandas, Polars and Spark read those files as they are. Files are never deleted.
 
 Install the archive:
 
 ```sh
-install -Dm644 deploy/metrics-archive.sql ~/.config/triage/metrics-archive.sql
+install -Dm644 -t ~/.config/triage deploy/metrics-archive.sql deploy/uses.sql
 install -m 644 deploy/triage-metrics-archive.service deploy/triage-metrics-archive.timer ~/.config/systemd/user/
 install -d -m 700 ~/.local/share/triage/metrics
 systemctl --user daemon-reload
 systemctl --user enable --now triage-metrics-archive.timer
 ```
 
-Each run opens `today.duckdb` for a few seconds. A query run while the timer fires waits on DuckDB's file lock, so query a copy: `cp today.duckdb /tmp/q.duckdb` and read the copy.
+An open `today.duckdb` makes every archive run fail until it closes, even when it is open read-only. Query a copy instead. Run the query in the metrics directory, which is where it looks for the finished days.
+
+```sh
+cd ~/.local/share/triage/metrics
+cp today.duckdb /tmp/triage-metrics.duckdb
+duckdb -no-agent -f ~/.config/triage/uses.sql /tmp/triage-metrics.duckdb
+```
 
 Run `duckdb -no-agent` for every command. DuckDB's agent mode takes over standard input, and the archive reads its scrape from standard input.
 
