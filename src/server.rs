@@ -1831,20 +1831,12 @@ async fn card_file(
     State(state): State<Arc<AppState>>,
     axum::extract::Path((id, index)): axum::extract::Path<(String, usize)>,
 ) -> axum::response::Response {
-    match tokio::task::spawn_blocking(move || -> Result<Result<(crate::files::Preview, String), (axum::http::StatusCode, String)>, String> {
-        let Some((card, _)) = state.db.card(&id).map_err(|e| e.to_string())? else {
-            return Ok(Err((
-                axum::http::StatusCode::NOT_FOUND,
-                "file not found".to_owned(),
-            )));
+    use crate::files::{Preview, Refusal};
+    match tokio::task::spawn_blocking(move || -> Result<Result<(Preview, String), Refusal>, String> {
+        let card = state.db.card(&id).map_err(|error| error.to_string())?;
+        let Some(path) = card.and_then(|(card, _)| card.files.get(index).map(std::path::PathBuf::from)) else {
+            return Ok(Err(Refusal::Missing));
         };
-        let Some(path) = card.files.get(index) else {
-            return Ok(Err((
-                axum::http::StatusCode::NOT_FOUND,
-                "file not found".to_owned(),
-            )));
-        };
-        let path = std::path::PathBuf::from(path);
         Ok(match crate::files::read(&path) {
             Ok(preview) => {
                 let name: String = path
@@ -1862,7 +1854,7 @@ async fn card_file(
                     .collect();
                 Ok((preview, name))
             }
-            Err(refusal) => Err((refusal.status(), refusal.message().to_owned())),
+            Err(refusal) => Err(refusal),
         })
     })
     .await
@@ -1893,7 +1885,7 @@ async fn card_file(
                 error_response(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "file response failed")
             })
         }
-        Ok(Ok(Err((status, message)))) => error_response(status, &message),
+        Ok(Ok(Err(refusal))) => error_response(refusal.status(), refusal.message()),
         Ok(Err(error)) => internal_error(error),
         Err(error) => internal_error(error),
     }
