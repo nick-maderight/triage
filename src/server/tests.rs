@@ -2122,13 +2122,26 @@ async fn ingest_keeps_a_valid_gate_and_rejects_a_gate_that_is_misshaped() {
     );
     let rejected = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&not_record_only).unwrap()).await;
     assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
-    let mismatched = event(
-        crate::events::T_FINDING,
-        "urn:test:gate-mismatch",
-        serde_json::json!({"title": "Start?", "record_only": true, "gate": {"dag": "autorules-gate", "run": "followup-0000000000000002-bbbbbbbbbbbb-enroll_later", "step": "decide", "decisions": ["apply"]}, "options": options}),
-    );
-    let rejected = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&mismatched).unwrap()).await;
-    assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
+    for (id, dag, decisions) in [
+        ("gate-mismatch", "autorules-gate", serde_json::json!(["apply"])),
+        ("gate-flag-as-dag", "--help", serde_json::json!(["apply", "dismiss"])),
+        ("gate-path-as-dag", "a/b", serde_json::json!(["apply", "dismiss"])),
+        ("gate-flag-as-decision", "autorules-gate", serde_json::json!(["-x", "dismiss"])),
+    ] {
+        let misshaped = event(
+            crate::events::T_FINDING,
+            &format!("urn:test:{id}"),
+            serde_json::json!({"title": "Start?", "record_only": true, "gate": {"dag": dag, "run": "followup-0000000000000002-bbbbbbbbbbbb-enroll_later", "step": "decide", "decisions": decisions}, "options": options}),
+        );
+        let rejected = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&misshaped).unwrap()).await;
+        assert_eq!(rejected.status, StatusCode::BAD_REQUEST, "{id}");
+    }
+    let notice = event(crate::events::T_INFO, "urn:test:gate-on-info", serde_json::json!({"title": "Notice", "gate": gate}));
+    let stored = http_request(address, "POST", "/v1/ingest", &serde_json::to_string(&notice).unwrap()).await;
+    assert_eq!(stored.status, StatusCode::ACCEPTED);
+    let queued = state.db.queue(crate::events::now_ms()).unwrap();
+    let notice = queued.iter().find(|card| card.title == "Notice").expect("a notice with a gate key keeps its card");
+    assert!(notice.gate.is_none());
     server.abort();
 }
 

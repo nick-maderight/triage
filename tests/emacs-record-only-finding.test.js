@@ -130,6 +130,16 @@ const actionHarness = `
                        card "answer" '((option . :null) (text . "line one")))
                       "Recorded line one · T")
                "a text answer was not reported as Recorded")
+        (check (equal (triage-card-result-message
+                       (cons '(gate . ((dag . "autorules-gate"))) card)
+                       "answer" '((option . 0) (text . :null) (note . "once a week")))
+                      "Launching · T")
+               "typed words on a gated card were not reported as a launch")
+        (check (equal (triage-card-result-message
+                       (cons '(gate . ((dag . "autorules-gate"))) card)
+                       "answer" '((option . 0) (text . :null) (note . :null)))
+                      "Recorded Send · T")
+               "a plain gated answer was not reported as Recorded")
         (let ((card '((id . "ro-needs") (kind . "finding") (record_only . t)
                       (title . "T")
                       (options . (((label . "Send my text below") (needs . "text"))

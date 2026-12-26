@@ -306,3 +306,12 @@ test('a record-only answer is reported as recorded, never launched', () => {
   assert.equal(context.resultMessage(card, 'answer', { option: null, text: 'line one' }), 'Recorded line one · Davies: confirm scope');
 });
 
+test('typed words on a gated card are reported as a launch', () => {
+  const card = { ...recordCard, title: 'Start?', gate: { dag: 'autorules-gate' } };
+  const { context } = harness({ pending: null, drafts: new Map() });
+  loadActions(context);
+  assert.equal(context.resultMessage(card, 'answer', { option: 0, text: null, note: null }), 'Recorded Send · Start?');
+  assert.equal(context.resultMessage(card, 'answer', { option: 0, text: null, note: 'once a week' }), 'Launching · Start?');
+  assert.equal(context.resultMessage(card, 'answer', { option: null, text: 'Monday', note: null }), 'Launching · Start?');
+});
+

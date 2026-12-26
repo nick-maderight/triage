@@ -2011,6 +2011,8 @@ const S = {
   function resultMessage(c, verb, body) {
     if (verb === 'skip') return `Skipped · ${c.title}`;
     if (verb === 'later') return `Later 1 hour · ${c.title}`;
+    // Typed words on a gated card start a session with those words.
+    if (verb === 'answer' && c.gate && `${body.text ?? ''}${body.note ?? ''}`.trim()) return `Launching · ${c.title}`;
     if (verb === 'answer' && c.record_only) {
       const recorded = body.answers
         ? body.answers.map((answer, i) => answerLabel(c.questions?.[i], answer)).join(', ')

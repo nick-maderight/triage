@@ -476,6 +476,9 @@ Port resultMessage from ui/app.js."
      ((equal verb "skip") (format "Skipped · %s" title))
      ((equal verb "later") (format "Later 1 hour · %s" title))
      ((equal verb "remind") (format "Reminder set · %s" title))
+     ((and (equal verb "answer") (alist-get 'gate card)
+           (triage-card--first-text (alist-get 'text body) (alist-get 'note body)))
+      (format "Launching · %s" title))
      ((and (equal verb "answer") (triage-card-record-only-p card))
       (format "Recorded %s · %s"
               (or (triage-card--first-text

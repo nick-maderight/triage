@@ -2001,13 +2001,13 @@ fn source_for_event(ev: &crate::events::CloudEvent) -> crate::events::Source {
     }
 }
 
-/// Reads a Dagu gate off a record-only finding. Absent is `None`. A present gate that fails its
-/// checks rejects the whole event, the same as a malformed question.
+/// Reads a Dagu gate off a record-only finding. Absent is `None`, and any other kind of event
+/// ignores the field. A gate that fails its checks rejects the event, the same as a malformed question.
 fn parse_gate(data: &serde_json::Value, record_only: bool, finding: bool) -> Option<Option<crate::events::Gate>> {
-    let Some(value) = data.get("gate") else {
+    let Some(value) = data.get("gate").filter(|_| finding) else {
         return Some(None);
     };
-    if !finding || !record_only {
+    if !record_only {
         return None;
     }
     let gate: crate::events::Gate = serde_json::from_value(value.clone()).ok()?;
