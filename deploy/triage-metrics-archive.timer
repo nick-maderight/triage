@@ -1,0 +1,9 @@
+[Unit]
+Description=Archive the triage usage metrics every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:15
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

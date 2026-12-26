@@ -54,3 +54,7 @@ printf '%s' "$queue" | jq -e '.cards | length == 1' >/dev/null
 card_id=$(printf '%s' "$queue" | jq -r '.cards[0].id | @uri')
 curl -fsS -X POST "$URL/v1/cards/$card_id/skip" >/dev/null
 curl -fsS "$URL/v1/queue" | jq -e '.cards | length == 0' >/dev/null
+# The usage archive takes the daemon's own scrape, and the skipped smoke card must reach it with the daemon's start time.
+ARCHIVE_SQL=$(cd "$(dirname "$0")/.." && pwd)/deploy/metrics-archive.sql
+curl -fsS "$URL/metrics" | (cd "$RUN_DIR" && duckdb -no-agent -bail -f "$ARCHIVE_SQL" today.duckdb)
+duckdb -no-agent -csv -noheader "$RUN_DIR/today.duckdb" "SELECT count(*) FROM samples WHERE name = 'triage_cards_resolved_total' AND labels->>'source' = 'test://smoke' AND value >= 1 AND epoch(now()) - epoch(started) < 60" | grep -qx '[1-9][0-9]*'

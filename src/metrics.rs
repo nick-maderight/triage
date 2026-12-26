@@ -32,6 +32,13 @@ static M: LazyLock<Metrics> = LazyLock::new(|| {
         .expect("a new registry takes the exporter");
     let provider = opentelemetry_sdk::metrics::SdkMeterProvider::builder().with_reader(exporter).build();
     let meter = provider.meter("triage");
+    // Counters restart from zero with the daemon. The start time tells one run from the next.
+    meter
+        .f64_gauge("process.start.time")
+        .with_description("When the daemon started, in seconds since 1970")
+        .with_unit("s")
+        .build()
+        .record(crate::events::now_ms() as f64 / 1000.0, &[]);
     Metrics {
         cards_created: meter.u64_counter("triage.cards.created").with_description("Cards put in the inbox").build(),
         cards_resolved: meter.u64_counter("triage.cards.resolved").with_description("Swipes recorded on cards").build(),
