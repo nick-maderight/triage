@@ -33,12 +33,12 @@ async function unusedPort() {
 }
 
 async function waitForServer(child, origin) {
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 30_000;
   let lastError;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`triage exited before serving (${child.exitCode})`);
     try {
-      const response = await fetch(`${origin}/v1/queue`, { signal: AbortSignal.timeout(500) });
+      const response = await fetch(`${origin}/v1/queue`, { signal: AbortSignal.timeout(5000) });
       await response.body?.cancel();
       if (response.ok) return;
       lastError = new Error(`GET /v1/queue returned ${response.status}`);

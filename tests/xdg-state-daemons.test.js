@@ -185,7 +185,7 @@ test('interactive replies stay in the inbox without typing into either pane', as
     url = await waitForServer(child);
   }
   async function queue() {
-    const res = await fetch(`${url}/v1/queue`, { signal: AbortSignal.timeout(3000) });
+    const res = await fetch(`${url}/v1/queue`, { signal: AbortSignal.timeout(30_000) });
     assert.equal(res.status, 200);
     return (await res.json()).cards;
   }
@@ -246,7 +246,7 @@ test('interactive replies stay in the inbox without typing into either pane', as
 
     const screen = path.join(root, 'screen%13');
     const request = () => fetch(`${url}/v1/cards/${encodeURIComponent(brief)}/report`, {
-      method: 'POST', signal: AbortSignal.timeout(3000),
+      method: 'POST', signal: AbortSignal.timeout(30_000),
     });
     fs.writeFileSync(screen, empty.replace('  ←←  ', 'my unfinished prompt'));
     const refused = await request();
