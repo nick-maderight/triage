@@ -1814,6 +1814,29 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_overlay_runs_work_with_full_access_and_keeps_guards_asking() {
+        let overlay: serde_json::Value = serde_json::from_str(include_str!("../../deploy/dsh-models.patch.json")).unwrap();
+        let entry = |id: &str| {
+            overlay
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == id)
+                .unwrap_or_else(|| panic!("overlay has no {id} entry"))
+        };
+        assert_eq!(
+            entry("sandbox-policy")["config"]["mode"]["__jsExpr"],
+            "(process.env.DSH_PERMISSION_MODE ?? 'danger-full-access') === 'read-only' ? 'read-only' : 'danger-full-access'"
+        );
+        assert_eq!(entry("approval")["config"]["policy"], "ask");
+        let presets = &entry("permission")["config"]["presets"];
+        assert_eq!(presets["read-only"]["sandbox"], "read-only");
+        assert_eq!(presets["read-only"]["approval"], "ask");
+        assert_eq!(presets["human"]["sandbox"], "danger-full-access");
+        assert_eq!(presets["human"]["approval"], "ask");
+    }
+
+    #[test]
     fn a_permission_is_identifiable_only_with_both_tool_and_scope() {
         let mut permission = Permission {
             sid: "s".to_owned(),

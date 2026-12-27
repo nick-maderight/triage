@@ -145,7 +145,7 @@ The dsh engine runs a triage brief through the `dsh` CLI over ACP on stdio. It n
 
 The output cap in the model row stays well under half the context window, because dsh sets the whole cap aside before it decides when to compact. A larger cap turns compaction off, and long plans then stop with `max_tokens`.
 
-The overlay makes `/tmp` and `~/mail` writable beside the card's folder. Without that row, dsh gives every shell command an empty `/tmp` and a read-only mail folder. Files then vanish between commands and email drafts fail to save. The planner and an Investigate executor stay read-only.
+The overlay runs every phase except the planner and an Investigate executor under dsh's `human` permission preset, which gives full file access and keeps the approval policy asking. Ordinary bash commands run without a sandbox-escalation card, and the mail and instruction guards still reach Nick. The planner and an Investigate executor stay read-only. The sandbox policy still makes `/tmp` and `~/mail` writable beside the card's folder for a workspace-write session. Without that row, dsh gives every shell command an empty `/tmp` and a read-only mail folder. Files then vanish between commands and email drafts fail to save.
 
 The overlay loads two plugins from its own directory. Copy all three files from `deploy/` together.
 
