@@ -67,7 +67,7 @@
     "id": "sandbox-policy",
     "config": {
       "mode": {
-        "__jsExpr": "process.env.DSH_PERMISSION_MODE ?? 'workspace-write'"
+        "__jsExpr": "(process.env.DSH_PERMISSION_MODE ?? 'danger-full-access') === 'read-only' ? 'read-only' : 'danger-full-access'"
       },
       "workspaceRoot": {
         "__jsExpr": "process.cwd()"
@@ -76,6 +76,36 @@
         "/tmp",
         "/home/magicuser/mail"
       ]
+    }
+  },
+  {
+    "id": "approval",
+    "config": {
+      "policy": "ask"
+    }
+  },
+  {
+    "id": "permission",
+    "name": "@deepseek-ai/dsh-permission-presets",
+    "config": {
+      "presets": {
+        "read-only": {
+          "sandbox": "read-only",
+          "approval": "ask"
+        },
+        "workspace-write": {
+          "sandbox": "workspace-write",
+          "approval": "ask"
+        },
+        "danger-full-access": {
+          "sandbox": "danger-full-access",
+          "approval": "never"
+        },
+        "human": {
+          "sandbox": "danger-full-access",
+          "approval": "ask"
+        }
+      }
     }
   },
   {
