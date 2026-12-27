@@ -18,7 +18,7 @@ pub(crate) mod draft;
 pub(crate) mod recap;
 mod ompsdk_track;
 mod dsh_track;
-pub use dsh_track::{catalog as dsh_catalog, choices as dsh_choices, recover as dsh_recover, DshModel, EXECUTION_EFFORT, EXECUTION_ROUTE, PLANNER_EFFORT, PLANNER_ROUTE};
+pub use dsh_track::{catalog as dsh_catalog, choices as dsh_choices, recover as dsh_recover, DshModel, EXECUTION_EFFORT, PLANNER_EFFORT, ROUTE as DSH_ROUTE};
 pub(crate) use ompsdk_track::run_audit;
 
 pub use ompsdk_track::Memo as OmpsdkMemo;
@@ -760,6 +760,9 @@ fn target_lock(db: &Db, card: &Card) -> Option<std::sync::Arc<std::sync::Mutex<(
     if let Some(sid) = ompsdk::session_id(card) {
         return Some(db.answer_lock(&format!("ompsdk:{sid}")));
     }
+    if let Some(sid) = dsh_track::session_id(card) {
+        return Some(db.answer_lock(&format!("dsh:{sid}")));
+    }
     card.source.pane.as_deref().map(|pane| pane_lock(db, pane))
 }
 
@@ -867,11 +870,6 @@ impl<'a> Start<'a> {
         executor_thinking: Option<&'a str>,
     ) -> Result<Self, String> {
         let mode = mode.unwrap_or(DEFAULT_MODE);
-        // dsh runs goal and plan-into. A standalone plan has no dsh form, because the planner
-        // phase exists only inside plan-into.
-        if launch.engine == Engine::Dsh && mode == "plan" {
-            return Err("dsh has no plan start, use plan-into".to_owned());
-        }
         let start = match mode {
             "goal" => Self::Goal,
             "plan" => Self::Plan,
@@ -1060,41 +1058,8 @@ pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str) -> Result<
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::prompt(db, card, sid, launch, text);
     }
-    if let Some(sid) = card.source.uri.strip_prefix("dsh://session/") {
-        let dsh_bin = launch.dsh_bin.clone().unwrap_or_else(|| PathBuf::from("dsh"));
-        let route_dir = launch
-            .dsh_route_dir
-            .clone()
-            .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
-        let cwd = PathBuf::from(workdir(&card.source.cwd)?);
-        // A dsh turn lasts as long as its tools. The card resolves now, and the turn runs on a
-        // thread of its own, which posts the reply or the error that stopped it as a new card.
-        // The follow-up record lands before the swipe. A restart then repeats a card that was lost.
-        // The thread removes the record once its card is stored.
-        let run = format!("followup:{}", card.id);
-        let mut store = dsh_track::Store::default();
-        *store.entry(&run) = dsh_track::Session {
-            run: run.clone(),
-            sid: Some(sid.to_owned()),
-            cwd: cwd.display().to_string(),
-            delivery: Some(dsh_track::Delivery::Sent),
-            ..dsh_track::Session::default()
-        };
-        store.save_run(db.path(), &run).map_err(|error| format!("could not save the follow-up: {error}"))?;
-        if !record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(format!("prompted dsh:{sid}"))) {
-            let _ = dsh_track::Store::remove_run(db.path(), &run);
-            return Err("could not record swipe".to_owned());
-        }
-        let (db_path, card, sid, text) = (db.path().to_owned(), card.clone(), sid.to_owned(), text.to_owned());
-        std::thread::spawn(move || match Db::open(&db_path) {
-            Ok(db) => {
-                if dsh_track::prompt(&db, &card, &sid, &dsh_bin, &route_dir, &cwd, &text) {
-                    let _ = dsh_track::Store::remove_run(&db_path, &run);
-                }
-            }
-            Err(error) => eprintln!("triage: dsh: next prompt for {sid}: {error}"),
-        });
-        return Ok(());
+    if let Some(sid) = dsh_track::session_id(card) {
+        return dsh_track::prompt(db, card, sid, launch, text);
     }
     let pane = card.source.pane.as_deref().ok_or_else(|| "card has no pane".to_owned())?;
     send(pane, text)?;
@@ -1124,6 +1089,9 @@ pub fn close(db: &Db, card: &Card, note: Option<&str>) -> Result<(), String> {
     }
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::close(db, card, sid, note);
+    }
+    if let Some(sid) = dsh_track::session_id(card) {
+        return dsh_track::close(db, card, sid, note);
     }
     let reason = match card.source.pane.as_deref() {
         Some(pane) if pane_runs_session(card, pane)? => match tmux::kill_pane(pane) {
@@ -1196,7 +1164,7 @@ fn report_request(db: &Db) -> Result<String, String> {
 
 /// Type the request for the final report into the card's waiting pane and resolve the card.
 pub fn request_report(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
-    if ompsdk::session_id(card).is_none() && card.source.pane.is_none() {
+    if ompsdk::session_id(card).is_none() && dsh_track::session_id(card).is_none() && card.source.pane.is_none() {
         return Err("card has no pane".to_owned());
     }
     let target_mutex = target_lock(db, card);
@@ -1213,6 +1181,9 @@ pub fn request_report(db: &Db, card: &Card, launch: &Launch) -> Result<(), Strin
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::request_report(db, card, sid, launch);
     }
+    if let Some(sid) = dsh_track::session_id(card) {
+        return dsh_track::request_report(db, card, sid, launch);
+    }
     ask_for_report(db, card)?;
     let pane = card.source.pane.as_deref().unwrap_or_default();
     if record_swipe(db, &card.id, "done", None, Some("Request final report".to_owned()), None, Some(format!("report requested {pane}"))) {
@@ -1222,7 +1193,7 @@ pub fn request_report(db: &Db, card: &Card, launch: &Launch) -> Result<(), Strin
     }
 }
 
-/// Hand an ompsdk card's session to an omp window. Only a queued card takes it.
+/// Hand an ompsdk or dsh card's session to a tmux window. Only a queued card takes it.
 pub fn open_cli(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
     let target_mutex = target_lock(db, card);
     let _target_guard = target_mutex.as_ref().map(|mutex| mutex.lock().unwrap());
@@ -1232,7 +1203,10 @@ pub fn open_cli(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
     }
-    let sid = ompsdk::session_id(card).ok_or_else(|| "card has no ompsdk session".to_owned())?;
+    if let Some(sid) = dsh_track::session_id(card) {
+        return dsh_track::open_cli(db, card, sid, launch);
+    }
+    let sid = ompsdk::session_id(card).ok_or_else(|| "card has no ompsdk or dsh session".to_owned())?;
     ompsdk_track::open_cli(db, card, sid, launch)
 }
 
@@ -1421,21 +1395,12 @@ fn launch_dsh(
     read_only: bool,
     brief: impl FnOnce() -> Result<PathBuf, String>,
 ) -> Result<String, String> {
-    // Every dsh phase runs a text-only model.
-    if image.is_some() {
-        return Err("dsh sessions take no attachment".to_owned());
-    }
-    let dsh_bin = launch.dsh_bin.clone().unwrap_or_else(|| PathBuf::from("dsh"));
-    // A child without its route overlay runs on dsh's stock route.
-    let route_dir = launch
-        .dsh_route_dir
-        .clone()
-        .ok_or_else(|| "dsh needs --dsh-route-dir for its Magpie routes".to_owned())?;
+    let host = dsh_track::Host::of(db.path(), launch)?;
     let choices = dsh_launch_choices(launch, start)?;
     let brief = brief()?;
     let run = format!("dsh:{}", brief.file_stem().unwrap_or_default().to_string_lossy());
-    let (db_path, cwd, key) = (db.path().to_owned(), PathBuf::from(cwd), run.clone());
-    std::thread::spawn(move || dsh_track::launch(&db_path, &dsh_bin, &route_dir, &cwd, &brief, &key, &choices, read_only));
+    let (cwd, key, image) = (PathBuf::from(cwd), run.clone(), image.map(|image| image.path.clone()));
+    thread::spawn(move || dsh_track::launch(&host, &cwd, &brief, image.as_deref(), &key, &choices, read_only));
     Ok(run)
 }
 
@@ -1461,6 +1426,7 @@ fn launch_brief(
 ) -> Result<String, String> {
     // A brief always starts a dsh session of its own, because no dsh child outlives its run.
     if launch.engine == Engine::Dsh {
+        mark_image_handoff(image, &mut image_may_be_handed_off);
         return launch_dsh(db, launch, &workdir(&card.source.cwd)?, start, image, read_only, || Ok(brief.to_owned()));
     }
     // `new_window` opens a session of its own. A card's own ompsdk session is never resumed.
@@ -1496,8 +1462,8 @@ pub(crate) fn queued_for_answer(swipe: Option<&Swipe>) -> bool {
 }
 
 
-/// The text and state the peek panel shows. A pane gives its redacted visible screen. An ompsdk
-/// session has no screen. Its transcript stands in, and zero width tells the client to wrap it.
+/// The text and state the peek panel shows. A pane gives its redacted visible screen. An ompsdk or
+/// dsh session has no screen. Its transcript stands in, and zero width tells the client to wrap it.
 pub struct Peek {
     pub text: String,
     pub state: PaneState,
@@ -1515,13 +1481,16 @@ pub fn working(db: &Db, launch: &Launch) -> Vec<Source> {
         .map(pane_source)
         .collect();
     sessions.extend(ompsdk_track::working(db, launch));
-    sessions.extend(dsh_track::working(db.path()));
+    sessions.extend(dsh_track::working(db));
     sessions
 }
 
 pub fn peek(db: &Db, launch: &Launch, pane: &str) -> Result<Peek, String> {
     if let Some(sid) = pane.strip_prefix("ompsdk:") {
         return ompsdk_track::peek(db, launch, sid);
+    }
+    if let Some(sid) = pane.strip_prefix("dsh:") {
+        return dsh_track::peek(db, sid);
     }
     let panes = tmux::list_panes().map_err(|error| error.to_string())?;
     let target = panes
@@ -1537,15 +1506,18 @@ pub fn peek(db: &Db, launch: &Launch, pane: &str) -> Result<Peek, String> {
     })
 }
 
-/// Peek's send, into a tmux pane or into the ompsdk session an `ompsdk:<sid>` pane id names.
+/// Peek's send, into a tmux pane or into the session an `ompsdk:<sid>` or `dsh:<sid>` pane id names.
 pub fn peek_send(db: &Db, launch: &Launch, pane: &str, text: &str) -> Result<(), String> {
-    let Some(sid) = pane.strip_prefix("ompsdk:") else {
-        return send(pane, text);
-    };
     if blocked_command_prefix(text) {
         return Err("text starts with a blocked command prefix".to_owned());
     }
-    ompsdk_track::send(db, sid, launch, text)
+    if let Some(sid) = pane.strip_prefix("ompsdk:") {
+        return ompsdk_track::send(db, sid, launch, text);
+    }
+    if let Some(sid) = pane.strip_prefix("dsh:") {
+        return dsh_track::send(db, sid, launch, text);
+    }
+    send(pane, text)
 }
 
 /// Type `text` into an omp pane the way its user would. A running turn takes it by steering. Under an
@@ -3033,6 +3005,9 @@ fn answer_ask(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result<
     if let Some(sid) = ompsdk::session_id(card) {
         return ompsdk_track::answer_ask(db, card, sid, req, launch);
     }
+    if let Some(sid) = dsh_track::session_id(card) {
+        return dsh_track::answer_ask(db, card, sid, req);
+    }
     let pane = card
         .source
         .pane
@@ -3443,15 +3418,22 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
     if !queued_for_answer(swipe.as_ref()) {
         return Err("card is not queued".to_owned());
     }
-    let engine = if ompsdk::session_id(card).is_some() { Engine::Ompsdk } else { Engine::Omp };
+    let dsh = dsh_track::session_id(card);
+    let engine = if dsh.is_some() {
+        Engine::Dsh
+    } else if ompsdk::session_id(card).is_some() {
+        Engine::Ompsdk
+    } else {
+        Engine::Omp
+    };
     // omp's Plan Review slider lists roles only, so its execution model keeps the role's level.
     if engine == Engine::Omp && req.executor_thinking.is_some() {
         return Err("an omp plan review keeps the role's own thinking level".to_owned());
     }
     let executor = model_selector(req.executor.as_deref())?;
-    // An effort belongs to the executor model, which must be named with it.
+    // An effort belongs to the executor model, which must be named with it. dsh has a default one.
     let executor_effort = executor_effort(req.executor_thinking.as_deref())?;
-    if executor_effort.is_some() && executor.is_none() {
+    if executor_effort.is_some() && executor.is_none() && dsh.is_none() {
         return Err("execution effort needs an execution model".to_owned());
     }
     let refinement = req
@@ -3469,6 +3451,9 @@ fn answer_plan(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result
         None => return Err("execution model requires Approve".to_owned()),
         Some(_) => return Err("unknown plan option".to_owned()),
     };
+    if let Some(sid) = dsh {
+        return dsh_track::answer_plan(db, card, sid, req, refinement, executor, executor_effort, launch);
+    }
     if let Some(sid) = ompsdk::session_id(card) {
         // Approve runs the plan on the daemon's executor unless the answer names a model, and
         // on omp's smol role when the daemon names none.

@@ -6669,7 +6669,7 @@ fn a_launch_without_a_mode_plans_into_the_daemon_executor() {
 }
 
 #[test]
-fn dsh_start_runs_goal_and_plan_into_but_refuses_a_standalone_plan() {
+fn dsh_starts_every_mode_and_ignores_an_omp_executor() {
     let dsh = Launch {
         engine: Engine::Dsh,
         ..Launch::default()
@@ -6685,30 +6685,7 @@ fn dsh_start_runs_goal_and_plan_into_but_refuses_a_standalone_plan() {
         Start::parse(Some("plan-into"), &with_executor, None, None),
         Ok(Start::PlanInto(None, None))
     );
-    assert_eq!(
-        Start::parse(Some("plan"), &dsh, None, None),
-        Err("dsh has no plan start, use plan-into".to_owned())
-    );
-}
-
-#[test]
-fn dsh_launch_refuses_an_attachment_before_any_child_starts() {
-    let directory = std::env::temp_dir().join(format!("triage-dsh-image-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&directory).unwrap();
-    let db = Db::open(&directory.join("triage.db")).unwrap();
-    let launch = Launch {
-        engine: Engine::Dsh,
-        dsh_route_dir: Some(directory.clone()),
-        ..Launch::default()
-    };
-    let image = Upload {
-        path: directory.join("shot.png"),
-        base64: "AAAA".to_owned(),
-        media_type: "image/png".to_owned(),
-    };
-    let result = launch_text(&db, "Do it", "/work", &launch, Start::Goal, Some(&image), String::new);
-    assert_eq!(result, Err("dsh sessions take no attachment".to_owned()));
-    fs::remove_dir_all(&directory).unwrap();
+    assert_eq!(Start::parse(Some("plan"), &with_executor, None, None), Ok(Start::Plan));
 }
 
 #[test]

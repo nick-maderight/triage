@@ -59,6 +59,13 @@ pub fn store(
     })
 }
 
+/// Read back an image `store` saved, for a prompt that a restart held up.
+pub fn load(path: &Path) -> Result<Upload, String> {
+    let bytes = fs::read(path).map_err(|error| format!("attachment: {error}"))?;
+    let media_type = sniff(&bytes).ok_or("attachment is no image")?.to_owned();
+    Ok(Upload { path: path.to_owned(), base64: STANDARD.encode(&bytes), media_type })
+}
+
 /// The media type the bytes themselves declare. SVG, HTML and every other type are refused.
 pub(crate) fn sniff(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {

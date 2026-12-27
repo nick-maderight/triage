@@ -68,13 +68,3 @@ test('the prompts the plugin reads still carry the wording it looks for', () => 
   assert.ok(track.includes('End the reply with the line {PLAN_MARKER}') && track.includes('PLAN_MARKER: &str = "TRIAGE_PLAN_READY"'));
   assert.ok(track.includes('End your reply with the line {GOAL_MARKER}') && track.includes('GOAL_MARKER: &str = "TRIAGE_GOAL_DONE"'));
 });
-
-test('a planner row leaves dsh room to compact and sends its effort', () => {
-  const overlay = JSON.parse(fs.readFileSync(path.join(root, 'deploy/dsh-models.patch.json'), 'utf8'));
-  const { models } = overlay.find((entry) => entry.id === 'llm-pi-ai').config.providers['magpie-planner'];
-  for (const id of ['group/planner-ok', 'group/planner-top']) {
-    const row = models.find((model) => model.id === id);
-    assert.ok(row.contextWindow > 3 * row.maxTokens, id);
-    assert.equal(row.compat.forceAdaptiveThinking, true, id);
-  }
-});

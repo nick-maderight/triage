@@ -144,9 +144,6 @@ async fn run() -> Result<(), String> {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
             let db = db::Db::open(&path).map_err(|error| error.to_string())?;
-            // A dsh turn that a restart cut off resumes in its saved session with a new prompt.
-            // The prompt that was already sent is never written again.
-            cards::dsh_recover(&path, &dsh_bin, dsh_route_dir.as_deref())?;
             let tracker = cards::Tracker::from_db(&db).map_err(|error| error.to_string())?;
             let (bus, _) = tokio::sync::broadcast::channel(64);
             let state = std::sync::Arc::new(server::AppState {
@@ -168,6 +165,9 @@ async fn run() -> Result<(), String> {
                 allowed_hosts: allow_hosts,
                 pinned_models: top_models,
             });
+            // A dsh turn that a restart cut off resumes in its saved session with a new prompt.
+            // The prompt that was already sent is never written again.
+            cards::dsh_recover(&state.db, &state.launch)?;
             server::serve(state, listen)
                 .await
                 .map_err(|error| error.to_string())

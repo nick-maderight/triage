@@ -1,24 +1,33 @@
 //! ACP transport to a `dsh --profile acp` child over stdin and stdout. The child is owned by
 //! this process. A reader thread routes each reply to its caller by JSON-RPC id, and each
 //! notification and agent request to the event queue for the session tracker.
+//!
+//! ACP has no form for a question or for steering. The `triage-bridge` plugin in the child
+//! carries both as `_triage/` frames on the same pipes.
 
+use crate::uploads::Upload;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::mpsc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+
+mod log;
+pub use log::{Reader, is_log, log_of, subagents, text};
 
 /// How long the child may stay silent on a request before the caller gives up.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the child may stay silent during a prompt turn before triage gives up on it. A turn
 /// lasts as long as its tools, so its length has no limit. The child reports each message, tool
-/// call and tool result, and the longest gap between two of them is one model step.
+/// call and tool result, and the longest gap between two of them is one model step. A question
+/// that waits on a person is not silence.
 pub const TURN_TIMEOUT: Duration = Duration::from_secs(1800);
+/// How long a stopped turn may take to end before its child is let go.
+const STOP_GRACE: Duration = Duration::from_secs(5);
 
 /// The ACP protocol version triage speaks. dsh answers `initialize` with the version it serves.
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -26,18 +35,35 @@ pub const PROTOCOL_VERSION: u64 = 1;
 /// The longest frame the reader accepts. A longer line ends the connection.
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 
-type Waiting = Arc<Mutex<HashMap<u64, mpsc::Sender<Result<Value, String>>>>>;
+type Reply = Result<Value, String>;
 
-/// One dsh child process and the connection to it.
-pub struct DshChild {
-    child: Child,
-    stdin: Mutex<ChildStdin>,
-    pending: Waiting,
-    next: Mutex<u64>,
-    events: mpsc::Receiver<Value>,
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// The connection to a running child. Any thread may answer its question, steer its turn or stop
+/// it while the run's own thread waits for the turn to end.
+pub struct Link {
+    /// None once the child is dropped. The closed pipe tells it to exit.
+    stdin: Mutex<Option<ChildStdin>>,
+    pending: Mutex<HashMap<u64, mpsc::Sender<Reply>>>,
+    next: AtomicU64,
     /// False once the reader saw EOF. A caller waiting on a permission request checks it, and a
     /// dead child never leaves a wait running to its deadline.
-    alive: Arc<AtomicBool>,
+    alive: AtomicBool,
+    /// True once the bridge plugin reads stdin. A frame meant for it is lost before that.
+    bridged: AtomicBool,
+    /// The ids of the questions the child waits on a person for.
+    asks: Mutex<HashSet<String>>,
+    /// Set when a person ends the session. The run then stops its turn and posts no card.
+    stopped: AtomicBool,
+}
+
+/// One dsh child process and the events it sent.
+pub struct DshChild {
+    child: Child,
+    pub link: Arc<Link>,
+    events: mpsc::Receiver<Value>,
 }
 
 /// The argv for one phase's dsh child. It runs the launcher, `--profile acp`, then each `--patch`
@@ -68,12 +94,18 @@ pub fn spawn(dsh_bin: &Path, cwd: &Path, patches: &[PathBuf], env: &[(String, St
     let stdin = child.stdin.take().ok_or_else(|| "dsh has no stdin".to_owned())?;
     let stdout = child.stdout.take().ok_or_else(|| "dsh has no stdout".to_owned())?;
     let stderr = child.stderr.take().ok_or_else(|| "dsh has no stderr".to_owned())?;
-    let pending: Waiting = Arc::default();
+    let link = Arc::new(Link {
+        stdin: Mutex::new(Some(stdin)),
+        pending: Mutex::default(),
+        next: AtomicU64::new(1),
+        alive: AtomicBool::new(true),
+        bridged: AtomicBool::new(false),
+        asks: Mutex::default(),
+        stopped: AtomicBool::new(false),
+    });
     let (events_tx, events) = mpsc::channel();
-    let alive: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
-    let reader_pending = Arc::clone(&pending);
-    let reader_alive = Arc::clone(&alive);
-    thread::spawn(move || read_frames(BufReader::new(stdout), reader_pending, events_tx, reader_alive));
+    let reader = Arc::clone(&link);
+    thread::spawn(move || read_frames(BufReader::new(stdout), &reader, events_tx));
     // stderr is drained so the child never blocks on a full pipe. Its text is discarded because
     // it can carry prompt or path content.
     thread::spawn(move || {
@@ -83,24 +115,12 @@ pub fn spawn(dsh_bin: &Path, cwd: &Path, patches: &[PathBuf], env: &[(String, St
             line.clear();
         }
     });
-    Ok(DshChild {
-        child,
-        stdin: Mutex::new(stdin),
-        pending,
-        next: Mutex::new(1),
-        events,
-        alive,
-    })
+    Ok(DshChild { child, link, events })
 }
 
 /// Route every frame the child writes. A reply completes its caller, and anything else goes to
 /// the event queue. At EOF, every caller still waiting fails.
-fn read_frames(
-    mut reader: BufReader<ChildStdout>,
-    pending: Waiting,
-    events: mpsc::Sender<Value>,
-    alive: Arc<AtomicBool>,
-) {
+fn read_frames(mut reader: BufReader<ChildStdout>, link: &Link, events: mpsc::Sender<Value>) {
     let mut line = String::new();
     loop {
         line.clear();
@@ -118,7 +138,7 @@ fn read_frames(
         let is_reply = reply_id.is_some() && (frame.get("result").is_some() || frame.get("error").is_some());
         match reply_id {
             Some(id) if is_reply => {
-                if let Some(waiting) = pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id) {
+                if let Some(waiting) = locked(&link.pending).remove(&id) {
                     let outcome = match frame.get("error") {
                         Some(error) => Err(error["message"].as_str().unwrap_or("dsh error").to_owned()),
                         None => Ok(frame["result"].clone()),
@@ -127,67 +147,147 @@ fn read_frames(
                 }
             }
             _ => {
+                let ask = frame["params"]["id"].as_str().unwrap_or_default();
+                match frame["method"].as_str() {
+                    Some("_triage/ready") => link.bridged.store(true, Ordering::SeqCst),
+                    Some("_triage/ask") => drop(locked(&link.asks).insert(ask.to_owned())),
+                    Some("_triage/closed") => drop(locked(&link.asks).remove(ask)),
+                    _ => {}
+                }
                 let _ = events.send(frame);
             }
         }
     }
-    for (_, waiting) in pending.lock().unwrap_or_else(|poison| poison.into_inner()).drain() {
+    link.alive.store(false, Ordering::SeqCst);
+    locked(&link.asks).clear();
+    for (_, waiting) in locked(&link.pending).drain() {
         let _ = waiting.send(Err("dsh connection closed".to_owned()));
     }
-    alive.store(false, Ordering::SeqCst);
+}
+
+impl Link {
+    /// Write the frame `frame` builds from a new request id, and return where its reply arrives.
+    fn request(&self, frame: impl FnOnce(u64) -> Value) -> Result<(u64, mpsc::Receiver<Reply>), String> {
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        locked(&self.pending).insert(id, tx);
+        if let Err(error) = self.write(&frame(id)) {
+            locked(&self.pending).remove(&id);
+            return Err(error);
+        }
+        Ok((id, rx))
+    }
+
+    /// Write one frame to the child. A frame is one line of JSON.
+    fn write(&self, frame: &Value) -> Result<(), String> {
+        let mut stdin = locked(&self.stdin);
+        let stdin = stdin.as_mut().ok_or("dsh connection closed")?;
+        let mut text = frame.to_string();
+        text.push('\n');
+        stdin
+            .write_all(text.as_bytes())
+            .and_then(|()| stdin.flush())
+            .map_err(|error| format!("dsh write failed: {error}"))
+    }
+
+    /// Whether the child may still answer. False once its output ended.
+    pub fn alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+
+    /// Whether the child waits on a person's answer.
+    pub fn asking(&self) -> bool {
+        !locked(&self.asks).is_empty()
+    }
+
+    /// End the session's turn. The run's thread then cancels it and lets the child go.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Give the running turn a message. It reaches the model at its next step and closes an open
+    /// question. False means no turn runs, and the message went nowhere.
+    pub fn steer(&self, session: &str, text: &str) -> Result<bool, String> {
+        let deadline = Instant::now() + CALL_TIMEOUT;
+        while !self.bridged.load(Ordering::SeqCst) {
+            if !self.alive() || self.stopped() || Instant::now() >= deadline {
+                return Ok(false);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let sent = self.request(|id| {
+            json!({"jsonrpc": "2.0", "method": "_triage/steer", "params": {"sessionId": session, "text": text, "replyTo": id}})
+        });
+        let Ok((id, reply)) = sent else {
+            return Ok(false);
+        };
+        match reply.recv_timeout(CALL_TIMEOUT) {
+            // The bridge replies at once to a message it takes. A connection that closed first took none.
+            Ok(reply) => Ok(reply.is_ok_and(|reply| reply["steered"] == true)),
+            Err(_) => {
+                locked(&self.pending).remove(&id);
+                Err("dsh did not take the message".to_owned())
+            }
+        }
+    }
+
+    /// Answer an open question, one entry of `answers` per question it holds.
+    pub fn answer(&self, ask: &str, answers: Value) -> Result<(), String> {
+        if !locked(&self.asks).contains(ask) {
+            return Err("dsh no longer waits on this question".to_owned());
+        }
+        self.write(&json!({"jsonrpc": "2.0", "id": ask, "result": {"answers": answers}}))
+    }
 }
 
 impl DshChild {
     /// Send a request and wait for its reply. The call fails once the child has been silent for
     /// `CALL_TIMEOUT`.
-    pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+    pub fn call(&self, method: &str, params: Value) -> Reply {
         self.call_serving(method, params, CALL_TIMEOUT, |_| {})
     }
 
     /// Send a request and wait for its reply while `serve` handles each event that arrives in
     /// the meantime. A child that waits on a permission request keeps running, because the
     /// request is served before its reply is awaited again. `timeout` bounds the child's
-    /// silence, and every event the child sends starts that wait again.
+    /// silence. Every event the child sends starts that wait again, and an open question holds
+    /// it. A stopped session gets `STOP_GRACE` to end its turn.
     pub fn call_serving(
         &self,
         method: &str,
         params: Value,
         timeout: Duration,
         mut serve: impl FnMut(Value),
-    ) -> Result<Value, String> {
-        let id = {
-            let mut next = self.next.lock().unwrap_or_else(|poison| poison.into_inner());
-            let id = *next;
-            *next += 1;
-            id
-        };
-        let (tx, rx) = mpsc::channel();
-        self.pending.lock().unwrap_or_else(|poison| poison.into_inner()).insert(id, tx);
-        let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        if let Err(error) = self.write(&frame) {
-            self.pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
-            return Err(error);
-        }
+    ) -> Reply {
+        let cancel = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": params["sessionId"]}});
+        let (id, reply) = self.link.request(|id| json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
         let mut deadline = Instant::now() + timeout;
+        let mut cancelled = false;
         loop {
             let mut heard = false;
             for event in self.drain_events() {
                 serve(event);
                 heard = true;
             }
+            if self.link.stopped() && !cancelled {
+                cancelled = true;
+                self.link.write(&cancel)?;
+                deadline = Instant::now() + STOP_GRACE;
+            }
             // The wait starts again after the events are served, so the time a person takes to
             // answer a permission request is not counted as the child's silence.
-            if heard {
+            if !cancelled && (heard || self.link.asking()) {
                 deadline = Instant::now() + timeout;
             }
-            match rx.recv_timeout(Duration::from_millis(20)) {
+            match reply.recv_timeout(Duration::from_millis(20)) {
                 Ok(outcome) => return outcome,
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    self.pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
-                    return Err("dsh connection closed".to_owned());
-                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err("dsh connection closed".to_owned()),
                 Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
-                    self.pending.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&id);
+                    locked(&self.link.pending).remove(&id);
                     return Err(format!("dsh {method} timed out"));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -210,34 +310,20 @@ impl DshChild {
                 None => json!({"outcome": "cancelled"}),
             },
         };
-        self.write(&json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}}))
-    }
-
-    /// Write one frame to the child. A frame is one line of JSON.
-    fn write(&self, frame: &Value) -> Result<(), String> {
-        let mut stdin = self.stdin.lock().unwrap_or_else(|poison| poison.into_inner());
-        let mut text = frame.to_string();
-        text.push('\n');
-        stdin
-            .write_all(text.as_bytes())
-            .and_then(|()| stdin.flush())
-            .map_err(|error| format!("dsh write failed: {error}"))
+        self.link.write(&json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}}))
     }
 
     /// Drain the notifications and agent requests received since the last call.
     pub fn drain_events(&self) -> Vec<Value> {
         self.events.try_iter().collect()
     }
+}
 
-    /// Whether the child may still answer. False once its output ended.
-    pub fn alive(&self) -> bool {
-        self.alive.load(Ordering::SeqCst)
-    }
-
+impl Drop for DshChild {
     /// Stop the child this transport started. Stdin closes first, and the child then gets five
-    /// seconds to exit before it is killed.
-    pub fn shutdown(mut self) {
-        drop(self.stdin.get_mut().map(|stdin| stdin.flush()));
+    /// seconds to save its session and exit before it is killed.
+    fn drop(&mut self) {
+        drop(locked(&self.link.stdin).take());
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             if matches!(self.child.try_wait(), Ok(Some(_))) {
@@ -259,6 +345,9 @@ pub struct Turn {
     /// arrived.
     pub messages: Vec<(String, String)>,
     pub stop_reason: String,
+    /// The reason dsh recorded for the turn's end, which the bridge sends. ACP reports a turn
+    /// that failed as `end_turn`.
+    pub end: Value,
 }
 
 impl Turn {
@@ -267,22 +356,33 @@ impl Turn {
     pub fn final_text(&self) -> &str {
         self.messages.last().map(|(_, text)| text.as_str()).unwrap_or_default()
     }
+
+    /// Why the turn ended early, or None for a turn that ended on its own.
+    pub fn stopped(&self) -> Option<String> {
+        match self.end["kind"].as_str() {
+            Some("error") => {
+                let message = self.end["error"]["message"].as_str().unwrap_or("dsh gave no message");
+                Some(format!("Stopped with error: {message}"))
+            }
+            Some("completed") | None => {
+                (self.stop_reason != "end_turn").then(|| format!("Stopped with {}.", self.stop_reason))
+            }
+            Some(kind) => Some(format!("Stopped with {kind}.")),
+        }
+    }
 }
 
-/// Run one prompt turn on `session` and return its messages and stop reason. A turn that stops
-/// for any reason is still returned, so the caller decides whether that stop is usable.
-///
-/// A permission request arrives while the prompt reply is still pending, and the child waits
-/// for an answer before it finishes. `decide` is asked for each request, and a request it
-/// refuses is answered with a rejection. That keeps the child moving and never grants silently.
-pub fn prompt(child: &DshChild, session: &str, text: &str) -> Result<Turn, String> {
-    prompt_deciding(child, session, text, |_| None)
+/// A prompt's content. The text goes first, then the image when there is one.
+pub fn content(text: &str, image: Option<&Upload>) -> Value {
+    let mut blocks = vec![json!({"type": "text", "text": text})];
+    blocks.extend(image.map(|image| json!({"type": "image", "mimeType": image.media_type, "data": image.base64})));
+    Value::Array(blocks)
 }
 
 /// Resume a persisted session in this child and return the config options it restores. The
 /// session's working directory must match `cwd`. dsh advertises `session/resume` and has no
 /// `session/load`.
-pub fn resume_session(child: &DshChild, session: &str, cwd: &str) -> Result<Value, String> {
+pub fn resume_session(child: &DshChild, session: &str, cwd: &str) -> Reply {
     let reply = child.call(
         "session/resume",
         json!({"sessionId": session, "cwd": cwd, "mcpServers": []}),
@@ -290,38 +390,40 @@ pub fn resume_session(child: &DshChild, session: &str, cwd: &str) -> Result<Valu
     Ok(reply["configOptions"].clone())
 }
 
-/// Run one prompt turn, answering permission requests through `decide`. `decide` sees every
-/// event the child sends during the wait, and its answer applies only to a permission request.
-/// Only `allow_once` grants. Anything else is answered as a refusal.
-pub fn prompt_deciding(
+/// Run one prompt turn on `session` and return its messages and why it ended. A turn that stops
+/// for any reason is still returned, so the caller decides whether that stop is usable.
+///
+/// `decide` sees every event the child sends during the wait. A permission request arrives while
+/// the prompt reply is still pending, and the child waits for its answer before it goes on. The
+/// answer is what `decide` returns. Only `allow_once` grants, and anything else refuses.
+pub fn prompt(
     child: &DshChild,
     session: &str,
-    text: &str,
+    content: Value,
     mut decide: impl FnMut(&Value) -> Option<String>,
 ) -> Result<Turn, String> {
     // Every event served during the wait is kept, because the turn is built from all of them
     // afterward. The decider sees each one, and only a permission request is answered here.
     let mut kept = Vec::new();
-    let reply = child.call_serving(
-        "session/prompt",
-        json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
-        TURN_TIMEOUT,
-        |event| {
-            let permission = event["method"] == "session/request_permission";
-            if !permission {
-                kept.push(event.clone());
-            }
-            let chosen = decide(&event).filter(|chosen| chosen == "allow_once");
-            if permission {
-                let _ = child.answer_permission(&event, chosen.as_deref());
-            }
-        },
-    )?;
+    let mut serve = |event: Value| {
+        let chosen = decide(&event).filter(|chosen| chosen == "allow_once");
+        if event["method"] == "session/request_permission" {
+            let _ = child.answer_permission(&event, chosen.as_deref());
+        } else {
+            kept.push(event);
+        }
+    };
+    let reply = child.call_serving("session/prompt", json!({"sessionId": session, "prompt": content}), TURN_TIMEOUT, &mut serve)?;
+    child.drain_events().into_iter().for_each(serve);
     let mut turn = Turn {
         stop_reason: reply["stopReason"].as_str().unwrap_or_default().to_owned(),
         ..Turn::default()
     };
-    for event in kept.into_iter().chain(child.drain_events()) {
+    for event in kept {
+        // A subagent's turn ends inside the turn of the session that started it.
+        if event["method"] == "_triage/turn-end" && event["params"]["sessionId"] == session {
+            turn.end = event["params"]["reason"].clone();
+        }
         if event["method"] != "session/update" {
             continue;
         }
@@ -340,6 +442,7 @@ pub fn prompt_deciding(
     }
     Ok(turn)
 }
+
 #[cfg(all(test, unix))]
 /// Serialize tests that write a script and spawn it. A fork in one test inherits another's open
 /// write descriptor, and exec then fails with ETXTBSY.
@@ -386,7 +489,7 @@ sleep 0.2"#,
         let events = child.drain_events();
         assert_eq!(reply, json!({"ok": true}));
         assert!(events.iter().any(|event| event["method"] == "session/update"));
-        child.shutdown();
+        drop(child);
     }
 
     #[test]
@@ -397,7 +500,7 @@ sleep 0.2"#,
         let child = spawn(&bin, &dir, &[], &[]).unwrap();
         let error = child.call("initialize", json!({})).unwrap_err();
         assert_eq!(error, "dsh connection closed");
-        child.shutdown();
+        drop(child);
     }
 
     #[test]
@@ -422,7 +525,38 @@ sleep 0.2"#,
         assert_eq!(reply, Ok(json!({"stopReason": "end_turn"})));
         // The reply can overtake the last event, which then waits in the queue.
         assert_eq!(served + child.drain_events().len(), 8);
-        child.shutdown();
+        drop(child);
+    }
+
+    #[test]
+    fn an_open_question_holds_the_silence_limit() {
+        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
+        let dir = scratch("asking");
+        let bin = fake_child(
+            &dir,
+            r#"read -r line
+id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+printf '{"jsonrpc":"2.0","id":"q1","method":"_triage/ask","params":{"sessionId":"s","id":"q1","questions":[]}}\n'
+read -r answer
+printf '%s' "$answer" > answer
+printf '{"jsonrpc":"2.0","method":"_triage/closed","params":{"sessionId":"s","id":"q1"}}\n'
+printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+sleep 0.2"#,
+        );
+        let child = spawn(&bin, &dir, &[], &[]).unwrap();
+        let link = Arc::clone(&child.link);
+        let person = std::thread::spawn(move || {
+            // Twice the limit below, which leaves a loaded machine time to start the child.
+            std::thread::sleep(Duration::from_secs(4));
+            link.answer("q1", json!([{"selected": ["Blue"]}]))
+        });
+        let reply = child.call_serving("session/prompt", json!({}), Duration::from_secs(2), |_| {});
+        assert_eq!(reply, Ok(json!({"stopReason": "end_turn"})));
+        assert_eq!(person.join().unwrap(), Ok(()));
+        let answer: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("answer")).unwrap()).unwrap();
+        assert_eq!((&answer["id"], &answer["result"]["answers"][0]["selected"][0]), (&json!("q1"), &json!("Blue")));
+        assert_eq!(child.link.answer("q1", json!([])), Err("dsh no longer waits on this question".to_owned()));
+        drop(child);
     }
 
     #[test]
@@ -433,7 +567,7 @@ sleep 0.2"#,
         let child = spawn(&bin, &dir, &[], &[]).unwrap();
         let error = child.call_serving("session/prompt", json!({}), Duration::from_millis(300), |_| {}).unwrap_err();
         assert_eq!(error, "dsh session/prompt timed out");
-        child.shutdown();
+        drop(child);
     }
 
     #[test]
@@ -450,7 +584,7 @@ sleep 0.2"#,
         let child = spawn(&bin, &dir, &[], &[]).unwrap();
         let error = child.call("session/set_config_option", json!({})).unwrap_err();
         assert_eq!(error, "unknown reasoning effort");
-        child.shutdown();
+        drop(child);
     }
 
     #[test]
@@ -480,7 +614,7 @@ printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
 sleep 0.2"#,
         );
         let child = spawn(&bin, &dir, &[], &[]).unwrap();
-        let turn = prompt(&child, "sid", "go").unwrap();
+        let turn = prompt(&child, "sid", content("go", None), |_| None).unwrap();
         assert_eq!(turn.stop_reason, "end_turn");
         assert_eq!(
             turn.messages,
@@ -490,7 +624,7 @@ sleep 0.2"#,
             ]
         );
         assert_eq!(turn.final_text(), "final plan");
-        child.shutdown();
+        drop(child);
     }
 
     // The fake asks permission mid-prompt and finishes only after it reads the answer. The
@@ -515,11 +649,11 @@ sleep 0.2"#,
         let log = dir.join("answers.log");
         let bin = fake_child(&dir, &asks_permission(&log));
         let child = spawn(&bin, &dir, &[], &[]).unwrap();
-        let turn = prompt(&child, "s", "do it").unwrap();
+        let turn = prompt(&child, "s", content("do it", None), |_| None).unwrap();
         assert_eq!(turn.stop_reason, "end_turn");
         let answer = std::fs::read_to_string(&log).unwrap();
         assert!(answer.contains("reject-once"), "no rejection was sent: {answer}");
-        child.shutdown();
+        drop(child);
     }
 
     #[test]
@@ -530,7 +664,7 @@ sleep 0.2"#,
         let bin = fake_child(&dir, &asks_permission(&log));
         let child = spawn(&bin, &dir, &[], &[]).unwrap();
         let mut seen_tool = None;
-        let turn = prompt_deciding(&child, "s", "do it", |event| {
+        let turn = prompt(&child, "s", content("do it", None), |event| {
             seen_tool = event["params"]["toolCall"]["toolCallId"].as_str().map(str::to_owned);
             Some("allow_once".to_owned())
         })
@@ -539,7 +673,7 @@ sleep 0.2"#,
         assert_eq!(seen_tool.as_deref(), Some("t"));
         let answer = std::fs::read_to_string(&log).unwrap();
         assert!(answer.contains("allow-once"), "no grant was sent: {answer}");
-        child.shutdown();
+        drop(child);
     }
 
     // A chunk that arrives while a permission request waits for its answer still belongs to the
@@ -559,8 +693,8 @@ printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
 sleep 0.2"#,
         );
         let child = spawn(&bin, &dir, &[], &[]).unwrap();
-        let turn = prompt(&child, "s", "do it").unwrap();
+        let turn = prompt(&child, "s", content("do it", None), |_| None).unwrap();
         assert_eq!(turn.messages, vec![("m1".to_owned(), "before the ask".to_owned())]);
-        child.shutdown();
+        drop(child);
     }
 }

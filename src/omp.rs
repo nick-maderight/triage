@@ -1,7 +1,7 @@
 //! omp harness knowledge: title states, transcript reading, dialog parsing.
 //! Owner: tmux worker. Pure functions over strings and files, unit tested.
 
-use crate::tmux;
+use crate::{dsh, tmux};
 use scraper::{ElementRef, Html, Node, Selector};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -1343,18 +1343,26 @@ const SCREEN_LINES: usize = 400;
 /// its output. Transcripts grow to hundreds of MB and Peek polls every two seconds, which is
 /// why only the tail of the file is read.
 pub fn session_screen(transcript: &Path) -> io::Result<String> {
-    let mut file = File::open(transcript)?;
-    let len = file.metadata()?.len();
+    if dsh::is_log(transcript) {
+        let mut reader = dsh::Reader::default();
+        return screen_at_end(io::Cursor::new(dsh::text(transcript)?), |event| reader.entry(&event));
+    }
+    screen_at_end(File::open(transcript)?, Some)
+}
+
+/// The screen of the last messages in `log`. `entry` reads one line's JSON as an omp entry.
+fn screen_at_end(mut log: impl Read + Seek, mut entry: impl FnMut(Value) -> Option<Value>) -> io::Result<String> {
+    let len = log.seek(SeekFrom::End(0))?;
     let mut span = SCREEN_SPAN;
     loop {
         let start = len.saturating_sub(span);
-        file.seek(SeekFrom::Start(start))?;
+        log.seek(SeekFrom::Start(start))?;
         let mut tail = Vec::new();
-        (&file).take(len - start).read_to_end(&mut tail)?;
+        log.by_ref().take(len - start).read_to_end(&mut tail)?;
         // A tail can start inside a line, which then does not parse and drops out.
         let entries: Vec<Value> = tail
             .split(|byte| *byte == b'\n')
-            .filter_map(|line| serde_json::from_slice(line).ok())
+            .filter_map(|line| entry(serde_json::from_slice(line).ok()?))
             .collect();
         let messages: Vec<&Value> = entries.iter().filter_map(message).collect();
         if start == 0 || messages.len() >= 20 || span >= SCREEN_SPAN_MAX {
@@ -2336,7 +2344,18 @@ pub fn open_todos(transcript: &Path) -> io::Result<Vec<String>> {
     Ok(open)
 }
 
+/// Hand each entry of a transcript to `visit` until it returns false. A dsh log reads as omp entries.
 pub(crate) fn scan_jsonl(path: &Path, mut visit: impl FnMut(Value) -> bool) -> io::Result<()> {
+    if dsh::is_log(path) {
+        let mut reader = dsh::Reader::default();
+        for line in dsh::text(path)?.split(|byte| *byte == b'\n') {
+            let entry = serde_json::from_slice::<Value>(line).ok().and_then(|event| reader.entry(&event));
+            if entry.is_some_and(|entry| !visit(entry)) {
+                break;
+            }
+        }
+        return Ok(());
+    }
     let reader = BufReader::new(File::open(path)?);
     for line in reader.lines() {
         let line = line?;
