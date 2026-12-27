@@ -1448,6 +1448,8 @@ const S = {
         return el('div', 'pair', h('label', { id: `${id}-label`, for: id }, label), field);
       };
     planExecutorLabels(engine);
+    // The Default row names the engine's own model once its catalog is here.
+    if (!PICKERS['plan-executor'].data) void loadModels();
     // An omp Plan Review slider lists roles only, so its role keeps its own thinking level.
     return el(
       'div',
