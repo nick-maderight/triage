@@ -31,9 +31,6 @@ const FOLLOWUP_PREFIX: &str = "followup:";
 /// The line a planner's finished plan ends with. Dsh maps an aborted turn to `end_turn`, and the
 /// marker is the only proof a plan finished.
 pub const PLAN_MARKER: &str = "TRIAGE_PLAN_READY";
-/// What every planning prompt asks for. The executor gets the brief beside the plan, and a card
-/// shows the plan's heading as its title.
-const PLAN_RULES: &str = "Do not change any file or run any command that edits state. Reply with the complete plan as assistant text. Open it with a heading that names the change. Leave out the brief and its report format, because the session that carries out the plan gets both. End the reply with the line TRIAGE_PLAN_READY on its own line.";
 
 /// Which phase a dsh child serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -903,11 +900,20 @@ fn goal_resume_prompt(brief: &Path) -> String {
     )
 }
 
+/// What every planning prompt asks for. The executor gets the brief beside the plan, and a card
+/// shows the plan's heading as its title.
+fn plan_rules() -> String {
+    format!(
+        "Do not change any file or run any command that edits state. Reply with the complete plan as assistant text. Open it with a heading that names the change. Leave out the brief and its report format, because the session that carries out the plan gets both. End the reply with the line {PLAN_MARKER} on its own line."
+    )
+}
+
 /// The prompt a resumed planner gets. It still only reads, and its plan still ends with the marker.
 fn planner_resume_prompt(brief: &Path) -> String {
     format!(
-        "{RESTART_NOTE} Keep planning the brief at {}. {PLAN_RULES}",
-        brief.display()
+        "{RESTART_NOTE} Keep planning the brief at {}. {}",
+        brief.display(),
+        plan_rules()
     )
 }
 
@@ -923,7 +929,8 @@ fn executor_resume_prompt(brief: &Path) -> String {
 /// the plan must end with.
 fn planner_prompt(brief: &Path) -> Result<String, String> {
     Ok(format!(
-        "Plan this task. {PLAN_RULES}\n\n{}",
+        "Plan this task. {}\n\n{}",
+        plan_rules(),
         brief_text(brief)?
     ))
 }
@@ -934,7 +941,8 @@ const UNPLANNED: &str = "Stopped because the planner's reply does not end with a
 /// The prompt that sends a planner back to its plan with the user's words.
 fn refine_prompt(words: &str) -> String {
     format!(
-        "{words}\n\nThe plan is not approved yet. Answer any question first, then revise the plan where these words call for it. {PLAN_RULES}"
+        "{words}\n\nThe plan is not approved yet. Answer any question first, then revise the plan where these words call for it. {}",
+        plan_rules()
     )
 }
 
