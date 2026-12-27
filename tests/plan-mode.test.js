@@ -443,9 +443,8 @@ test('finding options open the session sheet and answer with its choices', async
         return true;
       },
     });
-  const dshRoutes = app.slice(app.indexOf('  const DSH_MODES'), app.indexOf('  // What a session is asked'));
   vm.runInContext(
-    `${dshRoutes}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('shownSheetMode')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('refreshEfforts')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
+    `${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('shownSheetMode')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('refreshEfforts')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
     context,
   );
   context.pick(card, 0);
@@ -850,28 +849,4 @@ test('a dsh catalog labels and levels follow the mode the sheet shows', () => {
   context.refreshEfforts('compose');
   assert.deepEqual(values('compose-executor-effort'), ['low', 'max']);
   assert.equal(pickers['compose-executor-effort'].fallback, 'dsh default');
-});
-
-test('a dsh sheet offers Goal and Plan into and keeps a picked Plan into', () => {
-  const engine = { value: 'dsh' },
-    modeButtons = ['goal', 'plan', 'plan-into'].map((value) => ({ dataset: { value }, hidden: false })),
-    context = vm.createContext({
-      $: (selector) =>
-        ({
-          '#compose-engine': engine,
-          '#compose-mode': { children: modeButtons },
-          '#compose-cwd-pair': {},
-          '#compose-session-pair': {},
-        })[selector] || null,
-      PICKERS: { 'compose-engine': { fallback: 'ompsdk' }, 'compose-model': { data: { default_mode: 'goal' } } },
-    });
-  vm.runInContext(
-    `${app.slice(app.indexOf('  const DSH_MODES'), app.indexOf('  // What a session is asked'))}\n${functionSource('sheetMode')}\n${functionSource('showSheetTarget')}\nObject.assign(globalThis, { sheetMode, showSheetTarget });`,
-    context,
-  );
-  context.showSheetTarget(null, 'dsh');
-  assert.deepEqual(modeButtons.filter((b) => !b.hidden).map((b) => b.dataset.value), ['goal', 'plan-into']);
-  assert.equal(context.sheetMode('plan-into'), 'plan-into');
-  assert.equal(context.sheetMode('plan'), 'plan-into', 'a standalone plan maps to plan into, the dsh default');
-  assert.equal(context.sheetMode(null), 'plan-into');
 });

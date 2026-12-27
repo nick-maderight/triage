@@ -1681,8 +1681,7 @@
       await waitFor(() => document.querySelector('#working')?.open && document.querySelectorAll('#working-list li').length === 30, 'the In flight sheet lists 30 sessions');
       assert(document.querySelector('#working-count').textContent === '30', 'the bar count reads 30');
       const rows = [...document.querySelectorAll('#working-list li')];
-      assert(rows[1].querySelector('button') === null, 'the dsh row has no Peek button');
-      assert(rows[0].querySelector('button')?.textContent === 'Peek', 'the pane row has Peek');
+      for (const row of rows.slice(0, 2)) assert(row.querySelector('button')?.textContent === 'Peek', 'every session row has Peek');
       const sheet = document.querySelector('#working');
       assert(sheet.scrollWidth <= sheet.clientWidth, 'the sheet does not scroll sideways');
       assert(document.documentElement.scrollWidth <= innerWidth, 'the page does not scroll sideways');

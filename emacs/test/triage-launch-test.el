@@ -157,7 +157,7 @@
       (should (string-match-p "^x  Exec model" (buffer-string))))))
 
 (ert-deftest triage-launch-test-dsh-sheet-offers-its-model-and-effort-rows ()
-  "A dsh sheet offers Model and Thinking in both modes.
+  "A dsh sheet offers Model and Thinking in every mode.
 Plan into also offers the execution rows.  In Goal, the Model and Thinking
 Defaults name the execution row and high."
   (with-temp-buffer
@@ -673,7 +673,7 @@ Defaults name the execution row and high."
     (should (equal (triage-launch--executor-default) "Default (omp smol role)"))))
 
 (ert-deftest triage-launch-test-a-pane-card-dispatches-on-the-last-pick ()
-  "A tmux card opens on the engine last picked, not on omp, and an ompsdk card on ompsdk."
+  "A tmux card opens on the engine last picked, and a session card on its own."
   (let ((buffer (get-buffer-create triage-launch--dispatch-buffer))
         (triage-launch--last-dispatch-engine nil))
     (unwind-protect
@@ -686,12 +686,14 @@ Defaults name the execution row and high."
           (with-current-buffer buffer
             (should-not triage-launch--engine)
             (should (equal (triage-launch--effective-mode) "plan-into")))
-          (triage-launch-dispatch
-           '((id . "session") (kind . info) (title . "Session") (engine . "ompsdk")
-             (source (uri . "ompsdk://session/abc")))
-           nil "act")
-          (with-current-buffer buffer
-            (should (equal triage-launch--engine "ompsdk"))))
+          (dolist (engine '("ompsdk" "dsh"))
+            (triage-launch-dispatch
+             `((id . "session") (kind . info) (title . "Session") (engine . ,engine)
+               (source (uri . ,(concat engine "://session/abc"))))
+             "plan" "act")
+            (with-current-buffer buffer
+              (should (equal triage-launch--engine engine))
+              (should (equal (triage-launch--effective-mode) "plan")))))
       (when (buffer-live-p buffer)
         (kill-buffer buffer)))))
 

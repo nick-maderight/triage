@@ -293,9 +293,18 @@ test('the primary and the other dock buttons wrap as one row', () => {
   }
 });
 
-test('an ompsdk card offers Peek and not Jump, and a dsh card neither', () => {
-  const card = (engine) => ({ id: `done:${engine}:sid-1:e1`, kind: 'info', engine, source: { uri: `${engine}://session/sid-1` }, body: 'Done.' });
-  assert.deepEqual(press(card('ompsdk'), 'v'), ['peek done:ompsdk:sid-1:e1']);
-  assert.deepEqual(press(card('ompsdk'), 'J'), []);
-  assert.deepEqual(press(card('dsh'), 'v'), []);
+test('an ompsdk and a dsh card offer the same actions on their session, but no Jump', () => {
+  for (const engine of ['ompsdk', 'dsh']) {
+    const id = `done:${engine}:sid-1:e1`,
+      card = { id, kind: 'info', engine, source: { uri: `${engine}://session/sid-1` }, body: 'Done.', report_due: true };
+    for (const [key, action] of [['v', 'peek'], ['O', 'cli'], ['C', 'close'], ['r', 'report']])
+      assert.deepEqual(press(card, key), [`${action} ${id}`]);
+    assert.deepEqual(press(card, 'J'), []);
+  }
+});
+
+test('a dsh card offers Context by its session address, as its history row does', () => {
+  const source = { uri: 'dsh://session/sid-1' };
+  assert.deepEqual(press({ id: 'done', kind: 'info', engine: 'dsh', source }, 't'), ['context done']);
+  assert.deepEqual(press({ id: 'handled', kind: 'info', source, refs: [] }, 't'), ['context handled']);
 });

@@ -176,13 +176,13 @@ const S = {
     ompsdkOf = (c) => (c.engine === 'ompsdk' && c.source?.uri?.startsWith(ompsdkUri) ? c.source.uri.slice(ompsdkUri.length) : null),
     dshOf = (c) => (c.engine === 'dsh' && c.source?.uri?.startsWith(dshUri) ? c.source.uri.slice(dshUri.length) : null),
     paneOf = (c) => c.source?.pane || (ompsdkOf(c) ? `ompsdk:${ompsdkOf(c)}` : dshOf(c) ? `dsh:${dshOf(c)}` : null),
-    // Neither session kind has a tmux pane to jump to. Peek shows an ompsdk transcript instead.
-    peekable = (c) => (dshOf(c) ? null : paneOf(c)),
+    // Neither session kind has a tmux pane to jump to. Peek shows its transcript instead.
     shownPane = (c) => (ompsdkOf(c) || dshOf(c) ? null : paneOf(c)),
     paneApi = (pane) => `/v1/panes/${enc(pane)}`,
     restorable = (c) => c.kind === 'info' && /^(exited|reload:exited):/.test(c.id),
-    // A card names an omp session when one of its refs is that session's transcript.
-    recappable = (c) => (c.refs || []).some((ref) => /_[0-9a-f-]{36}\.jsonl$/.test(ref)),
+    // A card names an omp session when one of its refs is that session's transcript. The daemon
+    // finds a dsh transcript by the session's address, which a history row keeps too.
+    recappable = (c) => c.source?.uri?.startsWith(dshUri) || (c.refs || []).some((ref) => /_[0-9a-f-]{36}\.jsonl$/.test(ref)),
     // The step a report left open, named by its `Recommended action:` line.
     hasStep = (c) => c.kind === 'info' && Boolean(c.star?.action),
     // A plan card shows its execution fields beside its options, never on a question step.
@@ -193,9 +193,6 @@ const S = {
     plan: 'Read-only planning. The plan arrives here for review before anything runs.',
     'plan-into': 'Plans read-only, then runs the plan without review.',
   };
-  // dsh runs two modes. Goal runs the executor. Plan into runs a planner then an executor.
-  // A standalone Plan has no form on either.
-  const DSH_MODES = ['goal', 'plan-into'];
   // What a session is asked to do. The daemon keeps each task's direction text. The sheet
   // shows its help line, and the result message names the launch by its verb.
   const TASKS = {
@@ -268,7 +265,7 @@ const S = {
       offered: restorable,
       run: (c) => act(c, 'restore', {}, 'restore'),
     },
-    cli: { key: 'O', label: 'Open in CLI', offered: (c) => ompsdkOf(c), run: (c) => act(c, 'cli', {}, 'cli') },
+    cli: { key: 'O', label: 'Open in CLI', offered: (c) => ompsdkOf(c) || dshOf(c), run: (c) => act(c, 'cli', {}, 'cli') },
     ack: {
       key: 'a',
       label: 'Acknowledge',
@@ -290,7 +287,7 @@ const S = {
     peek: {
       key: 'v',
       label: 'Peek',
-      offered: peekable,
+      offered: paneOf,
       help: 'Shows the pane, where this prompt takes its answer.',
       run: (c) => openPeek(c),
     },
@@ -1961,7 +1958,7 @@ const S = {
   function workingItem(s) {
     const name = sourceName(s),
       row = { engine: String(s.uri).split(':')[0], source: s },
-      pane = peekable(row);
+      pane = paneOf(row);
     return el(
       'li',
       'history-item',
@@ -2452,7 +2449,7 @@ const S = {
     $('#peek-target').textContent = c.source?.target || c.source?.label || pane;
     // A transcript has no screen size, which leaves Fit nothing to fit.
     const modeButton = $('#peek-mode');
-    if (modeButton) modeButton.hidden = pane.startsWith('ompsdk:');
+    if (modeButton) modeButton.hidden = !shownPane(c);
     $('#peek-fit-hint').hidden = true;
     updatePeekModeButton();
     setPeekState('connecting');
@@ -3032,9 +3029,6 @@ const S = {
   }
 
   function sheetMode(mode) {
-    const engine = $('#compose-engine').value || PICKERS['compose-engine'].fallback;
-    // dsh runs goal and plan into, and an unpicked or unsupported mode becomes plan into.
-    if (engine === 'dsh') return mode === 'goal' ? 'goal' : 'plan-into';
     return mode || PICKERS['compose-model'].data?.default_mode || 'plan-into';
   }
 
@@ -3178,12 +3172,8 @@ const S = {
   }
   // A card supplies its own directory and tmux session, and ompsdk and dsh run no tmux session.
   function showSheetTarget(c, engine) {
-    const dsh = engine === 'dsh';
     $('#compose-cwd-pair').hidden = Boolean(c);
-    $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk' || dsh;
-    // dsh runs goal and plan into.
-    for (const b of $('#compose-mode').children)
-      b.hidden = dsh && !DSH_MODES.includes(b.dataset.value);
+    $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk' || engine === 'dsh';
   }
   // The tasks the sheet offers. A finding's answers already decide, question by question, what to
   // investigate. Its sheet drops Investigate.

@@ -196,17 +196,12 @@ An ompsdk card names its pane as ompsdk:ID and a dsh card as dsh:ID."
       (let ((id (or (triage-card-ompsdk-id card) (triage-card-dsh-id card))))
         (and id (concat (if (triage-card-dsh-id card) "dsh:" "ompsdk:") id)))))
 
-(defun triage-card-peek-pane (card)
-  "Return the pane of CARD that Peek can show, or nil.
-A dsh session has no screen."
-  (and (not (triage-card-dsh-id card))
-       (triage-card-pane card)))
-
 (defun triage-card-shown-pane (card)
   "Return the pane of CARD that Jump can show, or nil.
 An ompsdk or dsh session runs inside the daemon, so it has no pane to jump to."
   (and (not (or (triage-card-ompsdk-id card) (triage-card-dsh-id card)))
        (triage-card-pane card)))
+
 (defun triage-card-record-only-p (card)
   "Return non-nil when CARD is a record-only finding."
   (and (equal (alist-get 'kind card) "finding")
@@ -256,10 +251,14 @@ a buffer.  The web inbox has no draft editor, so this has no app.js twin."
          t)))
 
 (defun triage-card-recappable-p (card)
-  "Return non-nil when CARD names the transcript of an omp session."
-  (seq-some (lambda (ref)
-              (string-match-p "_[0-9a-f-]\\{36\\}\\.jsonl\\'" ref))
-            (alist-get 'refs card)))
+  "Return non-nil when CARD names a session whose transcript the daemon finds.
+An omp card names the transcript in a ref.  A dsh card names its session in the
+source address, which a history row keeps too."
+  (or (string-prefix-p triage-card--dsh-uri-prefix
+                       (or (alist-get 'uri (alist-get 'source card)) ""))
+      (seq-some (lambda (ref)
+                  (string-match-p "_[0-9a-f-]\\{36\\}\\.jsonl\\'" ref))
+                (alist-get 'refs card))))
 
 (defun triage-card-has-step-p (card)
   "Return non-nil when CARD is an info card with a next step to plan."
@@ -640,7 +639,8 @@ Port of quickOf in ui/app.js."
          :offered (lambda (card _step) (triage-card-restorable-p card))
          :command 'triage-inbox-restore)
    (list 'cli :key "O" :label "Open in CLI"
-         :offered (lambda (card _step) (triage-card-ompsdk-id card))
+         :offered (lambda (card _step)
+                    (or (triage-card-ompsdk-id card) (triage-card-dsh-id card)))
          :command 'triage-inbox-open-cli)
   (list 'ack :key "a" :label "Acknowledge"
         :help "Acknowledges the card and files it in History."
@@ -662,7 +662,7 @@ Port of quickOf in ui/app.js."
         :command 'triage-inbox-later)
    (list 'peek :key "v" :label "Peek"
          :help "Shows the pane, where this prompt takes its answer."
-         :offered (lambda (card _step) (triage-card-peek-pane card))
+         :offered (lambda (card _step) (triage-card-pane card))
          :command 'triage-inbox-peek)
    (list 'jump :key "J"
          :label "Jump"
