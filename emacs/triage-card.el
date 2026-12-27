@@ -251,7 +251,7 @@ a buffer.  The web inbox has no draft editor, so this has no app.js twin."
          t)))
 
 (defun triage-card-recappable-p (card)
-  "Return non-nil when CARD names a session whose transcript the daemon finds.
+  "Return non-nil when CARD names a session with a transcript.
 An omp card names the transcript in a ref.  A dsh card names its session in the
 source address, which a history row keeps too."
   (or (string-prefix-p triage-card--dsh-uri-prefix
