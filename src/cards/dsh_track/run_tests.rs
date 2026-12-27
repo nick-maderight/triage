@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::cards::{Engine, Start};
-use std::os::unix::fs::PermissionsExt;
 
 const PLAN: &str = "Step one.\nStep two.\nTRIAGE_PLAN_READY";
 const REPORT: &str = "ENVOY_STATUS: complete\nR: All done.\nRecommended action: none";
