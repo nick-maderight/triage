@@ -260,8 +260,8 @@ kbd {
   font-size: 13px;
   white-space: nowrap;
 }
-/* The longest status name needs this room while a filter is set. */
-.bar:has(#status-filter:not([data-default], [hidden])) .workspace-name {
+/* The status filter needs this room while it names a status or shares the bar with Close finished. */
+.bar:has(#status-filter:not([data-default], [hidden]), #close-finished:not([hidden])) .workspace-name {
   display: none;
 }
 .counts {
