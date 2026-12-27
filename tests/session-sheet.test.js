@@ -180,6 +180,7 @@ function sheet(cards, daemon = 'omp', touch = false) {
 
 const report = { id: 'report', kind: 'info', title: 'Report', source: { pane: '%5' }, star: { action: 'Add both as read collaborators.' } },
   ompsdkReport = { id: 'ompsdk-report', kind: 'info', title: 'ompsdk report', engine: 'ompsdk', source: { uri: 'ompsdk://session/abc' } },
+  dshReport = { id: 'dsh-report', kind: 'info', title: 'dsh report', engine: 'dsh', source: { uri: 'dsh://session/abc' } },
   finding = { id: 'finding', kind: 'finding', title: 'Finding', source: { uri: 'urn:rule' }, options: [{ label: 'Fix it' }] };
 
 // A next-step button opens the sheet with the card attached. Start then asks the daemon for a
@@ -298,8 +299,12 @@ test('an unpicked mode is Plan into before a catalog loads', () => {
   assert.equal(ui.mode(), 'plan-into', 'a sheet opened without a mode shows Plan into');
 });
 
-test('the sheet opens on ompsdk for an ompsdk card and on the last pick for every other card', () => {
-  const ui = sheet([ompsdkReport, report, finding]);
+test('the sheet opens on the engine of a session card and on the last pick for every other card', () => {
+  const ui = sheet([ompsdkReport, dshReport, report, finding]);
+  ui.context.openSheet(dshReport, 'plan', 'act');
+  assert.equal(ui.engine(), 'dsh', 'a dsh card continues in dsh');
+  assert.equal(ui.mode(), 'plan', 'dsh runs a reviewed plan');
+  assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
   ui.context.openSheet(ompsdkReport, 'goal', 'investigate');
   assert.equal(ui.engine(), 'ompsdk', 'an ompsdk card continues in ompsdk');
   ui.context.openSheet(report, 'goal', 'investigate');
@@ -307,7 +312,7 @@ test('the sheet opens on ompsdk for an ompsdk card and on the last pick for ever
   ui.context.openSheet(finding, 'goal', 'investigate');
   assert.equal(ui.engine(), '', 'a card without a session keeps Default too');
 
-  // The picker stores the engine the user picks. Every card but an ompsdk one follows it.
+  // The picker stores the engine the user picks. Every card without a session of the daemon follows it.
   ui.state.sheetEngine = 'ompsdk';
   ui.context.openSheet(finding, 'goal', 'investigate');
   assert.equal(ui.engine(), 'ompsdk');

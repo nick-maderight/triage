@@ -200,8 +200,8 @@ TARGET, when non-nil, names the pane in the echo area."
 (defun triage-peek-jump ()
   "Jump to the pane of this peek."
   (interactive)
-  (if (string-prefix-p "ompsdk:" triage-peek--pane)
-      (user-error "An ompsdk session has no pane to jump to")
+  (if (string-match-p "\\`\\(?:ompsdk\\|dsh\\):" triage-peek--pane)
+      (user-error "This session runs in the daemon and has no pane to jump to")
     (triage-peek-jump-pane triage-peek--pane triage-peek--target)))
 
 (defun triage-peek-toggle-fit ()

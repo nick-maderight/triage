@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// Continuation prompts a reply without a status line earns before triage reports it anyway.
-const MAX_CONTINUES: u32 = 5;
+pub(super) const MAX_CONTINUES: u32 = 5;
 /// Polls an ended turn may read as unfinished in its transcript before its session counts as cut.
 /// A turn the daemon still runs is never cut, however long it takes.
 const RUNNING_TICKS: u32 = 30;
@@ -56,7 +56,7 @@ const ACTION_BUDGET: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 9
 const PLAN_APPROVE: &str = "Approve and execute";
 const PLAN_REFINE: &str = "Refine plan";
 /// The prompt that resumes a session cut mid-turn.
-const CUT_PROMPT: &str = "Continue where you stopped.";
+pub(super) const CUT_PROMPT: &str = "Continue where you stopped.";
 
 /// What a session hears once its plan is approved. omp's ACP approval only says that the plan
 /// is approved. A session that carries the planner's turns can read its own plan as the
@@ -65,7 +65,7 @@ const PLAN_HANDOFF: &str = "Triage approved the plan. You carry it out yourself,
 
 /// What a session hears when its report leaves a step open. That step gets one more turn
 /// before Triage shows the card.
-const RECHECK_PROMPT: &str = "Triage held your report back because it leaves a step open. Nick has not seen it. You are the session that carries out this brief, and no other model or session picks the work up.\n\nGo through every `Remaining:` line and the `Recommended action:` line.\n\n- If your brief and instructions allow the step, do it now. An approved plan is such a step. If you have not proposed your plan yet, propose it.\n- If the requested outcome does not need the step, such as an extra check or an improvement, take it off those lines and name it in the summary only.\n- If something outside this session blocks the step, such as an approval Nick owns or access the session lacks, keep the line and say what blocks it. Never work around a blocker.\n- A check that waits on a later event belongs on `Pending verification:`, never on `Remaining:`. When such checks are all that is left, the report is `ENVOY_STATUS: complete`.\n\nThen send the whole final report again, in the same format, starting with the ENVOY_STATUS line.";
+pub(super) const RECHECK_PROMPT: &str = "Triage held your report back because it leaves a step open. Nick has not seen it. You are the session that carries out this brief, and no other model or session picks the work up.\n\nGo through every `Remaining:` line and the `Recommended action:` line.\n\n- If your brief and instructions allow the step, do it now. An approved plan is such a step. If you have not proposed your plan yet, propose it.\n- If the requested outcome does not need the step, such as an extra check or an improvement, take it off those lines and name it in the summary only.\n- If something outside this session blocks the step, such as an approval Nick owns or access the session lacks, keep the line and say what blocks it. Never work around a blocker.\n- A check that waits on a later event belongs on `Pending verification:`, never on `Remaining:`. When such checks are all that is left, the report is `ENVOY_STATUS: complete`.\n\nThen send the whole final report again, in the same format, starting with the ENVOY_STATUS line.";
 /// What the next prompt opens with in a session reopened from a transcript omp had stopped saving.
 const UNSAVED_PROMPT: &str = "This session was reopened from its saved transcript. omp had stopped saving it, and work you did after that may be gone from your memory. Check what is already done before you repeat a step.\n\n";
 
@@ -1238,16 +1238,19 @@ fn settle(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
 fn recheck_due(db: &Db, entry: &Entry, card: &Card) -> bool {
     entry.plan_into.is_some()
         && !entry.rechecked
-        && match card.status {
-            Some(CardStatus::StepOpen) => true,
-            Some(CardStatus::Incomplete) => !card.star.action.is_empty()
-                || card
-                    .body
-                    .as_deref()
-                    .is_some_and(|body| !omp::remaining_items(body).is_empty()),
-            _ => false,
-        }
+        && leaves_step_open(card)
         && !trail(db, &format!("ompsdk:{}", entry.sid), 0).1
+}
+
+/// Whether a report names a step that is still open.
+pub(super) fn leaves_step_open(card: &Card) -> bool {
+    match card.status {
+        Some(CardStatus::StepOpen) => true,
+        Some(CardStatus::Incomplete) => {
+            !card.star.action.is_empty() || card.body.as_deref().is_some_and(|body| !omp::remaining_items(body).is_empty())
+        }
+        _ => false,
+    }
 }
 
 /// Write a turn's card, supersede the session's older info cards, and mark the session for
@@ -1303,7 +1306,7 @@ pub(super) fn approve(
 
 /// The message a Plan into session gets from `message`. A plan nobody reviewed can leave an
 /// item out. The message names the brief that authorized it.
-fn brief_prompt(message: &str, brief: &str) -> String {
+pub(super) fn brief_prompt(message: &str, brief: &str) -> String {
     if brief.is_empty() {
         return message.to_owned();
     }

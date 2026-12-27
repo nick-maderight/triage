@@ -181,25 +181,15 @@ Point on the option rows stays there."
   "Return the cached catalog for ENGINE, or the daemon's when ENGINE is nil."
   (cdr (assoc (or engine triage-launch--daemon-engine) triage-launch--catalogs)))
 
-(defun triage-launch--offered-modes ()
-  "Return the mode rows available for the sheet's engine.
-dsh runs Goal or Plan into."
-  (let ((engine (triage-launch--effective-engine)))
-    (cond ((equal engine "dsh")
-           (seq-filter (lambda (row) (member (car row) '("goal" "plan-into")))
-                       triage-card-modes))
-          (t triage-card-modes))))
-
 (defun triage-launch--effective-mode ()
   "Return the mode shown by the sheet.
 An unpicked mode is the default mode of the sheet engine's catalog.  Before a
 catalog loads it is Plan into."
-  (or (triage-launch--valid triage-launch--mode (triage-launch--offered-modes))
+  (or (triage-launch--valid triage-launch--mode triage-card-modes)
       (let ((default (alist-get 'default_mode
                                 (triage-launch--cached-catalog triage-launch--engine))))
-        (triage-launch--valid default (triage-launch--offered-modes)))
-      (triage-launch--valid "plan-into" (triage-launch--offered-modes))
-      "goal"))
+        (triage-launch--valid default triage-card-modes))
+      "plan-into"))
 
 (defun triage-launch--with-catalog (engine fn)
   "Call FN with the model catalog for ENGINE, loading it asynchronously if needed."
@@ -831,6 +821,7 @@ openDispatch in ui/app.js."
       (unless (derived-mode-p 'triage-launch-mode)
         (triage-launch-mode))
       (let* ((engine (cond ((triage-card-ompsdk-id card) "ompsdk")
+                           ((triage-card-dsh-id card) "dsh")
                            (t triage-launch--last-dispatch-engine)))
              (draft (triage-queue-draft card)))
         (unless (equal triage-launch--engine engine)
@@ -958,7 +949,7 @@ the prompt."
                "Mode"
                (mapcar (lambda (row)
                          (list (cadr row) (car row) (triage-launch--mode-help (car row))))
-                       (triage-launch--offered-modes)))))
+                       triage-card-modes))))
     (triage-launch--set-mode mode)
     (when (eq triage-launch--kind 'compose)
       (setq triage-launch--last-compose-mode mode))

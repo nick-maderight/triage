@@ -1032,7 +1032,7 @@ async fn models_offer_dsh_its_catalog_with_efforts_and_goal_defaults() {
     let directory = TestDir::new("triage-models-dsh");
     std::fs::write(
         directory.0.join("models.patch.json"),
-        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner-ok","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"other":{"models":[{"id":"group/planner-ok","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie":{"models":[{"id":"group/deepseek-v4.1-flash","name":"DeepSeek","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
     )
     .unwrap();
     let daemon_state = state_with(
@@ -1051,13 +1051,13 @@ async fn models_offer_dsh_its_catalog_with_efforts_and_goal_defaults() {
     let row = |selector: &str| {
         json["models"].as_array().unwrap().iter().find(|entry| entry["selector"] == selector).cloned().unwrap()
     };
-    assert_eq!(row("magpie-planner/group/planner-ok")["efforts"], serde_json::json!(["low", "xhigh"]));
-    assert_eq!(row("magpie-execution/group/execution")["name"], "Execution");
+    assert_eq!(row("other/group/planner-ok")["efforts"], serde_json::json!(["low", "xhigh"]));
+    assert_eq!(row(crate::cards::DSH_ROUTE)["name"], "DeepSeek");
     assert_eq!(json["thinking"], serde_json::json!(["high", "low", "xhigh"]));
     assert_eq!(json["default_mode"], "plan-into");
-    assert_eq!(json["default"], "magpie-planner/group/planner-ok");
+    assert_eq!(json["default"], crate::cards::DSH_ROUTE);
     assert_eq!(json["default_thinking"], crate::cards::PLANNER_EFFORT);
-    assert_eq!(json["goal_default"], crate::cards::EXECUTION_ROUTE);
+    assert_eq!(json["goal_default"], crate::cards::DSH_ROUTE);
     assert_eq!(json["goal_default_thinking"], crate::cards::EXECUTION_EFFORT);
     assert_eq!(json["default_executor_thinking"], crate::cards::EXECUTION_EFFORT);
 }
@@ -1067,12 +1067,12 @@ async fn models_take_a_dsh_daemon_flag_only_when_the_catalog_lists_it() {
     let directory = TestDir::new("triage-models-dsh-flags");
     std::fs::write(
         directory.0.join("models.patch.json"),
-        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner-ok","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"other":{"models":[{"id":"group/planner-ok","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie":{"models":[{"id":"group/deepseek-v4.1-flash","name":"DeepSeek","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
     )
     .unwrap();
     let launch = crate::cards::Launch {
         dsh_route_dir: Some(directory.0.clone()),
-        model: Some("magpie-planner/group/planner-ok".to_owned()),
+        model: Some("other/group/planner-ok".to_owned()),
         thinking: Some("low".to_owned()),
         executor: Some("@execution".to_owned()),
         ..crate::cards::Launch::default()
@@ -1084,9 +1084,9 @@ async fn models_take_a_dsh_daemon_flag_only_when_the_catalog_lists_it() {
     .await;
     let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["default"], "magpie-planner/group/planner-ok");
+    assert_eq!(json["default"], "other/group/planner-ok");
     assert_eq!(json["default_thinking"], "low");
-    assert_eq!(json["default_executor"], crate::cards::EXECUTION_ROUTE, "an omp role is not a dsh row");
+    assert_eq!(json["default_executor"], crate::cards::DSH_ROUTE, "an omp role is not a dsh row");
     assert_eq!(json["default_executor_thinking"], "low", "the flag applies to the executor row too, which lists it");
 }
 
@@ -1095,15 +1095,15 @@ async fn models_name_the_most_used_models_the_catalog_still_lists() {
     let directory = TestDir::new("triage-models-top");
     std::fs::write(
         directory.0.join("models.patch.json"),
-        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner-ok","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"other":{"models":[{"id":"group/planner-ok","name":"Planner","reasoningEfforts":{"low":"low","xhigh":"xhigh"}}]},"magpie":{"models":[{"id":"group/deepseek-v4.1-flash","name":"DeepSeek","reasoningEfforts":{"low":"low","high":"high"}}]}}}}]"#,
     )
     .unwrap();
     let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
     let now = crate::events::now_ms();
     for selector in [
-        crate::cards::EXECUTION_ROUTE,
-        crate::cards::EXECUTION_ROUTE,
-        crate::cards::PLANNER_ROUTE,
+        crate::cards::DSH_ROUTE,
+        crate::cards::DSH_ROUTE,
+        "other/group/planner-ok",
         "magpie-gone/group/gone",
     ] {
         db.record_model_use("dsh", selector, now).unwrap();
@@ -1119,7 +1119,7 @@ async fn models_name_the_most_used_models_the_catalog_still_lists() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(
         json["top"],
-        serde_json::json!([crate::cards::EXECUTION_ROUTE, crate::cards::PLANNER_ROUTE]),
+        serde_json::json!([crate::cards::DSH_ROUTE, "other/group/planner-ok"]),
         "use ranks the default like any model, a dropped model has no button and another engine's models stay out"
     );
 }
@@ -1129,26 +1129,26 @@ async fn models_put_the_pinned_models_first_then_the_most_used_up_to_four() {
     let directory = TestDir::new("triage-models-pinned");
     std::fs::write(
         directory.0.join("models.patch.json"),
-        r#"[{"id":"llm-pi-ai","config":{"providers":{"magpie-planner":{"models":[{"id":"group/planner-ok","name":"Planner ok","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/planner-top","name":"Planner top","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/opus","name":"Opus","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/sonnet","name":"Sonnet","reasoningEfforts":{"xhigh":"xhigh"}}]},"magpie-execution":{"models":[{"id":"group/execution","name":"Execution","reasoningEfforts":{"high":"high"}}]}}}}]"#,
+        r#"[{"id":"llm-pi-ai","config":{"providers":{"other":{"models":[{"id":"group/planner-ok","name":"Planner ok","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/planner-top","name":"Planner top","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/opus","name":"Opus","reasoningEfforts":{"xhigh":"xhigh"}},{"id":"group/sonnet","name":"Sonnet","reasoningEfforts":{"xhigh":"xhigh"}}]},"magpie":{"models":[{"id":"group/deepseek-v4.1-flash","name":"DeepSeek","reasoningEfforts":{"high":"high"}}]}}}}]"#,
     )
     .unwrap();
     let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
     let now = crate::events::now_ms();
-    // The execution route ties Opus on count and loses on recency.
+    // The default route ties Opus on count and loses on recency.
     for (selector, at) in [
-        ("magpie-planner/group/sonnet", now),
-        ("magpie-planner/group/sonnet", now),
-        ("magpie-planner/group/planner-top", now),
-        (crate::cards::EXECUTION_ROUTE, now - 1_000),
-        ("magpie-planner/group/opus", now),
+        ("other/group/sonnet", now),
+        ("other/group/sonnet", now),
+        ("other/group/planner-top", now),
+        (crate::cards::DSH_ROUTE, now - 1_000),
+        ("other/group/opus", now),
     ] {
         db.record_model_use("dsh", selector, at).unwrap();
     }
     let launch = crate::cards::Launch { dsh_route_dir: Some(directory.0.clone()), ..crate::cards::Launch::default() };
     let state = Arc::new(AppState {
         pinned_models: vec![
-            "magpie-planner/group/planner-top".to_owned(),
-            crate::cards::PLANNER_ROUTE.to_owned(),
+            "other/group/planner-top".to_owned(),
+            "other/group/planner-ok".to_owned(),
             "magpie/group/planner-top".to_owned(),
         ],
         ..Arc::into_inner(state_with(db, launch)).unwrap()
@@ -1163,10 +1163,10 @@ async fn models_put_the_pinned_models_first_then_the_most_used_up_to_four() {
     assert_eq!(
         json["top"],
         serde_json::json!([
-            "magpie-planner/group/planner-top",
-            crate::cards::PLANNER_ROUTE,
-            "magpie-planner/group/sonnet",
-            "magpie-planner/group/opus",
+            "other/group/planner-top",
+            "other/group/planner-ok",
+            "other/group/sonnet",
+            "other/group/opus",
         ]),
         "pins this catalog lists lead in flag order, the default included, then use fills to four"
     );
@@ -1176,7 +1176,7 @@ async fn models_put_the_pinned_models_first_then_the_most_used_up_to_four() {
 async fn omp_models_leave_out_a_dsh_daemon_executor() {
     let launch = crate::cards::Launch {
         engine: crate::cards::Engine::Dsh,
-        executor: Some(crate::cards::EXECUTION_ROUTE.to_owned()),
+        executor: Some(crate::cards::DSH_ROUTE.to_owned()),
         ..crate::cards::Launch::default()
     };
     let response = super::models(
@@ -2028,7 +2028,7 @@ async fn context_route_answers_404_and_422_before_any_recap_runs() {
     let path = context_path(&card.id);
     let no_session = http_request(address, "POST", &path, "").await;
     assert_eq!(no_session.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(no_session.body["error"], "this card names no omp session");
+    assert_eq!(no_session.body["error"], "this card names no session with a transcript");
     server.abort();
 }
 
@@ -4668,7 +4668,7 @@ async fn new_session_refuses_a_bad_mode_before_it_waits_for_the_launch() {
 
 
 #[tokio::test]
-async fn cli_route_refuses_cards_without_an_ompsdk_session() {
+async fn cli_route_refuses_cards_without_a_session_of_the_daemon() {
     let db = Db::open(Path::new(":memory:")).unwrap();
     let mut omp = card_from_event(&event(
         crate::events::T_INFO,
@@ -4682,7 +4682,7 @@ async fn cli_route_refuses_cards_without_an_ompsdk_session() {
     let (address, server) = start_http_server(state.clone()).await;
     let plain = http_request(address, "POST", &format!("/v1/cards/{}/cli", omp.id), "{}").await;
     assert_eq!(plain.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(plain.body["error"], "card has no ompsdk session");
+    assert_eq!(plain.body["error"], "card has no ompsdk or dsh session");
     server.abort();
 }
 

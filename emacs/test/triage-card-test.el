@@ -138,18 +138,18 @@
                  (source . ((uri . "u") (label . "L") (pane . "%5"))))
                'request 0)))
 
-(ert-deftest triage-card-test-ompsdk-session-id ()
-  "An ompsdk card offers Close, Request report, Open in CLI and Peek, not Jump."
-  (let ((card '((id . "a1") (kind . "info") (title . "Plain") (engine . "ompsdk")
-                (source . ((uri . "ompsdk://session/abc"))))))
-    (should (equal (triage-card-ompsdk-id card) "abc"))
-    (should (equal (triage-card-pane card) "ompsdk:abc"))
-    (should (equal (triage-card-peek-pane card) "ompsdk:abc"))
-    (should (triage-card-offers-p card 'cli 0))
-    (should (triage-card-offers-p card 'close 0))
-    (should (triage-card-offers-p (cons '(report_due . t) card) 'request 0))
-    (should (triage-card-offers-p card 'peek 0))
-    (should-not (triage-card-offers-p card 'jump 0)))
+(ert-deftest triage-card-test-session-id ()
+  "Ompsdk and dsh cards offer the same session actions, but no Jump.
+Only a dsh card offers Context by its session address."
+  (dolist (engine '("ompsdk" "dsh"))
+    (let ((card `((id . "a1") (kind . "info") (title . "Plain") (engine . ,engine)
+                  (source . ((uri . ,(concat engine "://session/abc")))))))
+      (should (equal (triage-card-pane card) (concat engine ":abc")))
+      (dolist (action '(cli close peek))
+        (should (triage-card-offers-p card action 0)))
+      (should (triage-card-offers-p (cons '(report_due . t) card) 'request 0))
+      (should-not (triage-card-offers-p card 'jump 0))
+      (should (eq (and (triage-card-offers-p card 'context 0) t) (equal engine "dsh")))))
   (should-not (triage-card-ompsdk-id
                '((id . "a2") (kind . "info") (engine . "omp")
                  (source . ((uri . "ompsdk://session/abc")))))))

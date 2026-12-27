@@ -49,10 +49,9 @@ function harness() {
     showDialog: (d) => opened.push(d),
     openPeek: (row) => peeks.push(row),
     document: { hidden: false, activeElement: null, getElementById: () => null },
-    peekable: (row) => (row.source.pane ? row.source.pane : null),
     clock: () => '',
   });
-  vm.runInContext(`${helpers}\n${methods}\nObject.assign(globalThis, { loadWorking, showWorking, workingItem, openWorking, emptyView });`, context);
+  vm.runInContext(`${helpers}\n${methods}\nObject.assign(globalThis, { loadWorking, showWorking, workingItem, openWorking, emptyView, paneOf });`, context);
   return { context, count, button, list, dialog, opened, peeks };
 }
 
@@ -67,10 +66,10 @@ test('the bar count and the sheet rows follow the daemon answer', () => {
   assert.match(shown[1], /^A/);
 });
 
-test('a dsh session row has no Peek button', () => {
-  const { context } = harness();
-  const row = context.workingItem(dsh);
-  assert.equal(all(row, (part) => part.tag === 'button').length, 0);
+test('Peek on a dsh session row opens that session', () => {
+  const { context, peeks } = harness();
+  all(context.workingItem(dsh), (part) => part.tag === 'button')[0].props.onclick();
+  assert.equal(context.paneOf(peeks[0]), 'dsh:a');
 });
 
 test('an omp pane row names omp and its target, and Peek opens that pane', () => {

@@ -20,10 +20,12 @@ trap cleanup EXIT INT TERM
 # The pane tracker follows real tmux panes, and an agent finishing a turn on
 # this machine would inject a card into the throwaway db mid-run. A failing
 # tmux stub keeps the smoke server's queue to the events the script posts.
+# The daemon also asks omp for its models, and an omp that outlives the daemon
+# keeps writing to the caller's home.
 STUB_DIR=$RUN_DIR/tmux-stub
 mkdir -p "$STUB_DIR"
-printf '%s\n' '#!/bin/sh' 'exit 1' > "$STUB_DIR/tmux"
-chmod 755 "$STUB_DIR/tmux"
+printf '%s\n' '#!/bin/sh' 'exit 1' | tee "$STUB_DIR/tmux" > "$STUB_DIR/omp"
+chmod 755 "$STUB_DIR/tmux" "$STUB_DIR/omp"
 PATH="$STUB_DIR:$PATH" "$TRIAGE_BIN" serve --db "$DB" --listen "127.0.0.1:$PORT" >/dev/null 2>&1 &
 server_pid=$!
 server_owns_port() {

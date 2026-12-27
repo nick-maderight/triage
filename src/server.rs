@@ -1246,8 +1246,8 @@ async fn models(
         let listed = |selector: Option<&str>, fallback: &'static str| {
             selector.filter(|selector| rows.iter().any(|row| row.selector == *selector)).unwrap_or(fallback).to_owned()
         };
-        let planner = listed(state.launch.model.as_deref(), crate::cards::PLANNER_ROUTE);
-        let executor = listed(state.launch.executor.as_deref(), crate::cards::EXECUTION_ROUTE);
+        let planner = listed(state.launch.model.as_deref(), crate::cards::DSH_ROUTE);
+        let executor = listed(state.launch.executor.as_deref(), crate::cards::DSH_ROUTE);
         // The default level is the daemon's flag or the phase constant, and only when the default row lists it.
         let level_of = |selector: &str, flag: Option<&str>, fallback: &str| {
             let efforts = rows.iter().find(|row| row.selector == selector).map(|row| row.efforts.as_slice()).unwrap_or_default();
@@ -1904,7 +1904,7 @@ async fn context(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> axum::response::Response {
-    context_view(state, id, |path| {
+    context_view(state, id, |_, path| {
         crate::cards::recap::view(&path).ok_or_else(|| "no recap was started".to_owned())
     })
     .await
@@ -1913,9 +1913,10 @@ async fn context(
 async fn context_view(
     state: Arc<AppState>,
     id: String,
-    view: fn(std::path::PathBuf) -> Result<crate::cards::recap::View, String>,
+    view: fn(&crate::db::Db, std::path::PathBuf) -> Result<crate::cards::recap::View, String>,
 ) -> axum::response::Response {
-    let card = match tokio::task::spawn_blocking(move || state.db.card(&id)).await {
+    let db_state = Arc::clone(&state);
+    let card = match tokio::task::spawn_blocking(move || db_state.db.card(&id)).await {
         Ok(Ok(Some((card, _)))) => card,
         Ok(Ok(None)) => return error_response(axum::http::StatusCode::NOT_FOUND, "card not found"),
         Ok(Err(error)) => return internal_error(error),
@@ -1924,10 +1925,10 @@ async fn context_view(
     let Some(path) = crate::cards::recap::transcript(&card) else {
         return error_response(
             axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-            "this card names no omp session",
+            "this card names no session with a transcript",
         );
     };
-    match view(path) {
+    match view(&state.db, path) {
         Ok(view) => axum::Json(view).into_response(),
         Err(error) => error_response(axum::http::StatusCode::NOT_FOUND, error.as_str()),
     }

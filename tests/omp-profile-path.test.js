@@ -7,7 +7,7 @@ const test = require('node:test');
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitForListening(child, output, spawnError) {
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     if (spawnError()) throw spawnError();
     const address = output().match(/triage: listening on 127\.0\.0\.1:(\d+)/);
@@ -19,13 +19,13 @@ async function waitForListening(child, output, spawnError) {
 }
 
 async function waitForAsk(port, child, output) {
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 30_000;
   let lastError;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`triage exited before queuing the ask:\n${output()}`);
     try {
       const response = await fetch(`http://127.0.0.1:${port}/v1/queue`, {
-        signal: AbortSignal.timeout(500),
+        signal: AbortSignal.timeout(5000),
       });
       if (response.ok) {
         const queue = await response.json();

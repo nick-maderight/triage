@@ -1033,7 +1033,7 @@ The sheet starts a fresh session for the card."
   (triage-inbox--act (triage-inbox--card 'restore) "restore" nil))
 
 (defun triage-inbox-open-cli ()
-  "Open the ompsdk session behind the shown card in a window of its own."
+  "Open the ompsdk or dsh session behind the shown card in a window of its own."
   (interactive)
   (triage-inbox--act (triage-inbox--card 'cli) "cli" nil))
 
