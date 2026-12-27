@@ -188,3 +188,31 @@ test('the plan card Default names the daemon executor, else the omp smol role', 
   context.planExecutorLabels('ompsdk');
   assert.equal(pickers['plan-executor'].fallback, 'omp smol role', 'another engine drops the old catalog');
 });
+
+test('a shown plan card reads its engine catalog before its picker opens', () => {
+  const pickers = { 'plan-executor': { options: [], fallback: '' } },
+    loads = [],
+    context = vm.createContext({
+      PICKERS: pickers,
+      draft: () => ({ executor: '' }),
+      h: () => ({}),
+      el: () => ({}),
+      ident: () => '',
+      setPickerValue() {},
+      bindPicker() {},
+      loadModels: () => loads.push(pickers['plan-executor'].engine),
+    });
+  vm.runInContext(
+    `${functionSource('rowLabel')}\n${functionSource('planExecutorLabels')}\n${functionSource('planExecutorView')}\nglobalThis.planExecutorView = planExecutorView;`,
+    context,
+  );
+  context.planExecutorView({ kind: 'plan', engine: 'dsh' });
+  assert.deepEqual(loads, ['dsh']);
+  pickers['plan-executor'].data = {
+    default_executor: 'magpie/group/deepseek-v4.1-flash',
+    models: [{ selector: 'magpie/group/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' }],
+  };
+  context.planExecutorView({ kind: 'plan', engine: 'dsh' });
+  assert.deepEqual(loads, ['dsh'], 'a loaded catalog is not read again');
+  assert.equal(pickers['plan-executor'].fallback, 'DeepSeek V4.1 Flash');
+});

@@ -90,7 +90,7 @@ pub fn spawn(dsh_bin: &Path, cwd: &Path, patches: &[PathBuf], env: &[(String, St
     for (key, value) in env {
         command.env(key, value);
     }
-    let mut child = command.spawn().map_err(|error| format!("could not start dsh: {error}"))?;
+    let mut child = command.spawn().map_err(|error| format!("could not start dsh in {}: {error}", cwd.display()))?;
     let stdin = child.stdin.take().ok_or_else(|| "dsh has no stdin".to_owned())?;
     let stdout = child.stdout.take().ok_or_else(|| "dsh has no stdout".to_owned())?;
     let stderr = child.stderr.take().ok_or_else(|| "dsh has no stderr".to_owned())?;

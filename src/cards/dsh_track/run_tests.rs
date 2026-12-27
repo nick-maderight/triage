@@ -350,6 +350,7 @@ fn a_refined_plan_goes_back_to_its_planner() {
     assert_eq!(second.source.uri, first.source.uri, "the refinement left its planner");
     assert_eq!(second.body.as_deref(), Some("Only step two."));
     assert!(logged(&dir, "prompts.log")[1].contains("Drop step one."));
+    assert!(logged(&dir, "prompts.log").iter().all(|prompt| prompt.contains(PLAN_MARKER)), "a planner never hears how a finished plan ends");
     assert_eq!(logged(&dir, "modes.log"), ["read-only", "read-only"]);
     assert!(unresolved(&db, |open| open.id == first.id).is_empty(), "the old plan stayed open");
 }
@@ -609,7 +610,8 @@ fn a_run_that_cannot_start_posts_the_error_and_ends_its_record() {
     let posted = unresolved(&opened(&dir), |_| true);
     assert_eq!(posted.len(), 1, "{posted:?}");
     assert_eq!(posted[0].source.uri, "triage://launch");
-    assert!(posted[0].title.starts_with("Stopped with error: could not start dsh"), "{}", posted[0].title);
+    let error = format!("Stopped with error: could not start dsh in {}", dir.display());
+    assert!(posted[0].title.starts_with(&error), "{}", posted[0].title);
 }
 
 #[test]

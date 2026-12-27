@@ -900,11 +900,20 @@ fn goal_resume_prompt(brief: &Path) -> String {
     )
 }
 
+/// What every planning prompt asks for. The executor gets the brief beside the plan, and a card
+/// shows the plan's heading as its title.
+fn plan_rules() -> String {
+    format!(
+        "Do not change any file or run any command that edits state. Reply with the complete plan as assistant text. Open it with a heading that names the change. Leave out the brief and its report format, because the session that carries out the plan gets both. End the reply with the line {PLAN_MARKER} on its own line."
+    )
+}
+
 /// The prompt a resumed planner gets. It still only reads, and its plan still ends with the marker.
 fn planner_resume_prompt(brief: &Path) -> String {
     format!(
-        "{RESTART_NOTE} Keep planning the brief at {}. Do not change any file or run any command that edits state. Reply with the complete plan as assistant text. End the reply with the line {PLAN_MARKER} on its own line.",
-        brief.display()
+        "{RESTART_NOTE} Keep planning the brief at {}. {}",
+        brief.display(),
+        plan_rules()
     )
 }
 
@@ -920,7 +929,8 @@ fn executor_resume_prompt(brief: &Path) -> String {
 /// the plan must end with.
 fn planner_prompt(brief: &Path) -> Result<String, String> {
     Ok(format!(
-        "Plan this task. Do not change any file or run any command that edits state. Reply with the complete plan as assistant text. End the reply with the line {PLAN_MARKER} on its own line.\n\n{}",
+        "Plan this task. {}\n\n{}",
+        plan_rules(),
         brief_text(brief)?
     ))
 }
@@ -931,7 +941,8 @@ const UNPLANNED: &str = "Stopped because the planner's reply does not end with a
 /// The prompt that sends a planner back to its plan with the user's words.
 fn refine_prompt(words: &str) -> String {
     format!(
-        "{words}\n\nThe plan is not approved yet. Do not change any file or run any command that edits state. Answer any question first, then give the complete plan as assistant text, revised where these words call for it. End the reply with the line {PLAN_MARKER} on its own line."
+        "{words}\n\nThe plan is not approved yet. Answer any question first, then revise the plan where these words call for it. {}",
+        plan_rules()
     )
 }
 
