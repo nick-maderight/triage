@@ -42,14 +42,10 @@ fn choice(provider: &str, model: &str, effort: Option<&str>) -> PhaseChoice {
     }
 }
 
-/// One spawn at a time. A fork in one test inherits another's open script, and exec then fails.
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    dsh::TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner())
-}
-
-fn executable(path: &Path, script: &str) {
-    std::fs::write(path, script).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+/// One run at a time. The fake children share session ids, and a session serves one run at a time.
+fn serial() -> MutexGuard<'static, ()> {
+    static RUN: Mutex<()> = Mutex::new(());
+    RUN.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -74,7 +70,7 @@ printf '%s\n' "$cfg" >> '@DIR@/config.log'
 printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"%s","currentValue":"%s"},{"id":"reasoning_effort","currentValue":"high","options":[{"value":"low"},{"value":"high"}]}]}}\n' "$id" "$cfg" "@VALUE@"
 done"#;
     let path = dir.join("fake-dsh");
-    executable(&path, &script.replace("@DIR@", &dir.display().to_string()).replace("@VALUE@", value));
+    dsh::write_script(&path, &script.replace("@DIR@", &dir.display().to_string()).replace("@VALUE@", value));
     dsh::spawn(&path, dir, &[], &[]).unwrap()
 }
 
@@ -188,7 +184,7 @@ esac
 done
 "#;
     let path = dir.join("fake-dsh");
-    executable(&path, &script.replace("@DIR@", &dir.display().to_string()).replace("@OFFERED@", &offered().to_string()));
+    dsh::write_script(&path, &script.replace("@DIR@", &dir.display().to_string()).replace("@OFFERED@", &offered().to_string()));
     path
 }
 
@@ -689,7 +685,7 @@ fn the_cli_window_gives_each_typed_line_its_own_turn() {
     let _serial = serial();
     let dir = scratch("cli");
     let bin = dir.join("dsh bin");
-    executable(&bin, &format!("#!/bin/sh\nprintf '%s: %s\\n' \"$*\" \"$(cat)\" >> '{}/turns.log'\n", dir.display()));
+    dsh::write_script(&bin, &format!("#!/bin/sh\nprintf '%s: %s\\n' \"$*\" \"$(cat)\" >> '{}/turns.log'\n", dir.display()));
     for (running, first) in [(false, None), (true, Some(ompsdk_track::CUT_PROMPT))] {
         let _ = std::fs::remove_file(dir.join("turns.log"));
         let mut shell = std::process::Command::new("sh")
@@ -729,7 +725,7 @@ case "$line" in
 esac
 done"#;
     let path = dir.join("fake-dsh");
-    executable(&path, &script.replace("@CALL@", call).replace("@DIR@", &dir.display().to_string()));
+    dsh::write_script(&path, &script.replace("@CALL@", call).replace("@DIR@", &dir.display().to_string()));
     path
 }
 

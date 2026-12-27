@@ -443,30 +443,30 @@ pub fn prompt(
     Ok(turn)
 }
 
+/// Write an executable script from another process. A script this process held open for writing
+/// would pass that descriptor to a child another test forks, and exec then fails with ETXTBSY.
 #[cfg(all(test, unix))]
-/// Serialize tests that write a script and spawn it. A fork in one test inherits another's open
-/// write descriptor, and exec then fails with ETXTBSY.
-pub(crate) static TEST_SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) fn write_script(path: &Path, script: &str) {
+    let write = r#"cat > "$0" && chmod 755 "$0""#;
+    let mut child = Command::new("sh").args(["-c", write]).arg(path).stdin(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+}
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     // The fake child reads one request line, sends a notification, then answers that request's id.
     fn fake_child(dir: &Path, script: &str) -> PathBuf {
         let path = dir.join("fake-dsh");
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
+        write_script(&path, &format!("#!/bin/sh\n{script}\n"));
         path
     }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("triage-dsh-{name}-{}", std::process::id()));
-        // A stale script from an earlier run may still be executing, and writing over it fails
-        // with ETXTBSY. A fresh directory gives a fresh inode.
+        // A script from an earlier run may still be executing, and writing over it fails.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -474,7 +474,6 @@ mod tests {
 
     #[test]
     fn reply_reaches_its_caller_past_an_interleaved_notification() {
-        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("interleave");
         let bin = fake_child(
             &dir,
@@ -494,7 +493,6 @@ sleep 0.2"#,
 
     #[test]
     fn a_child_that_closes_stdout_fails_the_waiting_call() {
-        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("eof");
         let bin = fake_child(&dir, "read -r line\nexit 0");
         let child = spawn(&bin, &dir, &[], &[]).unwrap();
@@ -505,7 +503,6 @@ sleep 0.2"#,
 
     #[test]
     fn a_child_that_keeps_reporting_outlasts_the_limit() {
-        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("reporting");
         // Eight events a quarter second apart take two seconds, longer than the limit below.
         let bin = fake_child(
@@ -530,7 +527,6 @@ sleep 0.2"#,
 
     #[test]
     fn an_open_question_holds_the_silence_limit() {
-        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("asking");
         let bin = fake_child(
             &dir,
@@ -561,7 +557,6 @@ sleep 0.2"#,
 
     #[test]
     fn a_silent_child_fails_the_call_at_the_limit() {
-        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("silent");
         let bin = fake_child(&dir, "read -r line\nsleep 2");
         let child = spawn(&bin, &dir, &[], &[]).unwrap();
@@ -572,7 +567,6 @@ sleep 0.2"#,
 
     #[test]
     fn an_rpc_error_reply_is_returned_as_an_error() {
-        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("rpc-error");
         let bin = fake_child(
             &dir,
@@ -600,7 +594,6 @@ sleep 0.2"#,
     // its reply. Only the final assistant message is the turn's text.
     #[test]
     fn prompt_collects_final_assistant_text_and_drops_thoughts() {
-        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("prompt");
         let bin = fake_child(
             &dir,
@@ -644,7 +637,6 @@ sleep 0.2"#,
 
     #[test]
     fn a_permission_the_decider_refuses_is_answered_as_a_rejection() {
-        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("permission-refuse");
         let log = dir.join("answers.log");
         let bin = fake_child(&dir, &asks_permission(&log));
@@ -658,7 +650,6 @@ sleep 0.2"#,
 
     #[test]
     fn a_permission_is_granted_only_when_the_decider_chooses_allow_once() {
-        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("permission-allow");
         let log = dir.join("answers.log");
         let bin = fake_child(&dir, &asks_permission(&log));
@@ -680,7 +671,6 @@ sleep 0.2"#,
     // turn. The serve callback must keep it and answer only the request.
     #[test]
     fn a_chunk_served_during_a_permission_wait_stays_in_the_turn() {
-        let _serial = TEST_SPAWN.lock().unwrap_or_else(|poison| poison.into_inner());
         let dir = scratch("permission-chunk");
         let bin = fake_child(
             &dir,
