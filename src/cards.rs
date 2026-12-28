@@ -4284,7 +4284,7 @@ After `R:`, write one `Remaining:` line for each action item still open, then on
 - A step the requested outcome does not need is not an open item, even when only Nick could approve it, such as an extra check that would sign him out. Name it in the summary only.
 - Write `Remaining: none` when no item is open, as every `complete` report does, and `Pending verification: none` when no check waits.
 
-When the work hands back a file for the user to look over before deciding, such as a draft, a batch or a document made for them, write one `Review file:` line for each after those lines, holding only the file's absolute path. Triage shows each one on the card. Leave out source files you changed, and write no `Review file:` line when there is no such file.
+When the work hands back a file for the user to look over before deciding, such as a draft, a batch or a document made for them, write one `Review file:` line for each after those lines, holding only the file's absolute path. Triage shows each one on the card. Leave out source files you changed and every work log, and write no `Review file:` line when there is no such file.
 
 Then write one line that starts `Recommended action:`.
 
