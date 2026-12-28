@@ -2228,14 +2228,14 @@ fn items<'a>(report: &'a str, label: &str) -> Vec<&'a str> {
     items
 }
 
-/// The report without its `Remaining: none` and `Pending verification: none` lines. The status
-/// above a report card's title says whether a step is open. Such a line could only contradict it.
-/// A bare label stays, because the paragraph under it holds the items.
+/// The report without its `Remaining: none`, `Pending verification: none` and `Review file: none`
+/// lines. The status above a report card's title says whether a step is open. Such a line could
+/// only contradict it. A bare label stays, because the paragraph under it holds the items.
 pub fn without_none_items(report: &str) -> String {
     report
         .lines()
         .filter(|line| {
-            [REMAINING_LABEL, VERIFICATION_LABEL].iter().all(|label| {
+            [REMAINING_LABEL, VERIFICATION_LABEL, REVIEW_LABEL].iter().all(|label| {
                 labelled(line, label).is_none_or(|text| text.is_empty() || names_item(text))
             })
         })
@@ -2248,7 +2248,7 @@ pub fn review_files(report: &str) -> Vec<String> {
     report
         .lines()
         .filter_map(|line| labelled(line, REVIEW_LABEL))
-        .filter(|text| !text.is_empty() && !text.eq_ignore_ascii_case("none"))
+        .filter(|text| names_item(text))
         .map(str::to_owned)
         .collect()
 }

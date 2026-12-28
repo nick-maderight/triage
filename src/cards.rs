@@ -2330,7 +2330,8 @@ fn reply_turn(
         && (investigation || action.is_empty());
     let files = omp::review_files(&body);
     // The status above the title says whether a step is open, so `Remaining: none` and
-    // `Pending verification: none` lines in the body could only contradict it.
+    // `Pending verification: none` lines in the body could only contradict it. A
+    // `Review file: none` line names nothing to open.
     let body = omp::without_none_items(&body);
     let open_complete_step = matches!(reported, Some((omp::FinalStatus::Complete, _)))
         && (remaining || (!investigation && !action.is_empty()));
