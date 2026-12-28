@@ -87,10 +87,10 @@ A status without a tone is stored as (LABEL), so its tone is nil.")
           (t "notice"))))
 
 (defconst triage-card-modes
-  '(("goal" "Goal" "The session works on it until it reports done.")
-    ("plan" "Plan" "Read-only planning. The plan arrives here for review before anything runs.")
-    ("plan-into" "Plan into" "Plans read-only, then runs the plan without review."))
-  "Launch sheet modes as (WIRE LABEL HELP) rows, the ways a session starts.")
+  '(("goal" "Goal" "The session works on it until it reports done." ?g)
+    ("plan" "Plan" "Read-only planning. The plan arrives here for review before anything runs." ?P)
+    ("plan-into" "Plan into" "Plans read-only, then runs the plan without review." ?p))
+  "Launch sheet modes as (WIRE LABEL HELP KEY) rows, the ways a session starts.")
 
 (defconst triage-card-tasks
   '(("investigate" "Investigate" "Read-only. The session checks the facts and reports back." "Investigating")
@@ -397,26 +397,32 @@ MS is milliseconds since the epoch.  NOW is a float time."
   (mapcan (lambda (char) (list (downcase char) (upcase char)))
           word))
 
-(defun triage-card-choice-keys (labels)
+(defun triage-card-choice-keys (labels &optional fixed)
   "Return one single key per label in LABELS, mnemonic and unique.
-A label takes the first free candidate its words offer in order, the
+FIXED, when non-nil, is a list parallel to LABELS.  A non-nil key there
+is used as given, while a nil key falls back to the mnemonic choice.  A
+free label takes the first free candidate its words offer in order, the
 first word leading, the way Magit's dispatch menus key their commands.
 Earlier labels keep their key, so every label gets its own.  Digits
 finish the candidates when the letters run out."
   (let ((used ())
-        (keys ()))
+        (keys ())
+        (rest fixed))
     (dolist (label labels (nreverse keys))
-      (let ((candidates
-             (append
-              (mapcan #'triage-card--word-keys
-                      (split-string label "[^[:alnum:]]+" t))
-              (number-sequence ?1 ?9)))
-            (key nil))
-        (while (and candidates (null key))
-          (unless (memq (car candidates) used)
-            (setq key (car candidates)))
-          (setq candidates (cdr candidates)))
-        (unless key
+      (let* ((wanted (pop rest))
+             (key (or wanted
+                      (let ((candidates
+                             (append
+                              (mapcan #'triage-card--word-keys
+                                      (split-string label "[^[:alnum:]]+" t))
+                              (number-sequence ?1 ?9)))
+                            (key nil))
+                        (while (and candidates (null key))
+                          (unless (memq (car candidates) used)
+                            (setq key (car candidates)))
+                          (setq candidates (cdr candidates)))
+                        key))))
+        (when (or (null key) (memq key used))
           (error "No key left for choice %s" label))
         (push key used)
         (push key keys)))))

@@ -1793,13 +1793,14 @@ const S = {
     );
   }
   // Each label takes the first free letter its words offer, lower case before upper, then a
-  // digit. Port of triage-card-choice-keys in emacs/triage-card.el.
-  function choiceKeys(labels) {
+  // digit. `fixed` is a parallel list of keys that win over the label, as in the Emacs launch
+  // sheet. Port of triage-card-choice-keys in emacs/triage-card.el.
+  function choiceKeys(labels, fixed = []) {
     const used = new Set();
-    return labels.map((label) => {
+    return labels.map((label, i) => {
       const letters = label.split(/[^\p{L}\p{N}]+/u).filter(Boolean).flatMap((word) => [...word].flatMap((ch) => [ch.toLowerCase(), ch.toUpperCase()])),
-        key = [...letters, ...'123456789'].find((k) => !used.has(k));
-      if (!key) throw new Error(`No key left for choice ${label}`);
+        key = fixed[i] || [...letters, ...'123456789'].find((k) => !used.has(k));
+      if (!key || used.has(key)) throw new Error(`No key left for choice ${label}`);
       used.add(key);
       return key;
     });
@@ -3161,7 +3162,7 @@ const S = {
   // button prints its key, which shows while the group holds focus.
   function segmentKeys(group) {
     const bs = [...group.children].filter((b) => !b.hidden),
-      keys = choiceKeys(bs.map((b) => b.firstChild.nodeValue.trim()));
+      keys = choiceKeys(bs.map((b) => b.firstChild.nodeValue.trim()), bs.map((b) => b.dataset.key));
     bs.forEach((b, i) => {
       b.querySelector('kbd').textContent = keys[i];
       b.setAttribute('aria-keyshortcuts', keys[i]);

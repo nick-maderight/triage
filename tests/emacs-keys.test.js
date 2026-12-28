@@ -23,12 +23,14 @@ const slice = (start, end) => {
 // The page's three key sources are the action table, the choice mnemonic and the sheet options.
 const table = slice('  const ompsdkUri =', '  const current ='),
   choices = app.match(/^  function choiceKeys\([^\n]*\) \{[\s\S]*?^  \}/m)?.[0],
+  segments = app.match(/^  function segmentKeys\(group\) \{[\s\S]*?^  \}/m)?.[0],
   sheet = slice('  const SHEET_KEYS =', "  $('#compose').addEventListener('keydown'");
 assert.ok(choices, 'app.js defines choiceKeys');
+assert.ok(segments, 'app.js defines segmentKeys');
 
 const context = vm.createContext({});
 vm.runInContext(
-  `${table}\n${choices}\n${sheet}\nObject.assign(globalThis, { ACTIONS, choiceKeys, SHEET_KEYS });`,
+  `${table}\n${choices}\n${segments}\n${sheet}\nObject.assign(globalThis, { ACTIONS, choiceKeys, segmentKeys, SHEET_KEYS });`,
   context,
 );
 
@@ -57,6 +59,58 @@ test('a choice takes the mnemonic key the Emacs client gives it', () => {
   ];
   for (const [labels, keys] of cases)
     assert.equal(context.choiceKeys(labels).join(' '), keys, labels.join(' / '));
+});
+
+test('a fixed key overrides one label mnemonic', () => {
+  assert.equal(context.choiceKeys(['Goal', 'Plan', 'Plan into'], ['g', 'P', 'p']).join(' '), 'g P p');
+  assert.equal(context.choiceKeys(['omp', 'ompsdk', 'dsh'], ['O', 'o', 'd']).join(' '), 'O o d');
+});
+
+test('the mode and engine buttons publish the keys the Emacs client gives them', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'ui', 'index.html'), 'utf8');
+  const button = (id) => {
+    const tag = html.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`))?.[0];
+    assert.ok(tag, `index.html holds ${id}`);
+    return tag;
+  };
+  const keys = (id) => {
+    const key = button(id).match(/data-key="([^"]+)"/)?.[1];
+    assert.ok(key, `${id} names its key`);
+    return key;
+  };
+  assert.deepEqual(
+    ['goal', 'plan', 'plan-into'].map((mode) => keys(`compose-mode-${mode}`)),
+    ['g', 'P', 'p'],
+    'the mode buttons take g, P and p',
+  );
+  assert.deepEqual(
+    ['omp', 'ompsdk', 'dsh'].map((engine) => keys(`compose-engine-${engine}`)),
+    ['O', 'o', 'd'],
+    'the engine buttons take O, o and d',
+  );
+  const fake = (label, key) => {
+    const kbd = { textContent: '' };
+    return {
+      hidden: false,
+      firstChild: { nodeValue: label },
+      dataset: key === undefined ? {} : { key },
+      attrs: {},
+      kbd,
+      querySelector: (selector) => (selector === 'kbd' ? kbd : null),
+      setAttribute(name, value) {
+        this.attrs[name] = value;
+      },
+    };
+  };
+  const bs = [fake('Goal', 'g'), fake('Plan', 'P'), fake('Plan into', 'p')];
+  const keysMap = context.segmentKeys({ children: bs });
+  assert.deepEqual([...keysMap.keys()], ['g', 'P', 'p']);
+  assert.equal(bs[1].kbd.textContent, 'P');
+  assert.equal(bs[1].attrs['aria-keyshortcuts'], 'P');
+  assert.deepEqual(
+    [...context.segmentKeys({ children: [fake('omp', 'O'), fake('ompsdk', 'o'), fake('dsh', 'd')] }).keys()],
+    ['O', 'o', 'd'],
+  );
 });
 
 test('the session sheet takes the option keys of the Emacs launch sheet', () => {
