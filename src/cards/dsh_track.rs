@@ -278,18 +278,27 @@ impl ToolCalls {
 const PERMISSION_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Ask a person about one permission request and return the granted option. Only a fresh card
-/// answer that chooses the one-shot allow grants. A request Triage cannot describe, a card
-/// nobody answers, and a child that exits first all refuse.
-fn ask_permission(db: &Db, permission: &Permission, alive: impl Fn() -> bool) -> Option<String> {
+/// answer that chooses one of the two allow choices grants. The session choice also moves the
+/// session to the human preset so later bash calls run without approval. A request Triage cannot
+/// describe, a card nobody answers, and a child that exits first all refuse.
+fn ask_permission(
+    db: &Db,
+    permission: &Permission,
+    alive: impl Fn() -> bool,
+    allow_bash: impl Fn() -> Result<bool, String>,
+) -> Option<String> {
     if !permission.identifiable() {
         return None;
     }
-    let offered: Vec<&str> = permission
+    let mut offered: Vec<&str> = permission
         .options
         .iter()
         .map(String::as_str)
         .filter(|kind| matches!(*kind, "allow_once" | "reject_once"))
         .collect();
+    if let Some(at) = offered.iter().position(|kind| *kind == "allow_once") {
+        offered.insert(at + 1, "allow_session");
+    }
     let created = now_ms();
     let card = Card {
         id: format!("{PERMISSION_PREFIX}{}:{created}", permission.sid),
@@ -301,13 +310,23 @@ fn ask_permission(db: &Db, permission: &Permission, alive: impl Fn() -> bool) ->
         star: Star::default(),
         options: offered
             .iter()
-            .map(|kind| CardOption {
-                label: if *kind == "allow_once" { "Allow once" } else { "Reject" }.to_owned(),
-                description: Some(permission.scope.clone()),
-                direction: None,
-                needs: None,
-                draft: None,
-                recommended: false,
+            .map(|kind| {
+                let (label, description) = match *kind {
+                    "allow_once" => ("Allow once".to_owned(), Some(permission.scope.clone())),
+                    "allow_session" => (
+                        "Allow bash for this session".to_owned(),
+                        Some("Allow bash in this session without asking again. Important guards still ask.".to_owned()),
+                    ),
+                    _ => ("Reject".to_owned(), Some(permission.scope.clone())),
+                };
+                CardOption {
+                    label,
+                    description,
+                    direction: None,
+                    needs: None,
+                    draft: None,
+                    recommended: false,
+                }
             })
             .collect(),
         allow_other: false,
@@ -334,7 +353,18 @@ fn ask_permission(db: &Db, permission: &Permission, alive: impl Fn() -> bool) ->
             Ok(Some((_, Some(swipe)))) => {
                 let fresh = swipe.at_ms >= created && swipe.action == "done";
                 let chosen = swipe.option.and_then(|index| offered.get(index).copied());
-                return (fresh && permission.grants(chosen)).then(|| "allow_once".to_owned());
+                if !fresh {
+                    return None;
+                }
+                if chosen == Some("allow_session") {
+                    match allow_bash() {
+                        Ok(true) => {}
+                        Ok(false) => eprintln!("triage: dsh: session {} would not take the allow-bash setting", permission.sid),
+                        Err(error) => eprintln!("triage: dsh: allow bash for {}: {error}", permission.sid),
+                    }
+                    return Some("allow_once".to_owned());
+                }
+                return permission.grants(chosen).then(|| "allow_once".to_owned());
             }
             Ok(_) => {}
             Err(_) => return None,
@@ -1145,7 +1175,7 @@ fn serve_turn(open: &Open, db: &Db, cwd: &str, content: Value) -> Result<Turn, S
         }
         calls.observe(event);
         let permission = calls.permission(event)?;
-        ask_permission(db, &permission, || link.alive() && !link.stopped())
+        ask_permission(db, &permission, || link.alive() && !link.stopped(), || link.allow_bash(sid))
     });
     let uri = Session::uri(sid);
     close_waiting(db, |card| card.source.uri == uri, "the session went on");

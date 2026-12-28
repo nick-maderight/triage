@@ -719,9 +719,19 @@ case "$line" in
 *'"method":"session/resume"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[]}}\n' "$id" ;;
 *'"method":"session/prompt"'*)
   @CALL@
+  printf '{"jsonrpc":"2.0","method":"_triage/ready","params":{}}\n'
   printf '{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":"sid-perm","toolCall":{"toolCallId":"t1"},"options":[{"optionId":"allow-once","name":"Allow once","kind":"allow_once"},{"optionId":"reject-once","name":"Reject","kind":"reject_once"}]}}\n'
-  read -r answer
-  printf '%s\n' "$answer" >> '@DIR@/answers.log'
+  while read -r answer; do
+    case "$answer" in
+    *'"_triage/allow_bash"'*)
+      printf '%s\n' "$answer" >> '@DIR@/allow-bash.log'
+      reply=$(printf '%s' "$answer" | sed 's/.*"replyTo":\([0-9]*\).*/\1/')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"allowed":true}}\n' "$reply" ;;
+    *)
+      printf '%s\n' "$answer" >> '@DIR@/answers.log'
+      break ;;
+    esac
+  done
   printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
 esac
 done"#;
@@ -730,34 +740,52 @@ done"#;
     path
 }
 
-// Send a prompt that makes the fake ask, answer its card with `option`, and return what it heard.
-fn permitted(name: &str, announced: bool, option: Option<usize>) -> String {
+// Send a prompt that makes the fake ask, answer its card with `option`, and return the card and
+// what the fake heard.
+fn permitted(name: &str, announced: bool, option: Option<usize>) -> (Card, String, String) {
     let dir = scratch(&format!("permission-{name}"));
     let db = opened(&dir);
     let card = dsh_card(&dir, "sid-perm");
     db.insert_card(&card).unwrap();
     let launch = dsh_launch(&dir, fake_dsh_asking(&dir, announced));
     crate::cards::next_prompt(&db, &card, &launch, "write it").unwrap();
-    if let Some(option) = option {
-        crate::cards::answer(&db, &awaited(&db, waits), &picked(option), &launch, None).unwrap();
-    }
+    let shown = match option {
+        Some(option) => {
+            let shown = awaited(&db, waits);
+            crate::cards::answer(&db, &shown, &picked(option), &launch, None).unwrap();
+            shown
+        }
+        None => card,
+    };
     awaited_report(&db, "sid-perm");
-    logged(&dir, "answers.log").concat()
+    (shown, logged(&dir, "answers.log").concat(), logged(&dir, "allow-bash.log").concat())
 }
 
 #[test]
 fn a_permission_card_answer_grants_only_the_one_shot_allow() {
     let _serial = serial();
-    let answer = permitted("grant", true, Some(0));
+    let (shown, answer, allow_bash) = permitted("grant", true, Some(0));
+    let labels: Vec<&str> = shown.options.iter().map(|option| option.label.as_str()).collect();
+    assert_eq!(labels, ["Allow once", "Allow bash for this session", "Reject"]);
     assert!(answer.contains("allow-once"), "no grant was sent: {answer}");
-    let answer = permitted("reject", true, Some(1));
+    assert!(allow_bash.is_empty(), "a one-shot allow changed the session: {allow_bash}");
+    let (_, answer, _) = permitted("reject", true, Some(2));
     assert!(answer.contains("reject-once"), "no rejection was sent: {answer}");
+}
+
+#[test]
+fn a_permission_card_can_allow_bash_for_the_session() {
+    let _serial = serial();
+    let (_, answer, allow_bash) = permitted("session", true, Some(1));
+    assert!(answer.contains("allow-once"), "the current call was not granted: {answer}");
+    assert!(allow_bash.contains("_triage/allow_bash"), "no session setting was sent: {allow_bash}");
+    assert!(allow_bash.contains("sid-perm"), "the setting named no session: {allow_bash}");
 }
 
 // The turn ends although nobody answers, which it cannot do while a card waits.
 #[test]
 fn a_permission_for_an_unknown_tool_is_refused_without_a_card() {
     let _serial = serial();
-    let answer = permitted("unknown", false, None);
+    let (_, answer, _) = permitted("unknown", false, None);
     assert!(answer.contains("reject-once"), "no rejection was sent: {answer}");
 }

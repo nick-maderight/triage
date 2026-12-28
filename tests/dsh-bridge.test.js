@@ -82,6 +82,20 @@ test('a message to a session with no running turn is handed back', async (t) => 
   assert.deepEqual(sent.slice(-2).map((frame) => frame.result), [{ steered: false }, { steered: false }]);
 });
 
+test('allow bash moves the session to the human preset and reports whether it took', async (t) => {
+  const set = [],
+    { event, sent, hearFrame } = await connected(t, {
+      agents: { roots: () => [{ session: { id: 'main' } }] },
+      permissionPresets: { names: ['human'], set: (session, name) => set.push([session.id, name]) },
+    });
+  event('turn/start', {});
+  hearFrame({ method: '_triage/allow_bash', params: { sessionId: 'main', replyTo: 9 } });
+  assert.deepEqual(set, [['main', 'human']]);
+  assert.deepEqual([sent.at(-1).id, sent.at(-1).result], [9, { allowed: true }]);
+  hearFrame({ method: '_triage/allow_bash', params: { sessionId: 'missing', replyTo: 10 } });
+  assert.deepEqual([sent.at(-1).id, sent.at(-1).result], [10, { allowed: false }]);
+});
+
 test('a stopped turn closes its question', async (t) => {
   const { event, sent, ask } = await connected(t),
     stop = new AbortController();

@@ -22,8 +22,26 @@ export function apply(ctx) {
 		send({ id: replyTo, result: { steered } });
 	};
 
+	// Let bash run without approval for the rest of this session by moving it to dsh's human
+	// preset, which keeps the approval policy asking for the mail and instruction guards.
+	const allowBash = ({ sessionId, replyTo }) => {
+		const agent = ctx.get("agents")?.roots().find((candidate) => String(candidate.session.id) === sessionId);
+		const presets = ctx.get("permissionPresets");
+		let allowed = false;
+		try {
+			if (agent !== undefined && presets !== undefined && presets.names.includes("human")) {
+				presets.set(agent.session, "human");
+				allowed = true;
+			}
+		} catch {
+			allowed = false;
+		}
+		send({ id: replyTo, result: { allowed } });
+	};
+
 	const take = (frame) => {
 		if (frame.method === "_triage/steer") return steer(frame.params);
+		if (frame.method === "_triage/allow_bash") return allowBash(frame.params);
 		const ask = frame.method ? undefined : asks.get(frame.id);
 		if (!ask) return;
 		if (frame.result) ask.resolve(frame.result.answers);
