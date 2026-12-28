@@ -632,7 +632,6 @@ Port of quickOf in ui/app.js."
          :offered (lambda (card _step) (triage-card-has-step-p card))
          :command 'triage-inbox-do-next)
    (list 'close :key "C" :label "Acknowledge & close"
-         :help "Acknowledges the card and closes its session."
          :offered (lambda (card _step) (triage-card-pane card))
          :command 'triage-inbox-close)
    (list 'request :key "r" :label "Request final report"
@@ -649,7 +648,6 @@ Port of quickOf in ui/app.js."
                     (or (triage-card-ompsdk-id card) (triage-card-dsh-id card)))
          :command 'triage-inbox-open-cli)
   (list 'ack :key "a" :label "Acknowledge"
-        :help "Acknowledges the card and files it in History."
         :offered (lambda (card _step) (and (equal (alist-get 'kind card) "info")
                                            (not (triage-card-choice-p card))))
         :command 'triage-inbox-acknowledge)
@@ -667,7 +665,6 @@ Port of quickOf in ui/app.js."
         :offered (lambda (card _step) (not (triage-card-choice-p card)))
         :command 'triage-inbox-later)
    (list 'peek :key "v" :label "Peek"
-         :help "Shows the pane, where this prompt takes its answer."
          :offered (lambda (card _step) (triage-card-pane card))
          :command 'triage-inbox-peek)
    (list 'jump :key "J"

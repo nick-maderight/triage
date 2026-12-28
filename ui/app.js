@@ -249,7 +249,6 @@ const S = {
     close: {
       key: 'C',
       label: 'Acknowledge & close',
-      help: 'Acknowledges the card and closes its session.',
       offered: paneOf,
       run: (c) => act(c, 'close', { note: noteValue(c) }, 'close'),
     },
@@ -269,7 +268,6 @@ const S = {
     ack: {
       key: 'a',
       label: 'Acknowledge',
-      help: 'Acknowledges the card and files it in History.',
       offered: (c) => c.kind === 'info' && !choiceOf(c),
       run: (c) => act(c, 'answer', { option: null, text: null, note: noteValue(c) }, 'ack'),
     },
@@ -288,7 +286,6 @@ const S = {
       key: 'v',
       label: 'Peek',
       offered: paneOf,
-      help: 'Shows the pane, where this prompt takes its answer.',
       run: (c) => openPeek(c),
     },
     jump: { key: 'J', label: 'Jump', offered: shownPane, run: (c) => jump(c) },
@@ -1805,8 +1802,6 @@ const S = {
       return key;
     });
   }
-  // An action's help is a sentence, or a function of the card that returns one.
-  const labelHelp = (help, c) => (typeof help === 'function' ? help(c) : help);
   // The dock draws the card's actions from the table. The lead becomes the primary button. Every
   // other labeled action the card offers follows it. The primary and the rest share .dock-verbs.
   // The text wraps above that row as one piece.
@@ -1841,7 +1836,6 @@ const S = {
       group = Object.keys(ACTIONS).filter((id) => id !== lead && id !== 'quick' && labelOf(c, id)),
       pane = group.filter((id) => id === 'peek' || id === 'jump'),
       quickOffered = offers(c, 'quick') && ACTIONS.quick.run,
-      leadHelp = !quickOffered && lead && ACTIONS[lead].help ? el('p', { class: 'quick-help' }, labelHelp(ACTIONS[lead].help, c)) : null,
       quick = quickOffered
         ? el(
             'div',
@@ -1869,7 +1863,6 @@ const S = {
       'footer',
       'dock',
       quick,
-      leadHelp,
       el(
         'div',
         'dock-verbs',
