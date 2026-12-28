@@ -9113,8 +9113,7 @@ fn launch_directory_expands_home_and_refuses_relative_paths() {
     assert_eq!(workdir("").unwrap(), home);
     assert_eq!(workdir("~").unwrap(), home);
     assert_eq!(workdir("~/").unwrap(), home);
-    assert_eq!(workdir("~/a/b/").unwrap(), format!("{home}/a/b"));
-    assert_eq!(workdir("/abs/x/").unwrap(), "/abs/x");
+    assert_eq!(workdir("/usr/bin/").unwrap(), "/usr/bin");
     assert_eq!(
         workdir("notes").unwrap_err(),
         "working directory must be absolute: notes"
@@ -9125,13 +9124,12 @@ fn launch_directory_expands_home_and_refuses_relative_paths() {
     );
 }
 
-// A worktree directory may not exist when an autorules card is dispatched later.
+// A mail buffer or a finished worktree can name a directory that was moved or deleted.
 #[test]
-fn launch_directory_does_not_require_the_directory_to_exist() {
-    assert_eq!(
-        workdir("/path/that/does/not/exist").unwrap(),
-        "/path/that/does/not/exist"
-    );
+fn launch_directory_falls_back_to_the_nearest_existing_parent() {
+    let home = std::env::var("HOME").unwrap();
+    assert_eq!(workdir("/usr/bin/triage-gone/deeper").unwrap(), "/usr/bin");
+    assert_eq!(workdir("~/triage-gone/deeper/").unwrap(), home);
 }
 
 #[test]

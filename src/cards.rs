@@ -4350,7 +4350,9 @@ fn plan_handoff(start: Start) -> String {
 }
 
 /// The absolute directory a launch starts in. Empty means the home directory and a leading `~`
-/// stands for it, as in the `~/` that Emacs keeps in `default-directory`.
+/// stands for it, as in the `~/` that Emacs keeps in `default-directory`. A directory that was
+/// moved or deleted gives its nearest existing parent, because the omp SDK accepts a missing one
+/// and every shell command in the session then fails.
 pub fn workdir(cwd: &str) -> Result<String, String> {
     let cwd = cwd.trim();
     let home = || PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".to_owned()));
@@ -4363,7 +4365,9 @@ pub fn workdir(cwd: &str) -> Result<String, String> {
     if !path.is_absolute() {
         return Err(format!("working directory must be absolute: {cwd}"));
     }
-    Ok(path.components().collect::<PathBuf>().display().to_string())
+    let path: PathBuf = path.components().collect();
+    let existing = path.ancestors().find(|dir| dir.is_dir()).unwrap_or(&path);
+    Ok(existing.display().to_string())
 }
 fn session_brief(prompt: &str, start: Start, task: Task) -> String {
     let mut brief = format!(
