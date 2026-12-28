@@ -69,7 +69,6 @@ vm.runInContext(
     `const node = (tag, props, ...children) => ({ tag, props: props || {}, children });\n` +
     `const h = (tag, props, ...children) => node(tag, props || {}, ...children);\n` +
     `const el = (tag, props, ...children) => h(tag, props || {}, ...children);\n` +
-    `const labelHelp = (help, c) => (typeof help === 'function' ? help(c) : help);\n` +
     `${['otherAllowed', 'dock', 'primary', 'answerLabel', 'resultMessage', 'optionTask', 'quickOf'].map(functionSource).join('\n')}\n` +
     'Object.assign(globalThis, { ACTIONS, actionOf, dock, primary, resultMessage });',
   context,
@@ -290,6 +289,14 @@ test('the primary and the other dock buttons wrap as one row', () => {
     const row = dock.children.find((child) => child && (child.props === 'dock-verbs' || (child.props && child.props.class === 'dock-verbs')));
     assert.ok(row, `${name}: the dock has a button row`);
     assert.deepEqual(findNodes(row, isButton), findNodes(dock, isButton), `${name}: no button wraps apart from the row`);
+  }
+});
+
+test('only a quick suggestion carries a line of explanation', () => {
+  const classed = (dock, name) => findNodes(dock, (item) => (item.props.class ?? item.props) === name).length;
+  for (const [name, card] of Object.entries(SHAPES)) {
+    const dock = context.dock(card);
+    assert.equal(classed(dock, 'quick-help'), classed(dock, 'quick'), `${name}: no line without a quick suggestion`);
   }
 });
 
