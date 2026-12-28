@@ -5,6 +5,9 @@ Description=Triage decision inbox
 ExecStart=%h/.local/bin/triage serve
 Environment=PATH=%h/.local/bin:%h/.bun/bin:/usr/local/bin:/usr/bin
 Restart=on-failure
+# A session the daemon hosts can stop it and end before its own `start`. While the unit stays
+# enabled, start it again two minutes after any stop. `disable --now` keeps it down.
+ExecStopPost=-/usr/bin/systemd-run --user --quiet --collect --no-block --on-active=2min /usr/bin/sh -c 'if systemctl --user is-enabled -q %n; then systemctl --user start %n; fi'
 
 [Install]
 WantedBy=default.target

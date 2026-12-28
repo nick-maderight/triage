@@ -265,6 +265,8 @@ systemctl --user enable --now triage.service
 
 Then open <http://127.0.0.1:7340/>. The unit runs `triage serve` with the defaults under Configuration. Edit its `ExecStart`, then run `systemctl --user restart triage.service`, to change them.
 
+A session that the daemon hosts ends when the daemon stops. A script in such a session that runs `stop` and then `start` never reaches `start`. So the unit starts itself again two to three minutes after any stop while it stays enabled. To keep Triage down, run `systemctl --user disable --now triage.service`. Run `systemctl --user enable --now triage.service` to bring it back.
+
 Install a build of `master`, or of a branch that contains `origin/master`. `git merge-base --is-ancestor origin/master HEAD` exits 0 on such a branch. A build of an older branch drops every change merged since it forked, such as a subcommand that a scheduled job calls.
 
 Install the separate draft pool to run `triage draft` on ompsdk. This keeps inbox sessions on their existing daemon. The draft pool can write its plan and request approval. It cannot run shell commands or edit project files.
