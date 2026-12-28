@@ -235,6 +235,32 @@ impl Link {
         }
     }
 
+    /// Move the session to dsh's human permission preset so its bash calls run without approval
+    /// for the rest of the session, while the approval policy keeps asking for guarded actions.
+    /// False means no bridge took the setting or the preset is missing.
+    pub fn allow_bash(&self, session: &str) -> Result<bool, String> {
+        let deadline = Instant::now() + CALL_TIMEOUT;
+        while !self.bridged.load(Ordering::SeqCst) {
+            if !self.alive() || self.stopped() || Instant::now() >= deadline {
+                return Ok(false);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let sent = self.request(|id| {
+            json!({"jsonrpc": "2.0", "method": "_triage/allow_bash", "params": {"sessionId": session, "replyTo": id}})
+        });
+        let Ok((id, reply)) = sent else {
+            return Ok(false);
+        };
+        match reply.recv_timeout(CALL_TIMEOUT) {
+            Ok(reply) => Ok(reply.is_ok_and(|reply| reply["allowed"] == true)),
+            Err(_) => {
+                locked(&self.pending).remove(&id);
+                Err("dsh did not take the allow-bash setting".to_owned())
+            }
+        }
+    }
+
     /// Answer an open question, one entry of `answers` per question it holds.
     pub fn answer(&self, ask: &str, answers: Value) -> Result<(), String> {
         if !locked(&self.asks).contains(ask) {
@@ -488,6 +514,26 @@ sleep 0.2"#,
         let events = child.drain_events();
         assert_eq!(reply, json!({"ok": true}));
         assert!(events.iter().any(|event| event["method"] == "session/update"));
+        drop(child);
+    }
+
+    #[test]
+    fn allow_bash_switches_the_session_through_the_bridge() {
+        let dir = scratch("allow-bash");
+        let bin = fake_child(
+            &dir,
+            r#"printf '{"jsonrpc":"2.0","method":"_triage/ready","params":{}}\n'
+read -r line
+printf '%s' "$line" > frame
+id=$(printf '%s' "$line" | sed 's/.*"replyTo":\([0-9]*\).*/\1/')
+printf '{"jsonrpc":"2.0","id":%s,"result":{"allowed":true}}\n' "$id"
+sleep 0.2"#,
+        );
+        let child = spawn(&bin, &dir, &[], &[]).unwrap();
+        assert_eq!(child.link.allow_bash("sid-1"), Ok(true));
+        let frame: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("frame")).unwrap()).unwrap();
+        assert_eq!(frame["method"], "_triage/allow_bash");
+        assert_eq!(frame["params"]["sessionId"], "sid-1");
         drop(child);
     }
 
