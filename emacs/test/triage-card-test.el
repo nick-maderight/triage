@@ -327,6 +327,10 @@ Only a dsh card offers Context by its session address."
   "Choice prompts take one mnemonic key per label, unique across labels."
   (should (equal (triage-card-choice-keys (mapcar #'cadr triage-card-modes))
                  '(?g ?p ?P)))
+  (should (equal (triage-card-choice-keys
+                  (mapcar #'cadr triage-card-modes)
+                  (mapcar (lambda (row) (nth 3 row)) triage-card-modes))
+                 '(?g ?P ?p)))
   (should (equal (triage-card-choice-keys (mapcar #'cadr triage-card-tasks))
                 '(?i ?f ?a)))
   (should (equal (triage-card-choice-keys '("Default" "omp" "ompsdk"))
