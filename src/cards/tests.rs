@@ -2855,6 +2855,21 @@ fn a_report_card_names_its_review_files() {
 }
 
 #[test]
+fn a_report_that_names_no_file_makes_a_card_without_files() {
+    let scratch = Scratch::new();
+    let turn = reply_turn(
+        "ENVOY_STATUS: complete\nR: Published.\nRemaining: none\nPending verification: Watch the next run.\nReview file: none.\nRecommended action: none".to_owned(),
+        None,
+        false,
+        true,
+    );
+    let source = Source { cwd: scratch.path().display().to_string(), ..Source::default() };
+    let card = turn_card("done:none".to_owned(), source, Vec::new(), Star::default(), turn);
+    assert!(card.files.is_empty(), "{:?}", card.files);
+    assert!(!card.body.as_deref().unwrap().contains("Review file"), "{:?}", card.body);
+}
+
+#[test]
 fn a_brief_lists_the_files_under_review() {
     let mut card = finding_card(Path::new("/tmp"));
     card.refs = vec!["/work/notes.org".to_owned()];
