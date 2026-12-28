@@ -1587,20 +1587,25 @@ fn info_event_moves_recommended_action_out_of_body() {
 
 #[test]
 fn ingest_reads_files_on_findings_gates_and_info() {
+    let work = TestDir::new("triage-ingest-files");
+    for name in ["leads.csv", "worklog.md"] {
+        std::fs::write(work.0.join(name), "x").unwrap();
+    }
+    let cwd = work.0.display().to_string();
     let files = |event_type: &str, data: serde_json::Value| {
         card_from_event(&event(event_type, "urn:test:files", data)).expect("the event makes a card").files
     };
     let handed = serde_json::json!(["leads.csv", "worklog.md", "/work/draft.eml"]);
-    let expected = ["/work/leads.csv", "/work/draft.eml"];
+    let expected = [format!("{cwd}/leads.csv"), "/work/draft.eml".to_owned()];
     assert_eq!(
-        files(crate::events::T_FINDING, serde_json::json!({"title": "Batch", "cwd": "/work", "files": handed})),
+        files(crate::events::T_FINDING, serde_json::json!({"title": "Batch", "cwd": cwd, "files": handed})),
         expected
     );
     assert_eq!(
         files(
             crate::events::T_FINDING,
             serde_json::json!({
-                "title": "Load it?", "cwd": "/work", "files": handed, "record_only": true,
+                "title": "Load it?", "cwd": cwd, "files": handed, "record_only": true,
                 "options": [{"label": "Load"}, {"label": "Leave out"}],
                 "gate": {"dag": "autorules-gate", "run": "batch-1", "step": "decide", "decisions": ["apply", "dismiss"]},
             })
@@ -1608,7 +1613,7 @@ fn ingest_reads_files_on_findings_gates_and_info() {
         expected
     );
     assert_eq!(
-        files(crate::events::T_INFO, serde_json::json!({"title": "Batch", "cwd": "/work", "files": handed})),
+        files(crate::events::T_INFO, serde_json::json!({"title": "Batch", "cwd": cwd, "files": handed})),
         expected
     );
     assert!(

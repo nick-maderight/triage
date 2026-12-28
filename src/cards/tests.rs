@@ -2838,15 +2838,19 @@ fn agent_done_report_with_an_open_step_keeps_the_warning() {
 
 #[test]
 fn a_report_card_names_its_review_files() {
+    let scratch = Scratch::new();
+    for name in ["out.csv", "Work Log.md"] {
+        fs::write(scratch.path().join(name), "x").unwrap();
+    }
     let turn = reply_turn(
         "ENVOY_STATUS: complete\nR: Batch written.\nRemaining: none\nReview file: out.csv\nReview file: Work Log.md\nRecommended action: none".to_owned(),
         None,
         false,
         true,
     );
-    let source = Source { cwd: "/work".to_owned(), ..Source::default() };
+    let source = Source { cwd: scratch.path().display().to_string(), ..Source::default() };
     let card = turn_card("done:batch".to_owned(), source, Vec::new(), Star::default(), turn);
-    assert_eq!(card.files, vec!["/work/out.csv"]);
+    assert_eq!(card.files, vec![scratch.path().join("out.csv").to_string_lossy()]);
     assert!(card.body.as_deref().unwrap().contains("Review file: out.csv"), "{:?}", card.body);
 }
 

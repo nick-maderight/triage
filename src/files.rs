@@ -27,7 +27,12 @@ pub fn resolve(raw: &[String], cwd: &str) -> Vec<String> {
             if path.is_absolute() {
                 path
             } else if cwd.is_absolute() {
-                cwd.join(path)
+                // A bare value counts only when a file is there. It may be prose such as `none.`.
+                let path = cwd.join(path);
+                if !path.is_file() {
+                    continue;
+                }
+                path
             } else {
                 continue;
             }
@@ -239,11 +244,11 @@ mod tests {
         let logs = [
             "/p/worklog.md",
             "/p/Work Log.MD",
-            "WORKLOG.INTERNAL.org",
-            "triage-worklog.md",
-            "work_log.markdown",
+            "/p/WORKLOG.INTERNAL.org",
+            "/p/triage-worklog.md",
+            "/p/work_log.markdown",
             "/p/worklog.sync-conflict-20261118-141752-3YTVGFU.md",
-            "work-logs.txt",
+            "/p/work-logs.txt",
         ];
         let kept = [
             "/p/work-logistics.md",
@@ -258,6 +263,8 @@ mod tests {
 
     #[test]
     fn resolve_expands_home_joins_cwd_dedupes_and_caps() {
+        let root = dir("resolve");
+        std::fs::write(root.join("c.csv"), "x").unwrap();
         let home = std::env::var("HOME").unwrap();
         let raw: Vec<String> = [
             "/abs/a.csv",
@@ -275,12 +282,13 @@ mod tests {
         .into_iter()
         .map(str::to_owned)
         .collect();
-        let got = resolve(&raw, "/work");
+        let got = resolve(&raw, root.to_str().unwrap());
         assert_eq!(got[0], "/abs/a.csv");
         assert_eq!(got[1], format!("{home}/b.csv"));
-        assert_eq!(got[2], "/work/c.csv");
+        assert_eq!(got[2], root.join("c.csv").to_string_lossy());
         assert_eq!(got.len(), 8);
         assert_eq!(resolve(&["x.csv".to_owned()], ""), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
