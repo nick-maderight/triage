@@ -235,6 +235,28 @@ mod tests {
     }
 
     #[test]
+    fn resolve_never_offers_a_work_log() {
+        let logs = [
+            "/p/worklog.md",
+            "/p/Work Log.MD",
+            "WORKLOG.INTERNAL.org",
+            "triage-worklog.md",
+            "work_log.markdown",
+            "/p/worklog.sync-conflict-20261118-141752-3YTVGFU.md",
+            "work-logs.txt",
+        ];
+        let kept = [
+            "/p/work-logistics.md",
+            "/p/network-log.md",
+            "/p/worklog.csv",
+            "/p/leads.csv",
+            "/p/worklog/notes.md",
+        ];
+        let raw: Vec<String> = logs.iter().chain(&kept).map(|path| (*path).to_owned()).collect();
+        assert_eq!(resolve(&raw, "/p"), kept);
+    }
+
+    #[test]
     fn resolve_expands_home_joins_cwd_dedupes_and_caps() {
         let home = std::env::var("HOME").unwrap();
         let raw: Vec<String> = [

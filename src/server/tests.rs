@@ -1590,7 +1590,7 @@ fn ingest_reads_files_on_findings_gates_and_info() {
     let files = |event_type: &str, data: serde_json::Value| {
         card_from_event(&event(event_type, "urn:test:files", data)).expect("the event makes a card").files
     };
-    let handed = serde_json::json!(["leads.csv", "/work/draft.eml"]);
+    let handed = serde_json::json!(["leads.csv", "worklog.md", "/work/draft.eml"]);
     let expected = ["/work/leads.csv", "/work/draft.eml"];
     assert_eq!(
         files(crate::events::T_FINDING, serde_json::json!({"title": "Batch", "cwd": "/work", "files": handed})),

@@ -2839,7 +2839,7 @@ fn agent_done_report_with_an_open_step_keeps_the_warning() {
 #[test]
 fn a_report_card_names_its_review_files() {
     let turn = reply_turn(
-        "ENVOY_STATUS: complete\nR: Batch written.\nRemaining: none\nReview file: out.csv\nRecommended action: none".to_owned(),
+        "ENVOY_STATUS: complete\nR: Batch written.\nRemaining: none\nReview file: out.csv\nReview file: Work Log.md\nRecommended action: none".to_owned(),
         None,
         false,
         true,
