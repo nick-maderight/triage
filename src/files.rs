@@ -292,6 +292,16 @@ mod tests {
     }
 
     #[test]
+    fn resolve_takes_a_bare_value_only_when_a_file_is_there() {
+        let root = dir("bare");
+        std::fs::write(root.join("leads.csv"), "x").unwrap();
+        let raw = ["none.", "None", "n/a", "No file", "leads.csv", "/gone/draft.eml"].map(str::to_owned);
+        let leads = root.join("leads.csv").to_string_lossy().into_owned();
+        assert_eq!(resolve(&raw, root.to_str().unwrap()), [leads, "/gone/draft.eml".to_owned()]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn read_refuses_a_missing_path_a_directory_an_empty_file_and_an_oversized_one() {
         let root = dir("refuse");
         assert_eq!(read(&root.join("missing.csv")).unwrap_err(), Refusal::Missing);

@@ -3296,9 +3296,9 @@ mod tests {
     fn without_none_items_drops_only_lines_that_name_no_item() {
         assert_eq!(
             without_none_items(
-                "R: Shipped.\nRemaining: none\n- **Remaining:** None.\nRemaining: Push main, held by the hook.\n## Remaining\n- Deploy, which waits on the push.\nRemaining work is tracked in the worklog.\nPending verification: none\nPending verification: Smoke test, once the mirror syncs."
+                "R: Shipped.\nRemaining: none\n- **Remaining:** None.\nRemaining: Push main, held by the hook.\n## Remaining\n- Deploy, which waits on the push.\nRemaining work is tracked in the worklog.\nPending verification: none\nPending verification: Smoke test, once the mirror syncs.\nReview file: none.\nReview file: /work/leads.csv"
             ),
-            "R: Shipped.\nRemaining: Push main, held by the hook.\n## Remaining\n- Deploy, which waits on the push.\nRemaining work is tracked in the worklog.\nPending verification: Smoke test, once the mirror syncs."
+            "R: Shipped.\nRemaining: Push main, held by the hook.\n## Remaining\n- Deploy, which waits on the push.\nRemaining work is tracked in the worklog.\nPending verification: Smoke test, once the mirror syncs.\nReview file: /work/leads.csv"
         );
     }
 
@@ -3322,7 +3322,7 @@ mod tests {
 
     #[test]
     fn review_files_reads_each_review_file_line() {
-        let report = "R: Batch written.\nRemaining: none\nReview file: /work/leads.csv\n- **Review file:** /work/draft.eml\nReview file: none\nReview file:\nRecommended action: none";
+        let report = "R: Batch written.\nRemaining: none\nReview file: /work/leads.csv\n- **Review file:** /work/draft.eml\nReview file: none\nReview file: none.\n- **Review file:** None\nReview file:\nRecommended action: none";
         assert_eq!(review_files(report), vec!["/work/leads.csv", "/work/draft.eml"]);
         assert_eq!(
             recommended_action("R: Batch written.\nRecommended action: Load the batch.\nReview file: /work/leads.csv"),
