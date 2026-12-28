@@ -104,6 +104,8 @@ fn outside_connection_closing_keeps_the_open_database_wal() {
     drop(Db::open(&path).unwrap());
     let db = Db::open(&path).unwrap();
     db.insert_card(&card("before-outside", 1, 1, "%1")).unwrap();
+    // Every dsh run opens the database again inside the daemon.
+    drop(Db::open(&path).unwrap());
 
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", TEST_NAME, "--nocapture"])

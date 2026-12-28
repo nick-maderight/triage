@@ -43,6 +43,13 @@ fn restrict_file_permissions(path: &Path) -> std::io::Result<()> {
     use std::fs::OpenOptions;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
+    // Closing a second descriptor on a database this process already uses drops SQLite's locks.
+    // A file that is already private stays unopened.
+    if std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o777 == 0o600)
+    {
+        return Ok(());
+    }
     let open_existing = || {
         OpenOptions::new()
             .read(true)
