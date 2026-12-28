@@ -32,6 +32,9 @@ pub fn resolve(raw: &[String], cwd: &str) -> Vec<String> {
                 continue;
             }
         };
+        if is_work_log(&path) {
+            continue;
+        }
         let text = path.to_string_lossy().into_owned();
         if !out.iter().any(|have: &String| have == &text) {
             out.push(text);
@@ -41,6 +44,26 @@ pub fn resolve(raw: &[String], cwd: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// A work log is a session's own bookkeeping, so no card offers one for review. It is a
+/// Markdown, Org or text file whose name holds `worklog` or `work log` as whole words, in any
+/// case and with any separator.
+fn is_work_log(path: &Path) -> bool {
+    let notes = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        ["md", "markdown", "org", "txt"].iter().any(|kind| ext.eq_ignore_ascii_case(kind))
+    });
+    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()).filter(|_| notes) else {
+        return false;
+    };
+    let mut previous = "";
+    stem.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()).any(|word| {
+        let hit = ["worklog", "worklogs"].iter().any(|name| word.eq_ignore_ascii_case(name))
+            || (previous.eq_ignore_ascii_case("work")
+                && ["log", "logs"].iter().any(|name| word.eq_ignore_ascii_case(name)));
+        previous = word;
+        hit
+    })
 }
 
 #[derive(Debug)]
