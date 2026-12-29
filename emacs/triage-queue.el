@@ -429,6 +429,22 @@ Return nil if CARD is absent or guarded, else t."
                (triage-queue--settle id)))
       t)))
 
+(defun triage-queue-remind (card check minutes)
+  "Bring CHECK of CARD back as a card of its own after MINUTES.
+CHECK is an index into the card's checks, or :null for every check.
+CARD stays in the queue, because a reminder answers nothing."
+  (unless (triage-queue--guarded-p card "remind" nil)
+    (let ((title (triage-card-title-of card)))
+      (triage-api-request
+       'post (triage-api-card-path (alist-get 'id card) "remind")
+       :body `((check . ,check) (minutes . ,minutes))
+       :then (lambda (_response)
+               (message "Reminder set · %s" title)
+               (triage-queue-refresh))
+       :else (lambda (_status reason)
+               (message "%s" (propertize (format "! %s · %s" reason title) 'face 'error))
+               (triage-queue-refresh))))))
+
 (defun triage-queue-finished ()
   "Return the cards in the deck that need nothing more.
 A priority 5 card does.  So does a finished Fix or Act report whose

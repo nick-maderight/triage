@@ -289,12 +289,13 @@ fn pending_report(id: &str, checks: &[&str]) -> crate::events::Card {
 }
 
 #[tokio::test]
-async fn remind_moves_the_report_out_and_returns_a_reminder_card() {
+async fn remind_keeps_the_report_queued_with_one_reminder_per_check() {
     let directory = TestDir::new("triage-remind");
     let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
     let report = pending_report("done:%1:remind", &["Smoke test", "Mirror sync"]);
     db.insert_card(&report).unwrap();
     let state = state(db, None);
+    let now = crate::events::now_ms();
 
     let response = super::remind(
         axum::extract::State(state.clone()),
@@ -304,13 +305,39 @@ async fn remind_moves_the_report_out_and_returns_a_reminder_card() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
 
-    let queued = state.db.queue(crate::events::now_ms()).unwrap();
-    assert!(!queued.iter().any(|card| card.id == "done:%1:remind"), "the report left the queue");
-    let deferred = state.db.deferred(crate::events::now_ms()).unwrap();
+    let queued = state.db.queue(now).unwrap();
+    assert!(queued.iter().any(|card| card.id == "done:%1:remind"), "the report stays queued");
+    let deferred = state.db.deferred(now).unwrap();
     assert!(
-        deferred.iter().any(|(id, _)| id.starts_with("reminder:done:%1:remind:")),
+        deferred.iter().any(|(id, _)| id == "reminder:done:%1:remind:0"),
         "the reminder waits in deferred"
     );
+
+    let response = super::remind(
+        axum::extract::State(state.clone()),
+        axum::extract::Path("done:%1:remind".to_owned()),
+        axum::Json(super::RemindRequest { check: Some(0), minutes: 120 }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let deferred = state.db.deferred(now).unwrap();
+    assert_eq!(
+        deferred.iter().filter(|(id, _)| id == "reminder:done:%1:remind:0").count(),
+        1,
+        "one reminder per check"
+    );
+
+    let response = super::remind(
+        axum::extract::State(state.clone()),
+        axum::extract::Path("done:%1:remind".to_owned()),
+        axum::Json(super::RemindRequest { check: None, minutes: 60 }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let deferred = state.db.deferred(now).unwrap();
+    let ids: Vec<&str> = deferred.iter().map(|(id, _)| id.as_str()).collect();
+    assert!(ids.contains(&"reminder:done:%1:remind:0"), "check 0 reminded");
+    assert!(ids.contains(&"reminder:done:%1:remind:1"), "check 1 reminded");
 }
 
 #[tokio::test]
@@ -333,6 +360,18 @@ async fn remind_refuses_bad_input_with_contract_errors() {
     assert_eq!(call("done:%2:none", None, 60).await.status(), StatusCode::BAD_REQUEST);
     assert_eq!(call("done:%2:missing", None, 60).await.status(), StatusCode::NOT_FOUND);
     assert_eq!(call("done:%2:checks", None, 60).await.status(), StatusCode::OK);
+    let swipe = crate::events::Swipe {
+        card: "done:%2:checks".to_owned(),
+        action: "done".to_owned(),
+        option: None,
+        text: None,
+        note: None,
+        draft: None,
+        until_ms: None,
+        reason: None,
+        at_ms: crate::events::now_ms(),
+    };
+    state.db.swipe(&swipe).unwrap();
     assert_eq!(call("done:%2:checks", None, 60).await.status(), StatusCode::CONFLICT);
 }
 

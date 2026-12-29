@@ -1669,7 +1669,9 @@ struct RemindRequest {
     minutes: i64,
 }
 
-/// Hide a pending-verification report for `minutes` and return its checks as a reminder card.
+/// Bring pending checks back as cards of their own after `minutes`. The report card stays
+/// queued, because a reminder answers nothing. A reminder's id names the report and the
+/// check's index, so setting a check again moves its time.
 async fn remind(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
@@ -1691,76 +1693,66 @@ async fn remind(
         if report.checks.is_empty() {
             return Ok(Err((axum::http::StatusCode::BAD_REQUEST, "card has no pending check")));
         }
-        let chosen: Vec<String> = match request.check {
-            None => report.checks.clone(),
-            Some(index) => match report.checks.get(index) {
-                Some(check) => vec![check.clone()],
-                None => return Ok(Err((axum::http::StatusCode::BAD_REQUEST, "invalid check"))),
-            },
+        let chosen: Vec<usize> = match request.check {
+            None => (0..report.checks.len()).collect(),
+            Some(index) if index < report.checks.len() => vec![index],
+            _ => return Ok(Err((axum::http::StatusCode::BAD_REQUEST, "invalid check"))),
         };
         let now = crate::events::now_ms();
-        let reminder = crate::events::Card {
-            id: format!("reminder:{}:{now}", report.id),
-            kind: crate::events::Kind::Info,
-            priority: 3,
-            created_ms: now,
-            source: crate::events::Source {
-                uri: "triage://reminder".to_owned(),
-                label: report.source.label.clone(),
-                cwd: report.source.cwd.clone(),
-                ..crate::events::Source::default()
-            },
-            title: format!("Check: {}", chosen[0]),
-            star: crate::events::Star::default(),
-            options: vec![crate::events::CardOption {
-                label: "Acknowledge".to_owned(),
-                recommended: true,
-                ..crate::events::CardOption::default()
-            }],
-            allow_other: false,
-            questions: Vec::new(),
-            body: Some(format!("From: {}\n\n{}", report.title, chosen.join("\n"))),
-            refs: Vec::new(),
-            level: Some("info".to_owned()),
-            tool_call_id: None,
-            record_only: false,
-            gate: None,
-            report_due: false,
-            engine: None,
-            status: Some(crate::events::CardStatus::Notice),
-            checks: Vec::new(),
-            files: Vec::new(),
-        };
-        write_state.db.insert_card(&reminder)?;
-        write_state.db.swipe(&crate::events::Swipe {
-            card: reminder.id.clone(),
-            action: "later".to_owned(),
-            option: None,
-            text: None,
-            note: None,
-            draft: None,
-            until_ms: Some(now + request.minutes * 60_000),
-            reason: Some("reminder".to_owned()),
-            at_ms: now,
-        })?;
-        write_state.db.swipe(&crate::events::Swipe {
-            card: id,
-            action: "done".to_owned(),
-            option: None,
-            text: None,
-            note: None,
-            draft: None,
-            until_ms: None,
-            reason: Some("reminder set".to_owned()),
-            at_ms: now,
-        })?;
-        Ok(Ok(reminder.id))
+        for index in chosen {
+            let check = report.checks[index].clone();
+            let reminder = crate::events::Card {
+                id: format!("reminder:{}:{}", report.id, index),
+                kind: crate::events::Kind::Info,
+                priority: 3,
+                created_ms: now,
+                source: crate::events::Source {
+                    uri: "triage://reminder".to_owned(),
+                    label: report.source.label.clone(),
+                    cwd: report.source.cwd.clone(),
+                    ..crate::events::Source::default()
+                },
+                title: format!("Check: {}", check),
+                star: crate::events::Star::default(),
+                options: vec![crate::events::CardOption {
+                    label: "Acknowledge".to_owned(),
+                    recommended: true,
+                    ..crate::events::CardOption::default()
+                }],
+                allow_other: false,
+                questions: Vec::new(),
+                body: Some(format!("From: {}\n\n{}", report.title, check)),
+                refs: Vec::new(),
+                level: Some("info".to_owned()),
+                tool_call_id: None,
+                record_only: false,
+                gate: None,
+                report_due: false,
+                engine: None,
+                status: Some(crate::events::CardStatus::Notice),
+                checks: Vec::new(),
+                files: Vec::new(),
+            };
+            write_state.db.insert_card(&reminder)?;
+            write_state.db.swipe(&crate::events::Swipe {
+                card: reminder.id.clone(),
+                action: "later".to_owned(),
+                option: None,
+                text: None,
+                note: None,
+                draft: None,
+                until_ms: Some(now + request.minutes * 60_000),
+                reason: Some("reminder".to_owned()),
+                at_ms: now,
+            })?;
+        }
+        Ok(Ok(()))
     })
     .await;
     match result {
-        Ok(Ok(Ok(reminder))) => {
+        Ok(Ok(Ok(()))) => {
             broadcast(&state).await;
-            axum::Json(serde_json::json!({"ok": true, "card": reminder})).into_response()
+            axum::Json(serde_json::json!({"ok": true})).into_response()
         }
         Ok(Ok(Err((status, message)))) => error_response(status, message),
         Ok(Err(error)) => internal_error(error),

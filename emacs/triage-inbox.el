@@ -810,10 +810,8 @@ does nothing."
                       (if (zerop index) :null (1- index)))
                   0))
          (times '(("Tomorrow" . 1440) ("In 3 days" . 4320) ("In a week" . 10080)))
-         (when-label (completing-read "Remind me: " (mapcar #'car times) nil t)))
-    (triage-inbox--act card "remind"
-                       `((check . ,check)
-                         (minutes . ,(alist-get when-label times nil nil #'equal))))))
+         (when-label (completing-read "Bring it back (card stays): " (mapcar #'car times) nil t)))
+    (triage-queue-remind card check (alist-get when-label times nil nil #'equal))))
 
 (defun triage-inbox--primary (card)
   "Run CARD's lead, else the step action or recommended option."

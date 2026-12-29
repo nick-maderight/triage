@@ -805,20 +805,22 @@ The deck shows the third card.  The first and third share a list."
                     (run-hooks 'triage-queue-update-hook)))
                  "d")))
 
-(ert-deftest triage-inbox-test-remind-posts-check-and-minutes ()
+(ert-deftest triage-inbox-test-remind-posts-check-and-keeps-the-card ()
   "M posts the chosen check and minutes for a pending-verification card."
   (triage-inbox-test--with-deck
       (list '((id . "r1") (kind . "info") (status . "complete-pending-verification")
               (title . "Report") (checks . ("check one" "check two"))))
-    (let (acted answers)
+    (let (posted answers)
       (setq answers '("All checks" "Tomorrow"))
       (cl-letf (((symbol-function 'completing-read)
                  (lambda (_prompt _collection &rest _)
                    (prog1 (car answers) (setq answers (cdr answers)))))
-                ((symbol-function 'triage-queue-act)
-                 (lambda (_card verb body) (setq acted (list verb body)) t)))
+                ((symbol-function 'triage-api-request)
+                 (lambda (_method path &rest args)
+                   (setq posted (list path (plist-get args :body))))))
         (triage-inbox-remind))
-      (should (equal acted '("remind" ((check . :null) (minutes . 1440))))))))
+      (should (equal posted '("/v1/cards/r1/remind" ((check . :null) (minutes . 1440)))))
+      (should (triage-queue-find "r1")))))
 
 (ert-deftest triage-history-test-older-appends-and-clears-cursor ()
   "Plus loads the next history page and the header follows the cursor."

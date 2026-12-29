@@ -96,6 +96,7 @@ const S = {
     S.peekModePreference = savedPeekMode;
   }
   const tf = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }),
+    dayTime = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
     df = new Intl.DateTimeFormat(undefined, {
       weekday: 'short',
       hour: 'numeric',
@@ -653,6 +654,7 @@ const S = {
     const target = focused && document.getElementById(focused);
     if (target && !target.disabled) target.focus({ preventScroll: true });
     updateList(c);
+    updateReminds(c);
   }
   // A queue from a newer shell means the daemon serves code this page does not run.
   function reloadIfStale(q) {
@@ -940,22 +942,33 @@ const S = {
       ['In 3 days', 4320],
       ['In a week', 10080],
     ];
-    const row = (label, check, r) =>
-      el(
+    const row = (label, check, r) => {
+      const set = S.deferred.find((d) => d.id === `reminder:${c.id}:${check}`);
+      return el(
         'div',
         'remind-row',
         el('span', 'remind-label', label),
         spans.map(([text, minutes], i) =>
-          button(c, `remind-${r}-${i}`, 'btn', { 'data-remind': String(minutes) }, () => act(c, 'remind', { check, minutes }, 'remind'), text),
+          button(c, `remind-${r}-${i}`, 'btn', { 'data-remind': String(minutes) }, () => remind(c, check, minutes), text),
         ),
+        set && el('span', 'remind-set', `Comes back ${dayTime.format(set.until_ms)}`),
       );
+    };
     return el(
       'section',
       'remind',
       el('h3', null, 'Pending checks'),
+      el('p', 'remind-help', 'A button brings the check back as its own card at that time. This card stays.'),
       checks.map((text, i) => row(text, i, i)),
       checks.length > 1 && row('All checks', null, 'all'),
     );
+  }
+  function updateReminds(c) {
+    const section = $('.remind');
+    if (!section) return;
+    const focused = section.contains(document.activeElement) ? document.activeElement.id : null;
+    section.replaceWith(remindRows(c));
+    if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   }
   function queueLine(c) {
     const pos = S.idx + 1,
@@ -1901,8 +1914,8 @@ const S = {
         c.kind === 'info' && !star.action ? 'Note' : 'Action',
         prose(star.action),
         optionsView(c),
-        noteRow(c),
-        remindRows(c),
+      remindRows(c),
+      noteRow(c),
       ),
       split = c.kind !== 'info' && evidence.length > 0;
     return h(
@@ -2140,6 +2153,18 @@ const S = {
     if (body.answers)
       return `Sent ${body.answers.map((answer, i) => answerLabel(c.questions?.[i], answer)).join(', ')} · ${c.title}`;
     return `${c.kind === 'finding' ? 'Launched' : 'Sent'} ${body.text || c.options?.[body.option]?.label || 'Custom answer'} · ${c.title}`;
+  }
+  // A reminder answers nothing, so it skips act(), which takes the card off the screen.
+  async function remind(c, check, minutes) {
+    try {
+      await api(`/v1/cards/${enc(c.id)}/remind`, { check, minutes });
+      announce('Reminder set');
+    } catch (e) {
+      toast(e.message, true);
+      announce(`Error: ${e.message}`);
+    }
+    S.actionRevision++;
+    void refresh();
   }
   async function act(c, verb, body, control) {
     const guard = control === 'other' ? 'other-submit' : control;
