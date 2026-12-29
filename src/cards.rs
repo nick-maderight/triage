@@ -1210,6 +1210,19 @@ pub fn open_cli(db: &Db, card: &Card, launch: &Launch) -> Result<(), String> {
     ompsdk_track::open_cli(db, card, sid, launch)
 }
 
+/// Hand a live ompsdk CLI session to the pool. The poll resumes it once the CLI lets go of its lease.
+pub fn hand_over(
+    db: &Db,
+    launch: &Launch,
+    sid: &str,
+    cwd: &str,
+    title: &str,
+    planning: bool,
+    next: Option<String>,
+) -> Result<(), String> {
+    ompsdk_track::hand_over(db, launch, sid, cwd, title, planning, next)
+}
+
 /// Ask the card's session for the final report without changing the card. An omp pane must be
 /// waiting. Anything else refuses and sends nothing.
 fn ask_for_report(db: &Db, card: &Card) -> Result<(), String> {
@@ -2512,6 +2525,9 @@ fn audit_ended_session(
     seen_live: bool,
     written: &mut usize,
 ) -> bool {
+    if ompsdk_track::tracks_transcript(db, path) {
+        return true;
+    }
     let audit = match omp::dispatch_audit(path) {
         Ok(audit) => audit,
         // A deleted transcript has nothing left to audit.
