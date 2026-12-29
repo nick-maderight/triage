@@ -10703,6 +10703,93 @@ fn ompsdk_reloaded_dispatch_child() {
     let mut memo = ompsdk_track::Memo::default();
     ompsdk_poll_until(&mut memo, &db, &launch, |db| db.card("done:ompsdk:sid-1:e2").unwrap().is_some());
 }
+// A CLI hands its live session over. The pool waits for the CLI to let go of its lease, then
+// resumes the session with the message it was handed over with.
+
+#[test]
+fn ompsdk_hand_over_waits_for_the_cli_lease_then_resumes_with_the_text() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("ompsdk_hand_over_lease_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn ompsdk_hand_over_lease_child() {
+    let Some(root) = child_root("ompsdk_hand_over_lease_child") else { return };
+    let home = root.join("home");
+    write_ompsdk_transcript(&home, &[json!({"type": "message", "id": "u1", "message": {"role": "user", "content": [{"type": "text", "text": "go"}]}})]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    fs::write(home.join("lease-held"), "").unwrap();
+    ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", false, Some("Carry on.".to_owned())).unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    let mut now = events::now_ms();
+    for _ in 0..3 {
+        ompsdk_track::tick(&mut memo, &db, &launch, now);
+        now += 60_000;
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(fake.count("session/resume"), 0);
+    fs::remove_file(home.join("lease-held")).unwrap();
+    ompsdk_tick_until(&mut memo, &db, &launch, 30_000, || fake.count("session/prompt") > 0);
+    let prompts = cut_prompts(&fake);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert!(prompts[0].ends_with("Carry on."), "{}", prompts[0]);
+    assert_eq!(ompsdk_tracked(&root)["adopting"], false);
+}
+
+#[test]
+fn ompsdk_hand_over_finished_turn_plans_on_without_a_prompt() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("ompsdk_hand_over_finished_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn ompsdk_hand_over_finished_child() {
+    let Some(root) = child_root("ompsdk_hand_over_finished_child") else { return };
+    write_ompsdk_transcript(&root.join("home"), &[ompsdk_entry("e1", "Plan drafted.")]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", true, None).unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| db.card("done:ompsdk:sid-1:e1").unwrap().is_some());
+    let (card, _) = db.card("done:ompsdk:sid-1:e1").unwrap().unwrap();
+    assert_eq!(card.status, Some(events::CardStatus::Reply), "{card:?}");
+    assert_eq!(fake.count("session/prompt"), 0);
+    assert!(
+        fake.find(|m| m["method"] == "session/set_config_option" && m["params"]["configId"] == "mode" && m["params"]["value"] == "plan").is_some(),
+        "plan mode was not restored"
+    );
+}
+
+#[test]
+fn ompsdk_hand_over_refuses_a_session_already_in_the_pool() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child("ompsdk_hand_over_twice_child", scratch.path(), Some(&scratch.path().join("home")), None);
+}
+
+#[test]
+fn ompsdk_hand_over_twice_child() {
+    let Some(root) = child_root("ompsdk_hand_over_twice_child") else { return };
+    write_ompsdk_transcript(&root.join("home"), &[json!({"type": "message", "id": "u1", "message": {"role": "user", "content": [{"type": "text", "text": "go"}]}})]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", false, None).unwrap();
+    assert_eq!(
+        ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", false, None).unwrap_err(),
+        "session is already in the pool"
+    );
+    let transcript = ompsdk_track::transcript_of("sid-1").unwrap();
+    assert!(ompsdk_track::tracks_transcript(&db, &transcript));
+    assert!(!ompsdk_track::tracks_transcript(&db, Path::new("/tmp/2026-01-01T00-00-00Z_sid-9.jsonl")));
+}
 
 /// A reloaded copy of the card of a finished ompsdk session that triage closed and forgot.
 #[cfg(unix)]

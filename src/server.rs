@@ -198,6 +198,7 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/cards/{id}/remind", axum::routing::post(remind))
         .route("/v1/cards/{id}/reload", axum::routing::post(reload))
         .route("/v1/sessions", axum::routing::post(start_session))
+        .route("/v1/sessions/hand-over", axum::routing::post(hand_over))
         .route("/v1/tmux-sessions", axum::routing::get(tmux_sessions))
         .route("/v1/working", axum::routing::get(working))
         .route("/v1/models", axum::routing::get(models))
@@ -834,6 +835,49 @@ async fn open_cli(
 ) -> axum::response::Response {
     let launch = state.launch.clone();
     card_action(state, id, move |db, card| crate::cards::open_cli(db, &card, &launch)).await
+}
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HandOverRequest {
+    session_id: String,
+    cwd: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    planning: bool,
+    #[serde(default)]
+    prompt: Option<String>,
+}
+
+/// Hands a live CLI session to the ompsdk pool. The CLI calls this before it exits.
+async fn hand_over(
+    State(state): State<Arc<AppState>>,
+    axum::Json(request): axum::Json<HandOverRequest>,
+) -> axum::response::Response {
+    let valid = !request.session_id.is_empty()
+        && request.session_id.len() <= 128
+        && request.session_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+    if !valid {
+        return error_response(axum::http::StatusCode::BAD_REQUEST, "invalid session_id");
+    }
+    let launch = state.launch.clone();
+    let work_state = Arc::clone(&state);
+    let result = tokio::task::spawn_blocking(move || {
+        let lock = work_state.db.answer_lock(&format!("ompsdk:{}", request.session_id));
+        let _guard = lock.lock().unwrap();
+        let title = request.title.filter(|title| !title.trim().is_empty()).unwrap_or_else(|| request.session_id.clone());
+        let prompt = request.prompt.filter(|prompt| !prompt.trim().is_empty());
+        crate::cards::hand_over(&work_state.db, &launch, &request.session_id, &request.cwd, &title, request.planning, prompt)
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => {
+            broadcast(&state).await;
+            axum::Json(serde_json::json!({"ok": true})).into_response()
+        }
+        Ok(Err(error)) => error_response(axum::http::StatusCode::UNPROCESSABLE_ENTITY, &error),
+        Err(error) => internal_error(error),
+    }
 }
 
 /// Puts a fresh copy of a handled card back in the queue. The original and its swipes stay as they are.

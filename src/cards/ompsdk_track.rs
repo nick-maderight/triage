@@ -48,6 +48,8 @@ const CUT_WAIT_MS: (i64, i64) = (60_000, 1_800_000);
 const CUT_RESET_MS: i64 = 1_800_000;
 /// Revives in a row a session gets before triage stops and reports it.
 const MAX_CUTS: u32 = 5;
+/// First and longest wait before a handed-over session resumes once its CLI lets go, in ms.
+const ADOPT_WAIT_MS: (i64, i64) = (1_000, 30_000);
 /// First and longest wait before a card action runs again after the daemon or its pool failed it, in ms.
 const ACTION_WAIT_MS: (i64, i64) = if cfg!(test) { (5, 20) } else { (2_000, 60_000) };
 /// How long a card action keeps trying. It outlasts the daemon's check for a wedged pool.
@@ -148,6 +150,13 @@ struct Entry {
     /// Whether the daemon must still let the session go, and whether triage then forgets it.
     closing: bool,
     forget: bool,
+    /// Whether triage took this session over from a CLI. It stays set, and a session with no brief
+    /// and this flag owes no report.
+    handed_over: bool,
+    /// Whether triage still has to resume the handed-over session, which waits for its CLI to exit.
+    adopting: bool,
+    /// The message a handed-over session gets first. Cleared once sent.
+    next: Option<String>,
 }
 
 impl Entry {
@@ -238,6 +247,53 @@ fn lookup(db: &Db, sid: &str) -> Option<Entry> {
 /// Whether triage still tracks session `sid`.
 pub(super) fn tracked(db: &Db, sid: &str) -> bool {
     lookup(db, sid).is_some()
+}
+
+/// Whether `path` is the transcript of a session triage tracks.
+pub(super) fn tracks_transcript(db: &Db, path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    load(db).is_ok_and(|state| state.sessions.iter().any(|entry| name.ends_with(&format!("_{}.jsonl", entry.sid))))
+}
+
+/// Take a live CLI session into the pool. The poll resumes it once the CLI lets go of its lease.
+/// `next` is the message it gets first, or none to resume it with no message.
+pub(super) fn hand_over(
+    db: &Db,
+    launch: &Launch,
+    sid: &str,
+    cwd: &str,
+    title: &str,
+    planning: bool,
+    next: Option<String>,
+) -> Result<(), String> {
+    socket(launch)?;
+    audit::available(db, sid)?;
+    transcript_of(sid).ok_or("transcript not found")?;
+    let entry = Entry {
+        sid: sid.to_owned(),
+        cwd: workdir(cwd)?,
+        title: title.to_owned(),
+        planning,
+        cut: true,
+        handed_over: true,
+        adopting: true,
+        next,
+        ..Entry::default()
+    };
+    edit(db, |state| {
+        if state.sessions.iter().any(|known| known.sid == sid) {
+            return Err("session is already in the pool".to_owned());
+        }
+        state.sessions.push(entry);
+        Ok(())
+    })?
+}
+
+/// A session handed over with no brief has no brief to report against.
+fn briefless(entry: &Entry) -> bool {
+    entry.handed_over && entry.brief.is_empty()
 }
 
 fn update(db: &Db, sid: &str, change: impl FnOnce(&mut Entry)) -> Result<(), String> {
@@ -673,7 +729,7 @@ fn report_card(
         .ok()
         .flatten()
         .map_or(0, |(_, swipe)| swipe.at_ms);
-    let owed = !db.reported_since(&source.uri, briefed_ms).unwrap_or(false);
+    let owed = !briefless(entry) && !db.reported_since(&source.uri, briefed_ms).unwrap_or(false);
     let mut turn = reply_turn(text, report, investigation, owed);
     if failed {
         turn.report_due = false;
@@ -805,6 +861,12 @@ fn step(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64, call
         if !due {
             return 0;
         }
+        if entry.adopting && held_elsewhere(sid).unwrap_or(true) {
+            // The CLI that handed the session over still holds its lease.
+            let tries = memo.waits.get(sid).map_or(0, |(tries, _)| *tries) + 1;
+            memo.waits.insert(sid.to_owned(), (tries, now + wait_ms(ADOPT_WAIT_MS, tries)));
+            return 0;
+        }
         // A session the daemon still holds binds at once. A cut one may come back from disk,
         // which takes seconds of the pool's time.
         *called = entry.cut;
@@ -900,7 +962,13 @@ fn reopen(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
     let nudged = !resumed.running && !turn_over(sid);
     // Measured before the prompt goes out, so a transcript that takes the prompt grows past it.
     let saved = if nudged { transcript_len(sid).unwrap_or(0) } else { 0 };
-    if nudged && let Err(error) = nudge(client, entry, "") {
+    let sent = if nudged {
+        let said = entry.next.as_deref().map(|next| format!("\n\n{next}")).unwrap_or_default();
+        nudge(client, entry, &said)
+    } else {
+        hand_next(client, entry, resumed.running)
+    };
+    if let Err(error) = sent {
         if ompsdk::transient(&error) {
             retry_later(memo, sid, now, "continue", &error);
             return 0;
@@ -913,6 +981,8 @@ fn reopen(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
     let _ = update(db, sid, |entry| {
         entry.cut = false;
         entry.loaded = true;
+        entry.adopting = false;
+        entry.next = None;
         if nudged {
             entry.cuts += 1;
             entry.revived_ms = now;
@@ -924,6 +994,22 @@ fn reopen(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
         }
     });
     0
+}
+
+/// Put a handed-over session back in plan mode when its turn had ended, then send the message it
+/// was handed over with. A turn that still runs takes the message as a steer.
+fn hand_next(client: &Client, entry: &Entry, running: bool) -> Result<(), String> {
+    let sid = entry.sid.as_str();
+    if entry.adopting && entry.planning && !running {
+        client.set_config(sid, "mode", "plan")?;
+    }
+    let Some(next) = entry.next.as_deref() else {
+        return Ok(());
+    };
+    if running && client.steer(sid, next)? == "injected" {
+        return Ok(());
+    }
+    client.prompt(sid, prompt_blocks(next, None))
 }
 
 /// Whether the session's last turn ended on its own, with a reply or an error, as its transcript tells.
@@ -1200,7 +1286,7 @@ fn settle(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
         omp::TurnEnd::Reply { entry_id, text, report, .. } => {
             let card = report_card(db, entry, &entry_id, &transcript, text, report, false);
             // A bare status line is no report. It gets the same request as a reply with no status line.
-            if card.report_due && entry.continues < MAX_CONTINUES {
+            if card.report_due && entry.continues < MAX_CONTINUES && !briefless(entry) {
                 let at = if entry.brief.is_empty() { String::new() } else { format!(" at {}", entry.brief) };
                 let prompt = format!(
                     "Continue the triage brief{at}. Finish every open part, then reply with the final report its format describes, starting with the ENVOY_STATUS line."
@@ -1490,6 +1576,8 @@ pub(super) fn launch_brief(
         entry.parked = false;
         entry.audit_cut = None;
         entry.closing = false;
+        entry.adopting = false;
+        entry.next = None;
         entry.continues = 0;
         entry.rechecked = false;
         entry.cuts = 0;
@@ -1511,6 +1599,9 @@ fn bind(db: &Db, client: &Client, entry: &Entry) -> Result<bool, String> {
     let sid = entry.sid.as_str();
     if client.bound(sid) {
         return Ok(client.turn(sid) == Turn::Running);
+    }
+    if entry.adopting && held_elsewhere(sid).unwrap_or(true) {
+        return Err("session is held by another omp".to_owned());
     }
     let resumed = client.resume(sid, &entry.cwd)?;
     // The daemon holds the session again. A later close must release it.
