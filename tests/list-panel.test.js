@@ -31,7 +31,7 @@ function load(functions, stubs) {
 
 test('a list row shows its card after a queue update replaced the card objects', () => {
   const queue = () => ['a', 'b', 'c'].map((id) => ({ id, priority: 5, title: `Card ${id}`, source: { label: 'jobs' } })),
-    S = { cards: queue(), idx: 0 };
+    S = { cards: queue(), idx: 0, deferred: [] };
   let shown;
   const { listPanel } = load(['listPanel'], {
       S,
@@ -49,7 +49,7 @@ test('a list row shows its card after a queue update replaced the card objects',
 
 test('pending checks sit in the action block, which scrolls with the card', () => {
   const { cardView } = load(['cardView', 'remindRows'], {
-      S: { pending: null, shakeId: null, direction: 1 },
+      S: { pending: null, shakeId: null, direction: 1, deferred: [] },
       ident: (name, card) => `${name}-${card.id}`,
       block: (card, label, ...children) => (children.some(Boolean) ? node('section', 'action-block', ...children) : null),
       button: (card, name, cls, props, run, label) => node('button', { ...props, class: cls }, label),
