@@ -11791,3 +11791,16 @@ fn ompsdk_peek_send_steers_child() {
     wait_for(&fake, |m| m["method"] == "_session/steering" && m["params"]["prompt"][0]["text"] == "Go on");
     assert!(ompsdk_prompts(&fake, "Go on").is_empty(), "a running turn takes no new prompt");
 }
+
+#[test]
+fn mid_reply_loss_is_not_a_terminal_error() {
+    assert!(ompsdk_track::is_mid_reply_loss(
+        "Bedrock us-east-1: connection lost mid-reply (http2: server sent GOAWAY and closed the connection; LastStreamID=1177, ErrCode=NO_ERROR, debug=\"\")"
+    ));
+    assert!(ompsdk_track::is_mid_reply_loss(
+        "OpenCode Go: connection lost mid-reply (http2: client connection lost)"
+    ));
+    assert!(!ompsdk_track::is_mid_reply_loss("The server had an error while processing your request."));
+    assert!(!ompsdk_track::is_mid_reply_loss("Retry budget exhausted after 14 retries: Bedrock us-east-1: Post…"));
+    assert!(!ompsdk_track::is_mid_reply_loss(""));
+}
