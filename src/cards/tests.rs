@@ -343,6 +343,13 @@ fn write_transcript(root: &Path, tty: &str, transcript: &Path, lines: &[String])
     fs::write(transcript, format!("{}\n", lines.join("\n"))).unwrap();
 }
 
+/// Appends lines to a transcript that `write_transcript` wrote, as omp does on each new entry.
+fn append_transcript(transcript: &Path, lines: &[String]) {
+    use std::io::Write;
+    let mut file = fs::File::options().append(true).open(transcript).unwrap();
+    writeln!(file, "{}", lines.join("\n")).unwrap();
+}
+
 /// Makes this child test the fake pane's foreground process, as omp is in a real pane. The
 /// child leads a new session on the pane's pty, and the fake tmux reports its pid as the
 /// pane's. The returned handle holds `transcript` open for writing, as a running omp holds
@@ -4056,6 +4063,158 @@ fn report_survives_background_wake() {
     let bin = fake_tmux(scratch.path());
     run_child(
         "report_survives_background_wake",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn omp_card_replay_skill_follow_up() {
+    if let Some(root) = child_root("omp_card_replay_skill_follow_up") {
+        fs::write(root.join("tmux-waiting"), b"").unwrap();
+        let transcript = root.join("transcript.jsonl");
+        let user = serde_json::json!({
+            "type": "message",
+            "id": "u1",
+            "message": {"role": "user", "content": [{"type": "text", "text": "Ship it."}]}
+        })
+        .to_string();
+        let skill = serde_json::json!({
+            "type": "custom_message",
+            "id": "s1",
+            "customType": "skill-prompt",
+            "attribution": "user",
+            "content": "Recap."
+        })
+        .to_string();
+        write_transcript(
+            &root,
+            "/dev/pts/12",
+            &transcript,
+            &[
+                user,
+                assistant_entry("a1", "stop", Some("ENVOY_STATUS: complete\n\nShipped."), None),
+            ],
+        );
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let mut tracker = Tracker::default();
+        assert_eq!(tracker.tick(&db).written, 1, "first report posts");
+        let (first, _) = db.card("done:%12:a1").unwrap().unwrap();
+        db.swipe(&Swipe {
+            card: first.id.clone(),
+            action: "skipped".to_owned(),
+            option: None,
+            text: None,
+            note: None,
+            draft: None,
+            until_ms: None,
+            reason: None,
+            at_ms: events::now_ms(),
+        })
+        .unwrap();
+        // The typed skill prompt starts a new turn that has not answered yet.
+        append_transcript(&transcript, &[skill]);
+        let before = done_cards(&db).len();
+        tracker.tick(&db);
+        assert_eq!(done_cards(&db).len(), before, "a typed request posts nothing before its answer");
+        append_transcript(
+            &transcript,
+            &[assistant_entry("a2", "stop", Some("REPLAY-SECOND"), None)],
+        );
+        tracker.tick(&db);
+        let queue = done_cards(&db);
+        assert!(
+            queue.len() == 1 && queue[0].id == "done:%12:a2" && queue[0].title == "REPLAY-SECOND",
+            "queue: {queue:?}"
+        );
+        assert!(
+            queue[0].body.as_deref().is_some_and(|body| !body.contains("ENVOY_STATUS")),
+            "body carries the old report: {:?}",
+            queue[0].body
+        );
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "omp_card_replay_skill_follow_up",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn omp_card_replay_wake_after_skip() {
+    if let Some(root) = child_root("omp_card_replay_wake_after_skip") {
+        fs::write(root.join("tmux-waiting"), b"").unwrap();
+        let transcript = root.join("transcript.jsonl");
+        let user = serde_json::json!({
+            "type": "message",
+            "id": "u1",
+            "message": {"role": "user", "content": [{"type": "text", "text": "Ship it."}]}
+        })
+        .to_string();
+        let wake = serde_json::json!({
+            "type": "custom_message",
+            "id": "c1",
+            "customType": "async-result",
+            "content": "bg_1 finished"
+        })
+        .to_string();
+        write_transcript(
+            &root,
+            "/dev/pts/12",
+            &transcript,
+            &[
+                user,
+                assistant_entry("a1", "stop", Some("ENVOY_STATUS: complete\n\nShipped."), None),
+            ],
+        );
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let mut tracker = Tracker::default();
+        assert_eq!(tracker.tick(&db).written, 1, "first report posts");
+        let (first, _) = db.card("done:%12:a1").unwrap().unwrap();
+        db.swipe(&Swipe {
+            card: first.id.clone(),
+            action: "skipped".to_owned(),
+            option: None,
+            text: None,
+            note: None,
+            draft: None,
+            until_ms: None,
+            reason: None,
+            at_ms: events::now_ms(),
+        })
+        .unwrap();
+        append_transcript(&transcript, &[wake]);
+        tracker.tick(&db);
+        append_transcript(
+            &transcript,
+            &[assistant_entry("a2", "stop", Some("Background job finished."), None)],
+        );
+        tracker.tick(&db);
+        let queue = done_cards(&db);
+        assert!(
+            queue.len() == 1 && queue[0].id == "done:%12:a2",
+            "queue: {queue:?}"
+        );
+        assert!(
+            !queue[0].body.as_deref().is_some_and(|body| body.contains("ENVOY_STATUS")),
+            "a handled report came back on a wake: {:?}",
+            queue[0].body
+        );
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "omp_card_replay_wake_after_skip",
         scratch.path(),
         Some(scratch.path()),
         Some(&bin),
@@ -10767,6 +10926,147 @@ fn ompsdk_hand_over_finished_child() {
     );
 }
 
+#[test]
+fn omp_card_replay_hand_over() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("omp_card_replay_hand_over_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn omp_card_replay_hand_over_child() {
+    let Some(root) = child_root("omp_card_replay_hand_over_child") else { return };
+    write_ompsdk_transcript(&root.join("home"), &[ompsdk_entry("e1", "Plan drafted.")]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let transcript = ompsdk_track::transcript_of("sid-1").unwrap();
+    // A native card for this reply, already skipped by the operator on its pane.
+    let native = Card {
+        id: "done:%12:e1".to_owned(),
+        kind: Kind::Info,
+        priority: 1,
+        created_ms: events::now_ms(),
+        source: Source {
+            uri: "tmux://pane/%12".to_owned(),
+            label: "session:1 session".to_owned(),
+            cwd: "/work/project".to_owned(),
+            pane: Some("%12".to_owned()),
+            target: Some("session:1.0".to_owned()),
+        },
+        title: "Plan drafted.".to_owned(),
+        star: Star::default(),
+        options: Vec::new(),
+        allow_other: false,
+        questions: Vec::new(),
+        body: Some("Plan drafted.".to_owned()),
+        refs: vec![transcript.display().to_string()],
+        level: Some("info".to_owned()),
+        tool_call_id: None,
+        record_only: false,
+        gate: None,
+        report_due: false,
+        engine: None,
+        status: Some(events::CardStatus::Reply),
+        checks: Vec::new(),
+        files: Vec::new(),
+    };
+    db.insert_card(&native).unwrap();
+    db.swipe(&Swipe {
+        card: native.id.clone(),
+        action: "skipped".to_owned(),
+        option: None,
+        text: None,
+        note: None,
+        draft: None,
+        until_ms: None,
+        reason: None,
+        at_ms: events::now_ms(),
+    })
+    .unwrap();
+    ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", true, None).unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| fake.count("session/close") == 1);
+    assert!(
+        db.card("done:ompsdk:sid-1:e1").unwrap().is_none(),
+        "the handled reply came back on the ompsdk side"
+    );
+    let (kept, swipe) = db.card("done:%12:e1").unwrap().unwrap();
+    assert_eq!(kept.id, native.id);
+    assert_eq!(swipe.unwrap().action, "skipped", "the skip was lost");
+}
+
+
+#[cfg(unix)]
+#[test]
+fn omp_card_replay_handled_report_not_repeated_on_status_reply() {
+    if let Some(root) = child_root("omp_card_replay_handled_report_not_repeated_on_status_reply") {
+        fs::write(root.join("tmux-waiting"), b"").unwrap();
+        let transcript = root.join("transcript.jsonl");
+        let user = serde_json::json!({
+            "type": "message",
+            "id": "u1",
+            "message": {"role": "user", "content": [{"type": "text", "text": "Ship it."}]}
+        })
+        .to_string();
+        let wake = serde_json::json!({
+            "type": "custom_message",
+            "id": "c1",
+            "customType": "async-result",
+            "content": "bg_1 finished"
+        })
+        .to_string();
+        write_transcript(
+            &root,
+            "/dev/pts/12",
+            &transcript,
+            &[
+                user,
+                assistant_entry("a1", "stop", Some("ENVOY_STATUS: complete\n\nShipped."), None),
+            ],
+        );
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let mut tracker = Tracker::default();
+        assert_eq!(tracker.tick(&db).written, 1, "first report posts");
+        let (first, _) = db.card("done:%12:a1").unwrap().unwrap();
+        db.swipe(&Swipe {
+            card: first.id.clone(),
+            action: "skipped".to_owned(),
+            option: None,
+            text: None,
+            note: None,
+            draft: None,
+            until_ms: None,
+            reason: None,
+            at_ms: events::now_ms(),
+        })
+        .unwrap();
+        append_transcript(&transcript, &[wake]);
+        tracker.tick(&db);
+        // A bare status line after the wake points back to the report and adds no result.
+        append_transcript(
+            &transcript,
+            &[assistant_entry("a2", "stop", Some("ENVOY_STATUS: complete"), None)],
+        );
+        tracker.tick(&db);
+        let queue = done_cards(&db);
+        assert!(
+            queue.iter().all(|card| card.id != "done:%12:a2" || card.body.as_deref().is_none_or(|body| !body.contains("Shipped."))),
+            "the handled report came back on a bare status reply: {queue:?}"
+        );
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "omp_card_replay_handled_report_not_repeated_on_status_reply",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
 #[test]
 fn ompsdk_hand_over_refuses_a_session_already_in_the_pool() {
     let _lock = ompsdk_lock();

@@ -1436,12 +1436,12 @@ pub(crate) fn call_summary(arguments: &Value) -> String {
 /// How the transcript's last assistant message ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnEnd {
-    /// `stopReason` `stop` or `length` with non-blank text. `report` is the latest
-    /// earlier final report since the last user message, kept only when `text` is not a
-    /// final report itself. A final report that only points back to a fuller report with
-    /// the same status and no `R:` line is replaced by that report, and `entry_id` still
-    /// names the last message. A reply omp cut off is never a report. `owed` means the
-    /// latest brief has not received a report with a body.
+    /// `stopReason` `stop` or `length` with non-blank text. `report` is the latest final report
+    /// since the last request (see `starts_request`), kept only when `text` is not a final report
+    /// itself. A final report that only
+    /// points back to a fuller report with the same status and no `R:` line is replaced by that
+    /// report, and `entry_id` still names the last message. A reply omp cut off is never a report.
+    /// `owed` means the latest brief has not received a report with a body.
     Reply { entry_id: String, text: String, report: Option<String>, owed: bool },
     /// `stopReason` `error`. `message` is `errorMessage`, empty when absent.
     Error { entry_id: String, message: String },
@@ -1453,19 +1453,52 @@ pub enum TurnEnd {
     Running,
 }
 
-/// Classify the transcript's last assistant message the way omp settles a run:
-/// `error` is an error, `aborted` is idle, a `stop` with text is done. A trailing
+/// Whether `value` begins a new turn. That is a message the user typed, a `/skill:`, collab or
+/// btw prompt the user sent, or a developer message omp marks user-initiated. An agent-loaded
+/// skill, a notice and a wake do not start a turn.
+fn starts_request(value: &Value) -> bool {
+    let user_prompt = |entry: &Value| {
+        matches!(entry.get("customType").and_then(Value::as_str), Some("skill-prompt" | "collab-prompt" | "btw-inject"))
+            && entry.get("attribution").and_then(Value::as_str) == Some("user")
+    };
+    match value.get("type").and_then(Value::as_str) {
+        Some("custom_message") => user_prompt(value),
+        Some("message") => {
+            let Some(message) = value.get("message") else {
+                return false;
+            };
+            match message.get("role").and_then(Value::as_str) {
+                Some("user") => true,
+                Some("custom") => user_prompt(message),
+                Some("developer") => message.get("userInitiated").and_then(Value::as_bool) == Some(true),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Classify the transcript's last assistant message the way omp settles a run.
+/// `error` is an error, `aborted` is idle, and a `stop` with text is done. A trailing
 /// delivered background-job result (`async-result`) or supervised-process exit
 /// (`launch-completion`) wakes the run. It reads as `Running` until the resumed turn
-/// writes its next message.
+/// writes its next message. A request starts a new turn. The reply before it is then no
+/// longer the run's outcome. With no reply after the latest request, nothing is left to
+/// publish, and the result is `None`.
 pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
     // (entry id, stopReason, errorMessage, non-blank text)
     type Last = (String, Option<String>, Option<String>, Option<String>);
     let mut last: Option<Last> = None;
-    let mut report: Option<String> = None;
+    // The latest final report since the latest request, and the entry that wrote it.
+    let mut report: Option<(String, String)> = None;
     let mut owed = false;
     let mut woken = false;
     scan_jsonl(transcript, |value| {
+        if starts_request(&value) {
+            report = None;
+            last = None;
+            woken = false;
+        }
         if value.get("type").and_then(Value::as_str) == Some("custom_message") {
             if matches!(
                 value.get("customType").and_then(Value::as_str),
@@ -1481,35 +1514,31 @@ pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
         if hands_over_brief(message) {
             owed = true;
         }
-        match message.get("role").and_then(Value::as_str) {
-            Some("user") => {
-                report = None;
-                woken = false;
-            }
-            Some("assistant") => {
-                let Some(id) = value.get("id").and_then(Value::as_str) else {
-                    return true;
-                };
-                let text = text_blocks(message).filter(|text| !text.trim().is_empty());
-                if !cut_off(message)
-                    && let Some(text) = text.as_deref()
-                    && let Some((status, body)) = final_report(text)
-                {
-                    // A todo reminder after the report draws a bare status reply that points back to it.
-                    let points_back = !has_result(body)
-                        && report.as_deref().and_then(final_report).is_some_and(|(kept, body)| kept == status && has_result(body));
-                    if !points_back {
-                        report = Some(text.to_owned());
-                    }
-                    if !body.is_empty() {
-                        owed = false;
-                    }
+        if message.get("role").and_then(Value::as_str) == Some("assistant") {
+            let Some(id) = value.get("id").and_then(Value::as_str) else {
+                return true;
+            };
+            let text = text_blocks(message).filter(|text| !text.trim().is_empty());
+            if !cut_off(message)
+                && let Some(text) = text.as_deref()
+                && let Some((status, body)) = final_report(text)
+            {
+                // A todo reminder after the report draws a bare status reply that points back to it.
+                let points_back = !has_result(body)
+                    && report
+                        .as_ref()
+                        .and_then(|(_, kept)| final_report(kept))
+                        .is_some_and(|(kept, body)| kept == status && has_result(body));
+                if !points_back {
+                    report = Some((id.to_owned(), text.to_owned()));
                 }
-                let field = |key| message.get(key).and_then(Value::as_str).map(str::to_owned);
-                last = Some((id.to_owned(), field("stopReason"), field("errorMessage"), text));
-                woken = false;
+                if !body.is_empty() {
+                    owed = false;
+                }
             }
-            _ => {}
+            let field = |key| message.get(key).and_then(Value::as_str).map(str::to_owned);
+            last = Some((id.to_owned(), field("stopReason"), field("errorMessage"), text));
+            woken = false;
         }
         true
     })?;
@@ -1522,8 +1551,9 @@ pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
         match (stop.as_deref(), text) {
             (Some("stop" | "length"), Some(text)) => {
                 let (text, report) = match report {
-                    Some(report) if final_report(&text).is_some() => (report, None),
-                    report => (text, report),
+                    Some((_, report)) if final_report(&text).is_some() => (report, None),
+                    Some((_, report)) => (text, Some(report)),
+                    None => (text, None),
                 };
                 TurnEnd::Reply { report, entry_id, text, owed }
             }
@@ -2719,6 +2749,49 @@ mod tests {
         let open = open_todos(&path).unwrap();
         fs::remove_file(path).unwrap();
         open
+    }
+
+    #[test]
+    fn turn_end_drops_a_reply_that_a_later_request_supersedes() {
+        let user = r#"{"type":"message","id":"u1","message":{"role":"user","content":[{"type":"text","text":"go"}]}}"#;
+        let report = r#"{"type":"message","id":"a1","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ENVOY_STATUS: complete\n\nShipped."}]}}"#;
+        let skill = r#"{"type":"custom_message","id":"s1","customType":"skill-prompt","attribution":"user","content":"Recap."}"#;
+        let wrapped_skill = r#"{"type":"message","id":"s2","message":{"role":"custom","customType":"skill-prompt","attribution":"user","content":"Recap."}}"#;
+        let peer = r#"{"type":"custom_message","id":"p1","customType":"irc:incoming","content":"hi"}"#;
+        let agent_skill = r#"{"type":"custom_message","id":"g1","customType":"skill-prompt","attribution":"agent","content":"Loaded."}"#;
+        let answer = r#"{"type":"message","id":"a2","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"REPLAY-SECOND"}]}}"#;
+        // A typed request with no answer yet leaves nothing to publish.
+        assert_eq!(turn_end_of(&[user, report, skill]), None);
+        assert_eq!(turn_end_of(&[user, report, wrapped_skill]), None);
+        // The request's own answer carries no old report.
+        assert_eq!(
+            turn_end_of(&[user, report, skill, answer]),
+            Some(TurnEnd::Reply {
+                entry_id: "a2".into(),
+                text: "REPLAY-SECOND".into(),
+                report: None,
+                owed: false,
+            })
+        );
+        // An agent-attributed skill and a peer message leave the report standing.
+        assert_eq!(
+            turn_end_of(&[user, report, agent_skill, answer]),
+            Some(TurnEnd::Reply {
+                entry_id: "a2".into(),
+                text: "REPLAY-SECOND".into(),
+                report: Some("ENVOY_STATUS: complete\n\nShipped.".into()),
+                owed: false,
+            })
+        );
+        assert_eq!(
+            turn_end_of(&[user, report, peer, answer]),
+            Some(TurnEnd::Reply {
+                entry_id: "a2".into(),
+                text: "REPLAY-SECOND".into(),
+                report: Some("ENVOY_STATUS: complete\n\nShipped.".into()),
+                owed: false,
+            })
+        );
     }
 
     #[test]
