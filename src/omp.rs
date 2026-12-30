@@ -1438,11 +1438,13 @@ pub(crate) fn call_summary(arguments: &Value) -> String {
 pub enum TurnEnd {
     /// `stopReason` `stop` or `length` with non-blank text. `report` is the latest final report
     /// since the last request (see `starts_request`), kept only when `text` is not a final report
-    /// itself. A final report that only
-    /// points back to a fuller report with the same status and no `R:` line is replaced by that
-    /// report, and `entry_id` still names the last message. A reply omp cut off is never a report.
-    /// `owed` means the latest brief has not received a report with a body.
-    Reply { entry_id: String, text: String, report: Option<String>, owed: bool },
+    /// itself. `earlier` lists the entries that wrote the kept report and each settled reply
+    /// before this one since that request. A card uses it to tell whether the report already has
+    /// a verdict. A final report that only points back to a fuller report with the same status and
+    /// no `R:` line is replaced by that report, and `entry_id` still names the last message. A
+    /// reply omp cut off is never a report. `owed` means the latest brief has not received a
+    /// report with a body.
+    Reply { entry_id: String, text: String, report: Option<String>, earlier: Vec<String>, owed: bool },
     /// `stopReason` `error`. `message` is `errorMessage`, empty when absent.
     Error { entry_id: String, message: String },
     /// `stopReason` `aborted`: an interrupt or a terminal tool ended the run.
@@ -1550,12 +1552,12 @@ pub fn turn_end(transcript: &Path) -> io::Result<Option<TurnEnd>> {
     } else {
         match (stop.as_deref(), text) {
             (Some("stop" | "length"), Some(text)) => {
-                let (text, report) = match report {
-                    Some((_, report)) if final_report(&text).is_some() => (report, None),
-                    Some((_, report)) => (text, Some(report)),
-                    None => (text, None),
+                let (text, report, earlier) = match report {
+                    Some((entry, report)) if final_report(&text).is_some() => (report, None, vec![entry]),
+                    Some((entry, report)) => (text, Some(report), vec![entry]),
+                    None => (text, None, Vec::new()),
                 };
-                TurnEnd::Reply { report, entry_id, text, owed }
+                TurnEnd::Reply { report, earlier, entry_id, text, owed }
             }
             (Some("error"), _) => TurnEnd::Error {
                 entry_id,
@@ -2636,6 +2638,7 @@ mod tests {
                 entry_id: "a2".into(),
                 text: "Background job finished.".into(),
                 report: Some("ENVOY_STATUS: complete\n\nShipped.".into()),
+                earlier: vec!["a1".into()],
                 owed: false,
             })
         );
@@ -2647,6 +2650,7 @@ mod tests {
                 entry_id: "a2".into(),
                 text: "Background job finished.".into(),
                 report: None,
+                earlier: Vec::new(),
                 owed: false,
             })
         );
@@ -2656,6 +2660,7 @@ mod tests {
                 entry_id: "a1".into(),
                 text: "ENVOY_STATUS: complete\n\nShipped.".into(),
                 report: None,
+                earlier: vec!["a1".into()],
                 owed: false,
             })
         );
@@ -2665,6 +2670,7 @@ mod tests {
                 entry_id: "a2".into(),
                 text: "Background job finished.".into(),
                 report: None,
+                earlier: Vec::new(),
                 owed: false,
             })
         );
@@ -2678,6 +2684,7 @@ mod tests {
                 entry_id: "a3".into(),
                 text: "ENVOY_STATUS: complete\nS: Asked.\nR: Shipped.".into(),
                 report: None,
+                earlier: vec!["f1".into()],
                 owed: false,
             })
         );
@@ -2687,6 +2694,7 @@ mod tests {
                 entry_id: "a4".into(),
                 text: "ENVOY_STATUS: incomplete\n\nThe push failed.".into(),
                 report: None,
+                earlier: vec!["a4".into()],
                 owed: false,
             })
         );
@@ -2700,16 +2708,17 @@ mod tests {
                 entry_id: "a5".into(),
                 text: "Closing note.".into(),
                 report: Some("S: Shipped.\nR: Gate passed.\nENVOY_STATUS: complete".into()),
+                earlier: vec!["a6".into()],
                 owed: false,
             })
         );
         assert_eq!(
             turn_end_of(&[user, cut, closing]),
-            Some(TurnEnd::Reply { entry_id: "a5".into(), text: "Closing note.".into(), report: None, owed: false })
+            Some(TurnEnd::Reply { entry_id: "a5".into(), text: "Closing note.".into(), report: None, earlier: Vec::new(), owed: false })
         );
         assert_eq!(
             turn_end_of(&[user, length]),
-            Some(TurnEnd::Reply { entry_id: "l1".into(), text: "Cut off".into(), report: None, owed: false })
+            Some(TurnEnd::Reply { entry_id: "l1".into(), text: "Cut off".into(), report: None, earlier: Vec::new(), owed: false })
         );
         assert_eq!(
             turn_end_of(&[user, tool_use, error]),
@@ -2733,6 +2742,7 @@ mod tests {
                 entry_id: "a2".into(),
                 text: "S: Asked.\nR: Shipped.\nENVOY_STATUS: complete".into(),
                 report: None,
+                earlier: vec!["a1".into()],
                 owed: false,
             })
         );
@@ -2770,6 +2780,7 @@ mod tests {
                 entry_id: "a2".into(),
                 text: "REPLAY-SECOND".into(),
                 report: None,
+                earlier: Vec::new(),
                 owed: false,
             })
         );
@@ -2780,6 +2791,7 @@ mod tests {
                 entry_id: "a2".into(),
                 text: "REPLAY-SECOND".into(),
                 report: Some("ENVOY_STATUS: complete\n\nShipped.".into()),
+                earlier: vec!["a1".into()],
                 owed: false,
             })
         );
@@ -2789,6 +2801,7 @@ mod tests {
                 entry_id: "a2".into(),
                 text: "REPLAY-SECOND".into(),
                 report: Some("ENVOY_STATUS: complete\n\nShipped.".into()),
+                earlier: vec!["a1".into()],
                 owed: false,
             })
         );

@@ -2096,7 +2096,16 @@ fn queue_turn_card(
             };
             (entry_id, turn)
         }
-        omp::TurnEnd::Reply { entry_id, text, report, owed } => {
+        omp::TurnEnd::Reply { entry_id, text, report, earlier, owed } => {
+            let answered = match handled(db, &earlier, "done") {
+                None => return false,
+                Some(answered) => answered,
+            };
+            // A reply that only points back to a report with a verdict has nothing new to post.
+            if report.is_none() && !earlier.is_empty() && answered {
+                return true;
+            }
+            let report = report.filter(|_| !answered);
             let pending: Vec<String> = if owed { Vec::new() } else { omp::verification_items(&text).into_iter().map(str::to_owned).collect() };
             let mut turn = reply_turn(text, report, investigation, owed);
             if omp::goal_active(path).unwrap_or(false) {
@@ -2959,7 +2968,7 @@ fn raised_by_live_pane(card: &Card, panes: &[tmux::Pane]) -> bool {
 /// or the system's supersede, so the reply was dealt with. A dead pane's queued
 /// card is closed as `pane exited` on the way. `None` means a store error or a
 /// failed swipe, and the caller keeps its retry.
-fn reply_has_card(
+pub(super) fn reply_has_card(
     db: &Db,
     panes: &[tmux::Pane],
     prefix: &str,
@@ -3007,6 +3016,28 @@ fn reply_has_card(
         }
     }
     Some(has_card)
+}
+
+/// Whether a report's earlier reply already has a verdict from the user. Such a report must not
+/// be carried into a new card. A card whose latest swipe is `later` or is a system move such as
+/// `superseded`, `pane exited`, `resumed in pane` or `resumed before shown` has no verdict.
+/// `None` means a store error, and the caller retries.
+fn handled(db: &Db, entries: &[String], prefix: &str) -> Option<bool> {
+    let mut any = false;
+    for entry in entries {
+        for (_, swipe) in db.reply_cards(prefix, entry).ok()? {
+            if let Some(swipe) = swipe {
+                let system = matches!(
+                    swipe.reason.as_deref(),
+                    Some("superseded" | "pane exited" | "resumed in pane" | "resumed before shown")
+                );
+                if swipe.action != "later" && !system {
+                    any = true;
+                }
+            }
+        }
+    }
+    Some(any)
 }
 
 fn answer_ask(db: &Db, card: &Card, req: &AnswerReq, launch: &Launch) -> Result<(), String> {

@@ -9,7 +9,7 @@ pub(crate) use audit::run_audit;
 use super::{
     DEFAULT_SESSION, Launch, Peek, Start, TickReport, answers_of, brief_heading, brief_opening, default_executor_effort,
     dispatch_prompt, finish_cards, workdir, record_swipe, reply_turn, report_request, shell_quote, spoken,
-    supersede_info_cards, trail, turn_card,
+    reply_has_card, supersede_info_cards, trail, turn_card,
 };
 use crate::db::Db;
 use crate::events::{self, Answer, AnswerReq, Card, CardOption, CardQuestion, CardStatus, Kind, Source, Star};
@@ -1361,17 +1361,15 @@ pub(super) fn leaves_step_open(card: &Card) -> bool {
 fn publish(memo: &mut Memo, db: &Db, entry: &Entry, card: Card) -> usize {
     let mut written = 0;
     let transcript = card.refs.first().map_or("", String::as_str).to_owned();
-    // A reply a pane already settled keeps its verdict. The check counts only earlier cards of this transcript.
+    // A reply a pane already settled keeps its verdict. The pane list is empty. An open pane card
+    // closes as `pane exited` and moves to ompsdk once.
     let entry_id = card.id.rsplit_once(':').map_or("", |(_, entry)| entry).to_owned();
-    let known = match db.reply_cards("done", &entry_id) {
-        Ok(priors) => priors.iter().any(|(prior, swipe)| {
-            prior.refs.first().map(String::as_str) == Some(transcript.as_str())
-                && swipe.as_ref().is_some_and(|swipe| swipe.reason.as_deref() != Some("pane exited"))
-        }),
-        Err(error) => {
-            eprintln!("triage: ompsdk: could not read {}: {error}", card.id);
+    let known = match reply_has_card(db, &[], "done", &entry_id, &card.id, &mut written) {
+        None => {
+            eprintln!("triage: ompsdk: could not read {}", card.id);
             return 0;
         }
+        Some(known) => known,
     };
     if !known {
         match db.insert_card(&card) {
