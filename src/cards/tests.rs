@@ -11802,13 +11802,11 @@ const GOAWAY: &str = "Bedrock us-east-1: connection lost mid-reply (http2: serve
 #[test]
 fn ompsdk_mid_reply_loss_continues_the_session_without_a_stopped_card() {
     let _lock = ompsdk_lock();
-    let scratch = Scratch::new();
-    run_child(
-        "ompsdk_mid_reply_child",
-        scratch.path(),
-        Some(&scratch.path().join("home")),
-        None,
-    );
+    for case in ["report", "outage", "exhausted", "frozen", "running"] {
+        let scratch = Scratch::new();
+        fs::write(scratch.path().join("case"), case).unwrap();
+        run_child("ompsdk_mid_reply_child", scratch.path(), Some(&scratch.path().join("home")), None);
+    }
 }
 
 #[test]
@@ -11816,17 +11814,61 @@ fn ompsdk_mid_reply_child() {
     let Some(root) = child_root("ompsdk_mid_reply_child") else {
         return;
     };
-    let user = json!({"type": "message", "id": "u1", "message": {"role": "user", "content": [{"type": "text", "text": "go"}]}});
-    write_ompsdk_transcript(&root.join("home"), &[user, ompsdk_mid_reply_entry("e1", GOAWAY)]);
+    let case = fs::read_to_string(root.join("case")).unwrap();
+    let home = root.join("home");
+    let exhausted = format!("Retry budget exhausted after 14 retries: {GOAWAY}");
+    let error = if case == "exhausted" { &exhausted } else { GOAWAY };
+    let mut rows = vec![ompsdk_mid_reply_entry("e1", error)];
+    write_ompsdk_transcript(&home, &rows);
     let db = Db::open(&root.join("triage.db")).unwrap();
     let fake = FakeOmpsdk::start(&root);
     let launch = ompsdk_launch(&fake);
-    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO plain");
+    let heading = if case == "running" { "SCENARIO hold" } else { "SCENARIO plain" };
+    let brief = ompsdk_brief(&root, "brief.md", heading);
     ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, Start::Goal, None, "Mid reply").unwrap();
     let mut memo = ompsdk_track::Memo::default();
-    ompsdk_tick_until(&mut memo, &db, &launch, 30_000, || !cut_prompts(&fake).is_empty());
-    assert!(stopped_card(&db).is_none(), "a mid-reply loss must not write a stopped card");
-    assert_eq!(cut_prompts(&fake).len(), 1, "exactly one continuation for one loss");
+    if case == "running" {
+        wait_for(&fake, |m| m["method"] == "session/prompt");
+        for _ in 0..40 { memo.tick(&db, &launch); }
+        assert_eq!(fake.count("session/prompt"), 1);
+        assert!(db.unresolved_cards().unwrap().is_empty());
+        return;
+    }
+    if case == "exhausted" {
+        ompsdk_poll_until(&mut memo, &db, &launch, |db| {
+            !db.unresolved_cards().unwrap().is_empty() || !cut_prompts(&fake).is_empty()
+        });
+        assert!(cut_prompts(&fake).is_empty(), "an exhausted budget must be terminal");
+        assert!(db.card("done:ompsdk:sid-1:e1").unwrap().unwrap().0.body.unwrap().contains(&exhausted));
+        return;
+    }
+    let limit = if case == "outage" { 5 } else { 1 };
+    for n in 1..=limit {
+        ompsdk_tick_until(&mut memo, &db, &launch, 30_000, || {
+            cut_prompts(&fake).len() >= n || !db.unresolved_cards().unwrap().is_empty()
+        });
+        assert_eq!(cut_prompts(&fake).len(), n);
+        assert!(db.unresolved_cards().unwrap().is_empty());
+        if case == "outage" {
+            rows.push(ompsdk_mid_reply_entry(&format!("loss{n}"), "OpenCode Go: connection lost mid-reply (http2: client connection lost)"));
+            write_ompsdk_transcript(&home, &rows);
+        }
+    }
+    if case == "report" {
+        rows.push(ompsdk_entry("done", "ENVOY_STATUS: complete\n\nRecovered."));
+        write_ompsdk_transcript(&home, &rows);
+        ompsdk_poll_until(&mut memo, &db, &launch, |_| fake.count("session/close") == 1);
+        let cards = db.unresolved_cards().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].id, "done:ompsdk:sid-1:done");
+    } else {
+        ompsdk_tick_until(&mut memo, &db, &launch, 30_000, || stopped_card(&db).is_some());
+        let card = stopped_card(&db).unwrap();
+        let reason = if case == "frozen" { "stopped saving its transcript" } else { "cut 6 times in a row" };
+        assert!(card.body.as_deref().unwrap().contains(reason), "{card:?}");
+        if case == "frozen" { assert_eq!(fake.count("session/close"), 0); }
+    }
+    assert_eq!(cut_prompts(&fake).len(), limit);
 }
 
 // A different provider with another transport detail takes the same path.
