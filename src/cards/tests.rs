@@ -4223,6 +4223,79 @@ fn omp_card_replay_wake_after_skip() {
 
 #[cfg(unix)]
 #[test]
+fn omp_card_replay_handled_report_not_carried_by_todo_reminder() {
+    if let Some(root) = child_root("omp_card_replay_handled_report_not_carried_by_todo_reminder") {
+        fs::write(root.join("tmux-waiting"), b"").unwrap();
+        let transcript = root.join("transcript.jsonl");
+        let user = serde_json::json!({
+            "type": "message",
+            "id": "u1",
+            "message": {"role": "user", "content": [{"type": "text", "text": "Ship it."}]}
+        })
+        .to_string();
+        let todo = serde_json::json!({
+            "type": "message",
+            "id": "d1",
+            "message": {"role": "developer", "content": [{"type": "text", "text": "You stopped with 1 incomplete todo item(s)"}]}
+        })
+        .to_string();
+        write_transcript(
+            &root,
+            "/dev/pts/12",
+            &transcript,
+            &[
+                user,
+                assistant_entry("a1", "stop", Some("ENVOY_STATUS: complete\n\nShipped."), None),
+            ],
+        );
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let mut tracker = Tracker::default();
+        assert_eq!(tracker.tick(&db).written, 1, "first report posts");
+        let (first, _) = db.card("done:%12:a1").unwrap().unwrap();
+        db.swipe(&Swipe {
+            card: first.id.clone(),
+            action: "done".to_owned(),
+            option: None,
+            text: None,
+            note: None,
+            draft: None,
+            until_ms: None,
+            reason: None,
+            at_ms: events::now_ms(),
+        })
+        .unwrap();
+        append_transcript(&transcript, &[todo]);
+        tracker.tick(&db);
+        append_transcript(
+            &transcript,
+            &[assistant_entry("a2", "stop", Some("Background job finished."), None)],
+        );
+        tracker.tick(&db);
+        let queue = done_cards(&db);
+        assert!(
+            queue.len() == 1 && queue[0].id == "done:%12:a2",
+            "queue: {queue:?}"
+        );
+        assert!(
+            !queue[0].body.as_deref().is_some_and(|body| body.contains("Shipped.")),
+            "a handled report came back on a todo reminder: {:?}",
+            queue[0].body
+        );
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "omp_card_replay_handled_report_not_carried_by_todo_reminder",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn wake_pending_defers_info_card() {
     if let Some(root) = child_root("wake_pending_defers_info_card") {
         fs::write(root.join("tmux-waiting"), b"").unwrap();
@@ -10995,6 +11068,77 @@ fn omp_card_replay_hand_over_child() {
     let (kept, swipe) = db.card("done:%12:e1").unwrap().unwrap();
     assert_eq!(kept.id, native.id);
     assert_eq!(swipe.unwrap().action, "skipped", "the skip was lost");
+}
+
+#[test]
+fn omp_card_replay_hand_over_pane_exited_moves_once() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("omp_card_replay_hand_over_pane_exited_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn omp_card_replay_hand_over_pane_exited_child() {
+    let Some(root) = child_root("omp_card_replay_hand_over_pane_exited_child") else { return };
+    write_ompsdk_transcript(&root.join("home"), &[ompsdk_entry("e1", "Plan drafted.")]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let transcript = ompsdk_track::transcript_of("sid-1").unwrap();
+    // A native card whose pane exited before the operator answered. It must move once.
+    let native = Card {
+        id: "done:%12:e1".to_owned(),
+        kind: Kind::Info,
+        priority: 1,
+        created_ms: events::now_ms(),
+        source: Source {
+            uri: "tmux://pane/%12".to_owned(),
+            label: "session:1 session".to_owned(),
+            cwd: "/work/project".to_owned(),
+            pane: Some("%12".to_owned()),
+            target: Some("session:1.0".to_owned()),
+        },
+        title: "Plan drafted.".to_owned(),
+        star: Star::default(),
+        options: Vec::new(),
+        allow_other: false,
+        questions: Vec::new(),
+        body: Some("Plan drafted.".to_owned()),
+        refs: vec![transcript.display().to_string()],
+        level: Some("info".to_owned()),
+        tool_call_id: None,
+        record_only: false,
+        gate: None,
+        report_due: false,
+        engine: None,
+        status: Some(events::CardStatus::Reply),
+        checks: Vec::new(),
+        files: Vec::new(),
+    };
+    db.insert_card(&native).unwrap();
+    db.swipe(&Swipe {
+        card: native.id.clone(),
+        action: "done".to_owned(),
+        option: None,
+        text: None,
+        note: None,
+        draft: None,
+        until_ms: None,
+        reason: Some("pane exited".to_owned()),
+        at_ms: events::now_ms(),
+    })
+    .unwrap();
+    ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", true, None).unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| fake.count("session/close") == 1);
+    let moved: Vec<_> = db
+        .reply_cards("done", "e1")
+        .unwrap()
+        .into_iter()
+        .filter(|(card, _)| card.id.starts_with("done:ompsdk:"))
+        .collect();
+    assert_eq!(moved.len(), 1, "a pane-exited reply must move exactly once: {moved:?}");
 }
 
 
