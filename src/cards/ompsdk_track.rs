@@ -1361,13 +1361,25 @@ pub(super) fn leaves_step_open(card: &Card) -> bool {
 fn publish(memo: &mut Memo, db: &Db, entry: &Entry, card: Card) -> usize {
     let mut written = 0;
     let transcript = card.refs.first().map_or("", String::as_str).to_owned();
-    // Store the card before its predecessors close. A failed insert leaves the older card open
-    // and the session unsettled, and the next tick posts it again.
-    match db.insert_card(&card) {
-        Ok(inserted) => written += usize::from(inserted),
+    // A reply a pane already settled keeps its verdict. The check counts only earlier cards of this transcript.
+    let entry_id = card.id.rsplit_once(':').map_or("", |(_, entry)| entry).to_owned();
+    let known = match db.reply_cards("done", &entry_id) {
+        Ok(priors) => priors.iter().any(|(prior, swipe)| {
+            prior.refs.first().map(String::as_str) == Some(transcript.as_str())
+                && swipe.as_ref().is_some_and(|swipe| swipe.reason.as_deref() != Some("pane exited"))
+        }),
         Err(error) => {
-            eprintln!("triage: ompsdk: could not post {}: {error}", card.id);
+            eprintln!("triage: ompsdk: could not read {}: {error}", card.id);
             return 0;
+        }
+    };
+    if !known {
+        match db.insert_card(&card) {
+            Ok(inserted) => written += usize::from(inserted),
+            Err(error) => {
+                eprintln!("triage: ompsdk: could not post {}: {error}", card.id);
+                return 0;
+            }
         }
     }
     supersede_info_cards(db, &card.id, &transcript, None, &mut written);

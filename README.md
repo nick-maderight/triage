@@ -101,9 +101,9 @@ For a draft without an inbox card, pipe the brief to `triage draft`. It prints t
 
 ### ompsdk sessions
 
-`/to-triage` in an interactive omp session posts the session to `/v1/sessions/hand-over`, then closes the CLI. Triage takes the session over as a briefless session. Its finished turns end in a reply card, and a continue prompt follows only a turn with a status line. Because the pool cannot carry goal, vibe and loop modes, the hand-over refuses them.
+`/to-triage` in an interactive omp session posts the session to `/v1/sessions/hand-over`, then closes the CLI. Triage takes the session over as a briefless session. Its finished turns end in a reply card, and a continue prompt follows only a turn with a status line. A reply that already has a card keeps its verdict. The operator's skip or answer stands. The pool does not post that reply again. Because the pool cannot carry goal, vibe and loop modes, the hand-over refuses them.
 
-An omp session in a tmux window is an omp process of its own that holds a few hundred megabytes for as long as it runs. The ompsdk engine runs sessions inside the ompsdk daemon instead. Every triage session on that engine shares one `omp acp` process in the daemon's `triage` pool. Autorules rules run with `AUTORULES_OMP_ENGINE=ompsdk` share a second process in the `autorules` pool. The ompsdk README in `~/Documents/projects/ompsdk` explains the pools.
+A typed request ends the report before it. The request's own answer gets a card of its own. An `async-result` or `launch-completion` wake keeps the report until its reply arrives.
 
 The daemon launches on ompsdk unless `--engine` names another. Engine in the session sheet chooses per launch. Triage uses pool `triage` with lifetime `durable` and connects through `--ompsdk-socket`. It opens no tmux window. The engine needs `ompsdkd.service`.
 
