@@ -4296,6 +4296,75 @@ fn omp_card_replay_handled_report_not_carried_by_todo_reminder() {
 
 #[cfg(unix)]
 #[test]
+fn omp_card_replay_repeated_answer_still_posts() {
+    if let Some(root) = child_root("omp_card_replay_repeated_answer_still_posts") {
+        fs::write(root.join("tmux-waiting"), b"").unwrap();
+        let transcript = root.join("transcript.jsonl");
+        let user = serde_json::json!({
+            "type": "message",
+            "id": "u1",
+            "message": {"role": "user", "content": [{"type": "text", "text": "Ship it."}]}
+        })
+        .to_string();
+        write_transcript(
+            &root,
+            "/dev/pts/12",
+            &transcript,
+            &[
+                user,
+                assistant_entry("a1", "stop", Some("ENVOY_STATUS: complete\n\nShipped."), None),
+            ],
+        );
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let mut tracker = Tracker::default();
+        assert_eq!(tracker.tick(&db).written, 1, "first report posts");
+        let (first, _) = db.card("done:%12:a1").unwrap().unwrap();
+        db.swipe(&Swipe {
+            card: first.id.clone(),
+            action: "done".to_owned(),
+            option: None,
+            text: None,
+            note: None,
+            draft: None,
+            until_ms: None,
+            reason: None,
+            at_ms: events::now_ms(),
+        })
+        .unwrap();
+        // A new request whose answer repeats the first answer's words still gets its own card.
+        let again = serde_json::json!({
+            "type": "message",
+            "id": "u2",
+            "message": {"role": "user", "content": [{"type": "text", "text": "Again."}]}
+        })
+        .to_string();
+        append_transcript(&transcript, &[again]);
+        tracker.tick(&db);
+        append_transcript(
+            &transcript,
+            &[assistant_entry("a2", "stop", Some("Shipped."), None)],
+        );
+        tracker.tick(&db);
+        let queue = done_cards(&db);
+        assert!(
+            queue.iter().any(|card| card.id == "done:%12:a2"),
+            "a repeated answer was not posted: {queue:?}"
+        );
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "omp_card_replay_repeated_answer_still_posts",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn wake_pending_defers_info_card() {
     if let Some(root) = child_root("wake_pending_defers_info_card") {
         fs::write(root.join("tmux-waiting"), b"").unwrap();
@@ -11068,6 +11137,157 @@ fn omp_card_replay_hand_over_child() {
     let (kept, swipe) = db.card("done:%12:e1").unwrap().unwrap();
     assert_eq!(kept.id, native.id);
     assert_eq!(swipe.unwrap().action, "skipped", "the skip was lost");
+}
+
+#[test]
+fn omp_card_replay_hand_over_later_entry_still_arrives() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("omp_card_replay_hand_over_later_entry_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn omp_card_replay_hand_over_later_entry_child() {
+    let Some(root) = child_root("omp_card_replay_hand_over_later_entry_child") else { return };
+    write_ompsdk_transcript(&root.join("home"), &[ompsdk_entry("e1", "Plan drafted."), ompsdk_entry("e2", "Second plan.")]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", true, None).unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |db| db.card("done:ompsdk:sid-1:e2").unwrap().is_some());
+    assert!(db.card("done:ompsdk:sid-1:e2").unwrap().is_some(), "a later entry must still arrive");
+}
+
+#[test]
+fn omp_card_replay_hand_over_open_card_moves_once() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("omp_card_replay_hand_over_open_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn omp_card_replay_hand_over_open_child() {
+    let Some(root) = child_root("omp_card_replay_hand_over_open_child") else { return };
+    write_ompsdk_transcript(&root.join("home"), &[ompsdk_entry("e1", "Plan drafted.")]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let transcript = ompsdk_track::transcript_of("sid-1").unwrap();
+    // A native card still open on a live pane. It has no swipe. It moves once.
+    let native = Card {
+        id: "done:%12:e1".to_owned(),
+        kind: Kind::Info,
+        priority: 1,
+        created_ms: events::now_ms(),
+        source: Source {
+            uri: "tmux://pane/%12".to_owned(),
+            label: "session:1 session".to_owned(),
+            cwd: "/work/project".to_owned(),
+            pane: Some("%12".to_owned()),
+            target: Some("session:1.0".to_owned()),
+        },
+        title: "Plan drafted.".to_owned(),
+        star: Star::default(),
+        options: Vec::new(),
+        allow_other: false,
+        questions: Vec::new(),
+        body: Some("Plan drafted.".to_owned()),
+        refs: vec![transcript.display().to_string()],
+        level: Some("info".to_owned()),
+        tool_call_id: None,
+        record_only: false,
+        gate: None,
+        report_due: false,
+        engine: None,
+        status: Some(events::CardStatus::Reply),
+        checks: Vec::new(),
+        files: Vec::new(),
+    };
+    db.insert_card(&native).unwrap();
+    ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", true, None).unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| fake.count("session/close") == 1);
+    let moved: Vec<_> = db
+        .reply_cards("done", "e1")
+        .unwrap()
+        .into_iter()
+        .filter(|(card, _)| card.id.starts_with("done:ompsdk:"))
+        .collect();
+    assert_eq!(moved.len(), 1, "an open card must move exactly once: {moved:?}");
+}
+
+#[test]
+fn omp_card_replay_hand_over_grace_held_card_moves_once() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("omp_card_replay_hand_over_grace_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn omp_card_replay_hand_over_grace_child() {
+    let Some(root) = child_root("omp_card_replay_hand_over_grace_child") else { return };
+    write_ompsdk_transcript(&root.join("home"), &[ompsdk_entry("e1", "Plan drafted.")]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let transcript = ompsdk_track::transcript_of("sid-1").unwrap();
+    // A native card held in its grace window. A `later` hold is not a verdict. It moves once.
+    let native = Card {
+        id: "done:%12:e1".to_owned(),
+        kind: Kind::Info,
+        priority: 1,
+        created_ms: events::now_ms(),
+        source: Source {
+            uri: "tmux://pane/%12".to_owned(),
+            label: "session:1 session".to_owned(),
+            cwd: "/work/project".to_owned(),
+            pane: Some("%12".to_owned()),
+            target: Some("session:1.0".to_owned()),
+        },
+        title: "Plan drafted.".to_owned(),
+        star: Star::default(),
+        options: Vec::new(),
+        allow_other: false,
+        questions: Vec::new(),
+        body: Some("Plan drafted.".to_owned()),
+        refs: vec![transcript.display().to_string()],
+        level: Some("info".to_owned()),
+        tool_call_id: None,
+        record_only: false,
+        gate: None,
+        report_due: false,
+        engine: None,
+        status: Some(events::CardStatus::Reply),
+        checks: Vec::new(),
+        files: Vec::new(),
+    };
+    db.insert_card(&native).unwrap();
+    db.swipe(&Swipe {
+        card: native.id.clone(),
+        action: "later".to_owned(),
+        option: None,
+        text: None,
+        note: None,
+        draft: None,
+        until_ms: Some(events::now_ms() + 600_000),
+        reason: Some("grace".to_owned()),
+        at_ms: events::now_ms(),
+    })
+    .unwrap();
+    ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", true, None).unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| fake.count("session/close") == 1);
+    let moved: Vec<_> = db
+        .reply_cards("done", "e1")
+        .unwrap()
+        .into_iter()
+        .filter(|(card, _)| card.id.starts_with("done:ompsdk:"))
+        .collect();
+    assert_eq!(moved.len(), 1, "a grace-held card must move exactly once: {moved:?}");
 }
 
 #[test]
