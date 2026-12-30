@@ -11792,15 +11792,60 @@ fn ompsdk_peek_send_steers_child() {
     assert!(ompsdk_prompts(&fake, "Go on").is_empty(), "a running turn takes no new prompt");
 }
 
+fn ompsdk_mid_reply_entry(id: &str, message: &str) -> Value {
+    json!({"type": "message", "id": id, "message": {"role": "assistant", "stopReason": "error", "errorMessage": message, "content": []}})
+}
+
+const GOAWAY: &str = "Bedrock us-east-1: connection lost mid-reply (http2: server sent GOAWAY and closed the connection; LastStreamID=1177, ErrCode=NO_ERROR, debug=\"\")";
+
+// A mid-reply loss is a cut: the session is revived with the cut prompt and no error card is written.
 #[test]
-fn mid_reply_loss_is_not_a_terminal_error() {
-    assert!(ompsdk_track::is_mid_reply_loss(
-        "Bedrock us-east-1: connection lost mid-reply (http2: server sent GOAWAY and closed the connection; LastStreamID=1177, ErrCode=NO_ERROR, debug=\"\")"
-    ));
+fn ompsdk_mid_reply_loss_continues_the_session_without_a_stopped_card() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    run_child(
+        "ompsdk_mid_reply_child",
+        scratch.path(),
+        Some(&scratch.path().join("home")),
+        None,
+    );
+}
+
+#[test]
+fn ompsdk_mid_reply_child() {
+    let Some(root) = child_root("ompsdk_mid_reply_child") else {
+        return;
+    };
+    let user = json!({"type": "message", "id": "u1", "message": {"role": "user", "content": [{"type": "text", "text": "go"}]}});
+    write_ompsdk_transcript(&root.join("home"), &[user, ompsdk_mid_reply_entry("e1", GOAWAY)]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO plain");
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, Start::Goal, None, "Mid reply").unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_tick_until(&mut memo, &db, &launch, 30_000, || !cut_prompts(&fake).is_empty());
+    assert!(stopped_card(&db).is_none(), "a mid-reply loss must not write a stopped card");
+    assert_eq!(cut_prompts(&fake).len(), 1, "exactly one continuation for one loss");
+}
+
+// A different provider with another transport detail takes the same path.
+#[test]
+fn mid_reply_marker_matches_any_provider_transport_detail() {
     assert!(ompsdk_track::is_mid_reply_loss(
         "OpenCode Go: connection lost mid-reply (http2: client connection lost)"
     ));
+    assert!(ompsdk_track::is_mid_reply_loss(
+        "Kiro: connection lost mid-reply (the plugin host quit: signal: terminated)"
+    ));
+}
+
+// Other provider errors keep their terminal card.
+#[test]
+fn mid_reply_marker_ignores_terminal_and_exhausted_errors() {
     assert!(!ompsdk_track::is_mid_reply_loss("The server had an error while processing your request."));
-    assert!(!ompsdk_track::is_mid_reply_loss("Retry budget exhausted after 14 retries: Bedrock us-east-1: Post…"));
+    assert!(!ompsdk_track::is_mid_reply_loss(
+        "Retry budget exhausted after 14 retries: Bedrock us-east-1: Post \"https://bedrock\""
+    ));
     assert!(!ompsdk_track::is_mid_reply_loss(""));
 }
