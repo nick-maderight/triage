@@ -3012,6 +3012,8 @@ pub(super) fn reply_has_card(
                 }
             }
             Some((_, Some("pane exited"))) => {}
+            // A grace hold is the system's, not a verdict. The card still awaits its answer.
+            Some(("later", Some("grace"))) => {}
             Some(_) => has_card = true,
         }
     }
