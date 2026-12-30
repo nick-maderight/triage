@@ -363,6 +363,13 @@ fn transcript_len(sid: &str) -> Option<u64> {
 fn unsaved(entry: &Entry) -> bool {
     entry.revived_len > 0 && transcript_len(&entry.sid) == Some(entry.revived_len)
 }
+/// Whether the error message indicates a provider stream dropped mid-reply. These are transient
+/// transport failures (GOAWAY, connection reset, client connection lost, plugin host quit) that
+/// should be retried in the same session rather than ending it with a terminal error card.
+pub(crate) fn is_mid_reply_loss(message: &str) -> bool {
+    const MARKER: &str = "connection lost mid-reply";
+    message.contains(MARKER)
+}
 
 fn transcript_refs(sid: &str) -> Vec<String> {
     transcript_of(sid)
@@ -1014,9 +1021,12 @@ fn hand_next(client: &Client, entry: &Entry, running: bool) -> Result<(), String
 
 /// Whether the session's last turn ended on its own, with a reply or an error, as its transcript tells.
 fn turn_over(sid: &str) -> bool {
-    transcript_of(sid)
-        .and_then(|path| omp::turn_end(&path).ok().flatten())
-        .is_some_and(|end| matches!(end, omp::TurnEnd::Reply { .. } | omp::TurnEnd::Error { .. }))
+    let end = transcript_of(sid).and_then(|path| omp::turn_end(&path).ok().flatten());
+    let mid_reply = match &end {
+        Some(omp::TurnEnd::Error { message, .. }) => is_mid_reply_loss(message),
+        _ => false,
+    };
+    end.is_some_and(|end| matches!(end, omp::TurnEnd::Reply { .. } | omp::TurnEnd::Error { .. })) && !mid_reply
 }
 
 /// Put a cut session back in its mode and on its model, then send the cut prompt with `said` after it.
@@ -1275,6 +1285,10 @@ fn settle(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
         // Triage never aborts a tracked turn. The daemon canceled a flood, or a restart cut the turn.
         omp::TurnEnd::Aborted => cut(memo, db, entry, now, true),
         omp::TurnEnd::Error { entry_id, message } => {
+            if is_mid_reply_loss(&message) {
+                eprintln!("triage: ompsdk: mid-reply loss {sid}: {message}");
+                return cut(memo, db, entry, now, true);
+            }
             let text = if message.trim().is_empty() {
                 "Stopped with error".to_owned()
             } else {
