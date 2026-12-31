@@ -71,6 +71,21 @@ fn is_work_log(path: &Path) -> bool {
     })
 }
 
+/// The files a reply hands over with no label. A paragraph that is only the path of a file on
+/// disk points the user at that file. A path in a list or a sentence mostly names a changed file.
+pub fn lone_paths(reply: &str) -> Vec<String> {
+    let lines: Vec<&str> = reply.lines().map(str::trim).collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|&(at, _)| {
+            (at == 0 || lines[at - 1].is_empty()) && lines.get(at + 1).is_none_or(|next| next.is_empty())
+        })
+        .flat_map(|(_, line)| resolve(&[line.trim_matches('*').to_owned()], ""))
+        .filter(|path| Path::new(path).is_file())
+        .collect()
+}
+
 #[derive(Debug)]
 pub struct Preview {
     pub content_type: &'static str,

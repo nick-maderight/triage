@@ -2350,7 +2350,8 @@ fn reply_turn(
     let pending_verification = !remaining
         && !omp::verification_items(&body).is_empty()
         && (investigation || action.is_empty());
-    let files = omp::review_files(&body);
+    let mut files = omp::review_files(&body);
+    files.extend(crate::files::lone_paths(&body));
     // The status above the title says whether a step is open, so `Remaining: none` and
     // `Pending verification: none` lines in the body could only contradict it. A
     // `Review file: none` line names nothing to open.
@@ -4334,7 +4335,7 @@ After `R:`, write one `Remaining:` line for each action item still open, then on
 - A step the requested outcome does not need is not an open item, even when only Nick could approve it, such as an extra check that would sign him out. Name it in the summary only.
 - Write `Remaining: none` when no item is open, as every `complete` report does, and `Pending verification: none` when no check waits.
 
-When the work hands back a file for the user to look over before deciding, such as a draft, a batch or a document made for them, write one `Review file:` line for each after those lines, holding only the file's absolute path. Triage shows each one on the card. Leave out source files you changed and every work log, and write no `Review file:` line when there is no such file.
+When the work hands back a file for the user to look over, such as a draft, a batch or a document they asked for, write one `Review file:` line for each after those lines, holding only the file's absolute path. Triage shows each one on the card. Leave out source files you changed and every work log, and write no `Review file:` line when there is no such file.
 
 Then write one line that starts `Recommended action:`.
 
@@ -4349,7 +4350,7 @@ After that line, leave one blank line and end the reply with the summary you wou
 
 Never ask for, suggest or invite a send anywhere in the reply, and never tell the user how to open or send a draft, because the draft Nick asked for is the finished work. A direction from the user overrides the action above and any skill's default flow. Leave out how you checked, except in the summary.
 
-A later question in this session gets a plain answer with no report. Later work ends with a report in the same shape.
+A later question in this session gets a plain answer with no report. Later work ends with a report in the same shape. Any reply that hands back such a file ends with its `Review file:` line, a plain answer included.
 "#;
 /// Opens the report section of every brief.
 const ENVOY_STATUS_CONTRACT: &str = r#"## Final report
