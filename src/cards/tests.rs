@@ -2862,6 +2862,30 @@ fn a_report_card_names_its_review_files() {
 }
 
 #[test]
+fn a_plain_reply_that_names_a_file_on_its_own_line_makes_a_card_with_that_file() {
+    let scratch = Scratch::new();
+    fs::write(scratch.path().join("scope.md"), "x").unwrap();
+    let scope = scratch.path().join("scope.md").to_string_lossy().into_owned();
+    let source = Source { cwd: scratch.path().display().to_string(), ..Source::default() };
+    let turn = reply_turn(
+        format!("The scope is written.\n\n`{scope}`\n\nIt has eight items."),
+        None,
+        false,
+        true,
+    );
+    let card = turn_card("done:scope".to_owned(), source.clone(), Vec::new(), Star::default(), turn);
+    assert_eq!(card.files, vec![scope.clone()]);
+    let turn = reply_turn(
+        format!("The scope is written.\n\nReview file: {scope}\n\nIt has eight items."),
+        None,
+        false,
+        true,
+    );
+    let card = turn_card("done:scope".to_owned(), source, Vec::new(), Star::default(), turn);
+    assert_eq!(card.files, vec![scope]);
+}
+
+#[test]
 fn a_report_that_names_no_file_makes_a_card_without_files() {
     let scratch = Scratch::new();
     let turn = reply_turn(

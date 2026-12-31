@@ -317,6 +317,27 @@ mod tests {
     }
 
     #[test]
+    fn a_path_alone_in_its_paragraph_is_handed_over() {
+        let root = dir("lone");
+        std::fs::write(root.join("scope.md"), "x").unwrap();
+        std::fs::write(root.join("worklog.md"), "x").unwrap();
+        let scope = root.join("scope.md").to_string_lossy().into_owned();
+        let missing = root.join("missing.md").to_string_lossy().into_owned();
+        let log = root.join("worklog.md").to_string_lossy().into_owned();
+        let dir_path = root.to_string_lossy().into_owned();
+        assert_eq!(lone_paths(&format!("{scope}\n\nIt has eight items.")), [scope.clone()]);
+        assert_eq!(lone_paths(&format!("Written.\n\n`{scope}`\n\nMore.")), [scope.clone()]);
+        assert_eq!(lone_paths(&format!("Written.\n\n**{scope}**")), [scope.clone()]);
+        assert_eq!(lone_paths(&format!("- {scope}\n- {log}")), Vec::<String>::new());
+        assert_eq!(lone_paths(&format!("See {scope} for the scope.")), Vec::<String>::new());
+        assert_eq!(lone_paths(&missing), Vec::<String>::new());
+        assert_eq!(lone_paths(&dir_path), Vec::<String>::new());
+        assert_eq!(lone_paths(&log), Vec::<String>::new());
+        assert_eq!(lone_paths("/to-triage closes the CLI."), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn read_refuses_a_missing_path_a_directory_an_empty_file_and_an_oversized_one() {
         let root = dir("refuse");
         assert_eq!(read(&root.join("missing.csv")).unwrap_err(), Refusal::Missing);
