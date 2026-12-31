@@ -11431,11 +11431,15 @@ fn omp_card_replay_handled_report_not_repeated_on_status_reply() {
         Some(&bin),
     );
 }
+
+// A CLI that stayed open after its first hand-over asks again. Only a session the pool holds refuses.
+
 #[test]
-fn ompsdk_hand_over_refuses_a_session_already_in_the_pool() {
+fn ompsdk_hand_over_again_is_taken_until_the_pool_holds_the_session() {
     let _lock = ompsdk_lock();
     let scratch = Scratch::new();
-    run_child("ompsdk_hand_over_twice_child", scratch.path(), Some(&scratch.path().join("home")), None);
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("ompsdk_hand_over_twice_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
 }
 
 #[test]
@@ -11445,14 +11449,45 @@ fn ompsdk_hand_over_twice_child() {
     let db = Db::open(&root.join("triage.db")).unwrap();
     let fake = FakeOmpsdk::start(&root);
     let launch = ompsdk_launch(&fake);
-    ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", false, None).unwrap();
-    assert_eq!(
-        ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", false, None).unwrap_err(),
-        "session is already in the pool"
-    );
+    let hand_over = |next: Option<&str>| ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", false, next.map(str::to_owned));
+    hand_over(Some("Carry on.")).unwrap();
+    hand_over(None).unwrap();
     let transcript = ompsdk_track::transcript_of("sid-1").unwrap();
     assert!(ompsdk_track::tracks_transcript(&db, &transcript));
     assert!(!ompsdk_track::tracks_transcript(&db, Path::new("/tmp/2026-01-01T00-00-00Z_sid-9.jsonl")));
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| fake.count("session/prompt") > 0);
+    let prompts = cut_prompts(&fake);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert!(prompts[0].ends_with("Carry on."), "{}", prompts[0]);
+    assert_eq!(hand_over(None).unwrap_err(), "session is already in the pool");
+}
+
+// Triage keeps a finished session after the pool closes it. A CLI can reopen that session on its own.
+
+#[test]
+fn ompsdk_hand_over_takes_a_finished_session_a_cli_reopened() {
+    let _lock = ompsdk_lock();
+    let scratch = Scratch::new();
+    let bin = ompsdk_cli_bin(scratch.path());
+    run_child("ompsdk_hand_over_finished_brief_child", scratch.path(), Some(&scratch.path().join("home")), Some(&bin));
+}
+
+#[test]
+fn ompsdk_hand_over_finished_brief_child() {
+    let Some(root) = child_root("ompsdk_hand_over_finished_brief_child") else { return };
+    write_ompsdk_transcript(&root.join("home"), &[ompsdk_entry("e1", "ENVOY_STATUS: complete\n\nDone.")]);
+    let db = Db::open(&root.join("triage.db")).unwrap();
+    let fake = FakeOmpsdk::start(&root);
+    let launch = ompsdk_launch(&fake);
+    let brief = ompsdk_brief(&root, "brief.md", "SCENARIO plain");
+    ompsdk_track::launch_new(&db, &launch, "/work/project", &brief, Start::Goal, None, "Finished").unwrap();
+    let mut memo = ompsdk_track::Memo::default();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| ompsdk_tracked(&root)["loaded"] == false);
+    ompsdk_track::hand_over(&db, &launch, "sid-1", "/work/project", "Handed", false, Some("One more thing.".to_owned())).unwrap();
+    ompsdk_poll_until(&mut memo, &db, &launch, |_| {
+        fake.find(|m| m["method"] == "session/prompt" && m["params"]["prompt"][0]["text"] == "One more thing.").is_some()
+    });
 }
 
 /// A reloaded copy of the card of a finished ompsdk session that triage closed and forgot.

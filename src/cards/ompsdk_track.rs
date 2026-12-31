@@ -258,7 +258,8 @@ pub(super) fn tracks_transcript(db: &Db, path: &Path) -> bool {
 }
 
 /// Take a live CLI session into the pool. The poll resumes it once the CLI lets go of its lease.
-/// `next` is the message it gets first, or none to resume it with no message.
+/// `next` is the message it gets first, or none to resume it with no message. A CLI that is still
+/// open can ask again, and one reopened outside triage can hand over a session triage only remembers.
 pub(super) fn hand_over(
     db: &Db,
     launch: &Launch,
@@ -271,7 +272,7 @@ pub(super) fn hand_over(
     socket(launch)?;
     audit::available(db, sid)?;
     transcript_of(sid).ok_or("transcript not found")?;
-    let entry = Entry {
+    let mut entry = Entry {
         sid: sid.to_owned(),
         cwd: workdir(cwd)?,
         title: title.to_owned(),
@@ -283,8 +284,12 @@ pub(super) fn hand_over(
         ..Entry::default()
     };
     edit(db, |state| {
-        if state.sessions.iter().any(|known| known.sid == sid) {
-            return Err("session is already in the pool".to_owned());
+        if let Some(index) = state.sessions.iter().position(|known| known.sid == sid) {
+            if state.sessions[index].loaded {
+                return Err("session is already in the pool".to_owned());
+            }
+            let known = state.sessions.remove(index);
+            entry.next = entry.next.take().or(known.next);
         }
         state.sessions.push(entry);
         Ok(())
