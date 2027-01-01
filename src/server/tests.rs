@@ -3706,6 +3706,31 @@ async fn new_session_rejects_unknown_mode_and_executor_outside_plan_into() {
 }
 
 #[tokio::test]
+async fn new_session_rejects_the_removed_task_field() {
+    let directory = TestDir::new("triage-session-rejects-task");
+    let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+    let state = state(db, None);
+    let (address, server) = start_http_server(state).await;
+    let response = http_request(
+        address,
+        "POST",
+        "/v1/sessions",
+        r#"{"prompt":"Reply pong.","task":"fix"}"#,
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        response.body["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("unknown field `task`")),
+        "{:?}",
+        response.body
+    );
+    assert!(!directory.0.join("briefs").exists());
+    server.abort();
+}
+
+#[tokio::test]
 async fn skip_and_later_reject_missing_or_nonqueued_cards() {
     let db = Db::open(Path::new(":memory:")).unwrap();
     let skipped = card_from_event(&event(
