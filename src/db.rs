@@ -603,18 +603,18 @@ DROP INDEX IF EXISTS events_refs_idx;
 
     /// The card whose answer last sent a brief into `pane` at or after `since_ms`, with that
     /// swipe. A finding answer or a dispatch records `launching <pane>` or `launched <pane>`,
-    /// and an ask dispatch records `investigating`, `planning` or `acting <pane>`. The time
+    /// and an ask or plan dispatch records `planning` or `acting <pane>`. The time
     /// bound keeps a launch into an earlier tmux server's pane with the same id from matching.
     pub(crate) fn pane_launch_since(&self, pane: &str, since_ms: i64) -> Result<Option<(Card, Swipe)>> {
         let conn = self.conn.lock().unwrap();
-        let [launched, launching, investigating, planning, acting] =
-            ["launched", "launching", "investigating", "planning", "acting"].map(|verb| format!("{verb} {pane}"));
+        let [launched, launching, planning, acting] =
+            ["launched", "launching", "planning", "acting"].map(|verb| format!("{verb} {pane}"));
         let found = conn
             .query_row(
                 "SELECT card_id, data FROM events WHERE type = ?1 AND ts_ms >= ?2
-                 AND json_extract(data, '$.reason') IN (?3, ?4, ?5, ?6, ?7)
+                 AND json_extract(data, '$.reason') IN (?3, ?4, ?5, ?6)
                  ORDER BY ts_ms DESC, rowid DESC LIMIT 1",
-                params![crate::events::T_SWIPE, since_ms, launched, launching, investigating, planning, acting],
+                params![crate::events::T_SWIPE, since_ms, launched, launching, planning, acting],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
             .optional()?;

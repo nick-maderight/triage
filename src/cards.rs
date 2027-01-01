@@ -890,64 +890,33 @@ impl<'a> Start<'a> {
     }
 }
 
-/// What a launch asks the session to do. A task changes only the direction text its brief
-/// carries. The mode, a `Start`, decides how the session starts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Task {
-    Investigate,
-    Fix,
-    Act,
-}
-
-impl Task {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "investigate" => Some(Self::Investigate),
-            "fix" => Some(Self::Fix),
-            "act" => Some(Self::Act),
-            _ => None,
-        }
-    }
-
-    /// The name the sheet shows. It titles the brief and fills the reply card's Task field.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Investigate => "Investigate",
-            Self::Fix => "Fix",
-            Self::Act => "Act",
-        }
-    }
-
-    fn direction(self) -> &'static str {
-        match self {
-            Self::Investigate => INVESTIGATE_DIRECTION,
-            Self::Fix => FIX_DIRECTION,
-            Self::Act => ACT_DIRECTION,
-        }
-    }
-}
-
+/// Shared direction for every launch brief.
+const DIRECTION: &str = "Do everything reasonably and think hard. Think ponytail: the smallest change that fully solves the task, with smart, efficient, effective and clean decisions.\n\nIf this is a bug, investigate and fix the root cause permanently and generically, not just this one problem. Make sure you don't break anything and that this type of problem does not occur again.";
 /// The swipe text, brief title word and finding-pane identity of a launch. A plan names its
 /// mode first. It stays ASCII so the tmux pane tag reads back the same under any locale.
-fn launch_label(start: Start, task: Task) -> String {
-    match start {
-        Start::Goal => task.label().to_owned(),
-        Start::Plan => format!("Plan + {}", task.label()),
-        Start::PlanInto(..) => format!("Plan into + {}", task.label()),
+fn launch_label(start: Start, investigate: bool) -> String {
+    let mode = match start {
+        Start::Goal => "Goal",
+        Start::Plan => "Plan",
+        Start::PlanInto(..) => "Plan into",
+    };
+    if investigate {
+        format!("{mode} + Investigate")
+    } else {
+        mode.to_owned()
     }
 }
 
-/// The task a finding option's label implies. A label that opens with "Investigate" asks for
-/// an answer, and one that also names a fix fixes it. Every other option carries out the action.
-fn option_task(label: &str) -> Task {
-    let label = label.trim_start().to_lowercase();
-    if !label.starts_with("investigate") {
-        Task::Act
-    } else if label.contains("fix") {
-        Task::Fix
-    } else {
-        Task::Investigate
-    }
+/// Whether a finding option asks for a read-only check. Its label opens with "Investigate",
+/// and neither the label nor the option's direction asks for a fix.
+fn investigates(option: &CardOption) -> bool {
+    let label = option.label.trim_start().to_lowercase();
+    label.starts_with("investigate")
+        && !label.contains("fix")
+        && !option
+            .direction
+            .as_deref()
+            .is_some_and(|direction| direction.to_lowercase().contains("ship the fix"))
 }
 
 /// The start a finding answer names. The same body approves a plan card with an executor, so
@@ -964,19 +933,18 @@ fn answer_start<'a>(req: &'a AnswerReq, launch: &'a Launch) -> Result<Start<'a>,
 
 /// Launch an omp session for any card and resolve the card.
 ///
-/// An ask or a plan stays queued for an hour with reason `investigating %N`, `planning %N`, or
-/// `acting %N`, because its dialog or review is still open and waiting for its answer. Findings
-/// and info cards finish with reason `launched %N`.
+/// An ask or a plan stays queued for an hour with reason `planning %N` or `acting %N`, because
+/// its dialog or review is still open and waiting for its answer. Findings and info cards finish
+/// with reason `launched %N`.
 /// The session's final report comes back as an info card through the tracker. `start` says how
 /// the session starts, and a plan-into start names the execution model its approved plan goes
-/// to. `task` picks the direction the brief carries. `new_window` opens an omp window for the
-/// brief instead of typing it into the card's waiting pane.
+/// to. `new_window` opens an omp window for the brief instead of typing it into the card's
+/// waiting pane.
 #[allow(clippy::too_many_arguments)]
 pub fn dispatch(
     db: &Db,
     card: &Card,
     start: Start,
-    task: Task,
     note: Option<&str>,
     launch: &Launch,
     image: Option<&Upload>,
@@ -995,15 +963,14 @@ pub fn dispatch(
     }
     let path = write_brief(
         db,
-        dispatch_brief(card, start, task, note),
+        dispatch_brief(card, start, note),
     )?;
-    let pane = crate::metrics::launched(launch, start, task, launch_brief(db, card, launch, &path, start, image, new_window, None, task == Task::Investigate))?;
-    let label = launch_label(start, task);
+    let pane = crate::metrics::launched(launch, start,
+        launch_brief(db, card, launch, &path, start, image, new_window, None, false))?;
+    let label = launch_label(start, false);
     let recorded = if matches!(card.kind, Kind::Ask | Kind::Plan) {
         let doing = match start {
             Start::Plan | Start::PlanInto(..) => "planning",
-            Start::Goal if task == Task::Investigate => "investigating",
-            // A fix launch ships work, so it reads like Act in the deferred card's reason.
             Start::Goal => "acting",
         };
         db.swipe(&Swipe {
@@ -1348,38 +1315,37 @@ fn session_id(path: &str) -> Option<String> {
 /// The session's asks and final report reach the inbox through the tracker like any other pane.
 /// A plan launch starts in read-only plan mode and a plan-into launch hands its plan to the
 /// execution model without review. Every other session
-/// starts in goal mode with an objective that names the brief. `task` picks the direction the
-/// brief carries.
+/// starts in goal mode with an objective that names the brief.
 pub fn start_session(
     db: &Db,
     prompt: &str,
     cwd: &str,
     launch: &Launch,
     start: Start,
-    task: Task,
     image: Option<&Upload>,
 ) -> Result<String, String> {
-    crate::metrics::launched(launch, start, task, launch_text(db, prompt, cwd, launch, start, image, || {
-        session_brief(prompt, start, task)
+    crate::metrics::launched(launch, start,
+        launch_text(db, prompt, cwd, launch, start, image, || {
+        session_brief(prompt, start)
     }))
 }
 
 /// Launch a session that dispatches free text the way a card is dispatched. The brief is about
-/// `context`, `note` is the direction from the user, and `start` and `task` shape the brief the
-/// way a card's dispatch does. `start` must be the start the mode parses to.
+/// `context`, `note` is the direction from the user, and `start` shapes the brief the way a
+/// card's dispatch does. `start` must be the start the mode parses to.
 #[allow(clippy::too_many_arguments)]
 pub fn dispatch_context(
     db: &Db,
     context: &str,
-    task: Task,
     note: &str,
     cwd: &str,
     launch: &Launch,
     start: Start,
     image: Option<&Upload>,
 ) -> Result<String, String> {
-    crate::metrics::launched(launch, start, task, launch_text(db, context, cwd, launch, start, image, || {
-        context_brief(context, start, task, note)
+    crate::metrics::launched(launch, start,
+        launch_text(db, context, cwd, launch, start, image, || {
+        context_brief(context, start, note)
     }))
 }
 
@@ -1445,9 +1411,8 @@ fn brief_opening(brief: &Path) -> Result<String, String> {
         .filter_map(|mark| text.find(mark))
         .min();
     text.truncate(end.unwrap_or(text.len()));
-    // Fix goes first because its direction starts with Act's.
-    for task in [Task::Fix, Task::Investigate, Task::Act] {
-        text = text.replace(task.direction(), "");
+    for direction in [DIRECTION, INVESTIGATE_DIRECTION] {
+        text = text.replace(direction, "");
     }
     Ok(format!(
         "\n\nThe brief's task:\n\n{}",
@@ -2483,23 +2448,15 @@ pub(super) fn trail(db: &Db, key: &str, since: i64) -> (Star, bool) {
     let Some((origin, swipe)) = db.pane_launch_since(key, since).ok().flatten() else {
         return (Star::default(), false);
     };
-    let choice = swipe.text.or_else(|| {
-        swipe
-            .option
-            .and_then(|index| origin.options.get(index))
-            .map(|option| option.label.clone())
-    });
+    let option = swipe.option
+            .and_then(|index| origin.options.get(index));
     // A read-only launch asked the session for an answer, so its report's recommended
     // step is the one thing still waiting on the user. Any other launch sent the
     // session to carry the work out, so its report owes nothing.
-    // A plan launch names its mode before its task, as `launch_label` writes it.
-    let investigation = choice.as_deref().is_some_and(|label| {
-        let task = label
-            .strip_prefix("Plan into + ")
-            .or_else(|| label.strip_prefix("Plan + "))
-            .unwrap_or(label);
-        option_task(task) == Task::Investigate
-    });
+    let investigation = option.is_some_and(investigates);
+    let choice = swipe
+        .text
+        .or_else(|| option.map(|option| option.label.clone()));
     let note = swipe
         .note
         .as_deref()
@@ -3777,11 +3734,8 @@ fn answer_gated_with_words(db: &Db, card: &Card, req: &AnswerReq, launch: &Launc
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
-    let task = match req.task.as_deref() {
-        None => Task::Act,
-        Some(value) => Task::parse(value).ok_or_else(|| "unknown task".to_owned())?,
-    };
-    dispatch(db, card, answer_start(req, launch)?, task, Some(&note), launch, None, true)
+    dispatch(db, card, answer_start(req, launch)?,
+        Some(&note), launch, None, true)
 }
 
 /// A record-only finding launches nothing. Its answer is the swipe alone, an option, the text
@@ -3865,11 +3819,8 @@ fn answer_finding(
         .get(index)
         .ok_or_else(|| "finding option is out of range".to_owned())?;
     let start = answer_start(req, launch)?;
-    let task = match req.task.as_deref() {
-        None => option_task(&option.label),
-        Some(value) => Task::parse(value).ok_or_else(|| "unknown task".to_owned())?,
-    };
-    let label = launch_label(start, task);
+    let investigate = investigates(option);
+    let label = launch_label(start, investigate);
     let pane = finding_pane_for_answer(
         db,
         card,
@@ -3879,11 +3830,11 @@ fn answer_finding(
         swipe.as_ref(),
         start,
         (index, req.note.as_deref(), &label),
-        task,
-        || finding_brief(card, option, req.note.as_deref(), start, task),
+        investigate,
+        || finding_brief(card, option, req.note.as_deref(), start),
     )?;
-    // A request that names no mode or task keeps the option label as the reply card's Task.
-    let named = req.mode.is_some() || req.task.is_some();
+    // A request that names no mode keeps the option label as the reply card's Task.
+    let named = req.mode.is_some();
     if record_swipe(
         db,
         &card.id,
@@ -3912,7 +3863,7 @@ fn finding_pane_for_answer(
     swipe: Option<&Swipe>,
     start: Start,
     (option, note, label): (usize, Option<&str>, &str),
-    task: Task,
+    read_only: bool,
     brief: impl FnOnce() -> String,
 ) -> Result<String, String> {
     // ompsdk sessions have no tmux pane to find or tag.
@@ -3933,7 +3884,8 @@ fn finding_pane_for_answer(
         (pane, true)
     } else {
         let path = write_brief(db, brief())?;
-        let pane = crate::metrics::launched(launch, start, task, launch_brief(
+        let pane = crate::metrics::launched(launch, start,
+            launch_brief(
             db,
             card,
             launch,
@@ -3942,7 +3894,7 @@ fn finding_pane_for_answer(
             image,
             false,
             Some(image_may_be_handed_off),
-            task == Task::Investigate,
+                read_only,
         ))?;
         let pending = record_pending_finding_pane(db, &card.id, option, note, &pane, label);
         if !no_pane {
@@ -3977,14 +3929,6 @@ fn answer_finding_questions(
         return Err("finding answer needs one answer per question".to_owned());
     }
     let start = answer_start(req, launch)?;
-    let task = match req.task.as_deref().map(Task::parse) {
-        None => Task::Act,
-        Some(None) => return Err("unknown task".to_owned()),
-        Some(Some(Task::Investigate)) => {
-            return Err("finding questions take every task except investigate".to_owned());
-        }
-        Some(Some(task)) => task,
-    };
     let decisions = card
         .questions
         .iter()
@@ -4014,7 +3958,7 @@ fn answer_finding_questions(
     } else {
         // The identity names every answer and the note, so a retry must repeat both exactly.
         let identity = format!("{summary}\n{}", req.note.as_deref().unwrap_or_default());
-        let label = launch_label(start, task);
+        let label = launch_label(start, false);
         // One past the last option, so no real option matches the tag.
         let pane = finding_pane_for_answer(
             db,
@@ -4025,8 +3969,8 @@ fn answer_finding_questions(
             swipe,
             start,
             (card.options.len(), Some(identity.as_str()), &label),
-        task,
-            || finding_answers_brief(card, &decisions, req.note.as_deref(), start, task),
+            false,
+            || finding_answers_brief(card, &decisions, req.note.as_deref(), start),
         )?;
         record_swipe(
             db,
@@ -4095,7 +4039,6 @@ fn finding_answers_brief(
     decisions: &[(&CardQuestion, FindingDecision<'_>)],
     note: Option<&str>,
     start: Start,
-    task: Task,
 ) -> String {
     let mut brief = format!(
         "# {}\n\n## Situation\n{}\n\n## Task\n{}\n\n## Action\n{}\n\n## Result\n{}\n\n## Finding decisions\n",
@@ -4119,7 +4062,7 @@ fn finding_answers_brief(
     }
     brief.push_str(&format!(
         "\n## Direction from the user (overrides the action and any skill)\n{}\n\n## References\n",
-        direction_of(note, task)
+        direction_of(note, DIRECTION)
     ));
     push_refs(&mut brief, card);
     brief.push_str(&format!("\n## Rules for these decisions\n{FINDING_ANSWER_RULES}\n"));
@@ -4359,9 +4302,7 @@ fn finding_brief(
     card: &Card,
     option: &CardOption,
     note: Option<&str>,
-    start: Start,
-    task: Task,
-) -> String {
+    start: Start) -> String {
     let mut brief = format!(
         "# {}\n\n## Situation\n{}\n\n## Task\n{}\n\n## Action\n{}\n\n## Result\n{}\n\n## Chosen option\n{}\n\n## Direction\n{}\n\n## Direction from the user (overrides the action and any skill)\n{}\n\n## References\n",
         card.title,
@@ -4371,7 +4312,13 @@ fn finding_brief(
         card.star.result,
         option.label,
         option.direction.as_deref().unwrap_or_default(),
-        direction_of(note, task),
+        direction_of(note,
+            if investigates(option) {
+                INVESTIGATE_DIRECTION
+            } else {
+                DIRECTION
+            }
+        ),
     );
     push_refs(&mut brief, card);
     push_instructions(&mut brief, start);
@@ -4430,20 +4377,16 @@ Keep working until every part of the brief is finished or blocked. A part is blo
 - `incomplete` means the run could not use the method its brief named. A pending check never makes a report `incomplete`.
 
 "#;
-/// The Investigate task. It keeps the run read-only and tells the session how an answer
-/// reports under the Final report section, which every brief carries.
+/// The direction of a finding's Investigate option. It keeps the run read-only and tells the
+/// session how an answer reports under the Final report section, which every brief carries.
 const INVESTIGATE_DIRECTION: &str = "Investigate and answer. This run is an investigation: test its premise first, confirm each claim against the transcripts, files, mail, live systems and logs it names, and say plainly where the evidence contradicts it. Any action above is a proposal nobody approved, so do not carry it out. Change nothing unless the user asks for a change here, and then make only that change. A run that changed nothing has no test gate, commit, push or deploy: `complete` means the answer is reported with its evidence, and `incomplete` means the question could not be answered and the reply names what blocked it.";
-/// The Act task, in Nick's words.
-const ACT_DIRECTION: &str = "Do everything reasonably and think hard. Think ponytail: the smallest change that fully solves the task, with smart, efficient, effective and clean decisions.";
-/// The Fix task: the Act direction, then Nick's root-cause rule.
-const FIX_DIRECTION: &str = "Do everything reasonably and think hard. Think ponytail: the smallest change that fully solves the task, with smart, efficient, effective and clean decisions.\n\nInvestigate and fix the root cause permanently and generically, not just this one problem. Make sure you don't break anything and that this type of problem does not occur again.";
 const GOAL_INSTRUCTION: &str = "Take the whole action this brief calls for, end to end in this run. Complete every part and every environment the request covers. Do not stop at the first working slice. Investigate first when the right change is not obvious, then carry it out in the live systems, files and logs it names: make the fix, run the checks, and ship it through the project's normal pipeline. When an in-scope edit may need harness approval, make the normal call and let the harness answer. Do not predict a denial. The direction above narrows or overrides this. Report what you changed and the evidence it works.";
 
-/// The direction a brief carries: the task's text, then the user's note when there is one.
-fn direction_of(note: Option<&str>, task: Task) -> String {
+/// The direction a brief carries, then the user's note when there is one.
+fn direction_of(note: Option<&str>, direction: &str) -> String {
     match note.map(str::trim).filter(|note| !note.is_empty()) {
-        Some(note) => format!("{}\n\n{note}", task.direction()),
-        None => task.direction().to_owned(),
+        Some(note) => format!("{direction}\n\n{note}"),
+        None => direction.to_owned(),
     }
 }
 const PLAN_INSTRUCTION: &str = "Start in plan mode. Explore read-only, draft a decision-complete plan, and propose it. The plan arrives in the triage inbox for approval. After approval, carry out the work end to end.";
@@ -4487,11 +4430,10 @@ pub fn workdir(cwd: &str) -> Result<String, String> {
     let existing = path.ancestors().find(|dir| dir.is_dir()).unwrap_or(&path);
     Ok(existing.display().to_string())
 }
-fn session_brief(prompt: &str, start: Start, task: Task) -> String {
+fn session_brief(prompt: &str, start: Start) -> String {
     let mut brief = format!(
-        "{}\n\n{}\n\n{ENVOY_STATUS_CONTRACT}{REPORT_STEP}",
+        "{}\n\n{DIRECTION}\n\n{ENVOY_STATUS_CONTRACT}{REPORT_STEP}",
         prompt.trim(),
-        task.direction(),
     );
     brief.push_str(&plan_handoff(start));
     brief
@@ -4542,13 +4484,11 @@ fn options_section(card: &Card) -> String {
 
 fn dispatch_brief(
     card: &Card,
-    start: Start,
-    task: Task,
-    note: Option<&str>,
+    start: Start, note: Option<&str>,
 ) -> String {
     let mut brief = format!(
         "# {}: {}\n\n## Card\n- Kind: {}\n- Source: {} ({})\n- Priority: {}\n\n## Situation\n{}\n\n## Task\n{}\n\n## Action\n{}\n\n## Result\n{}\n\n## Body\n{}\n\n## Direction from the user (overrides the action and any skill)\n{}\n\n## References\n",
-        launch_label(start, task),
+        launch_label(start, false),
         card.title,
         card.card_event_type(),
         card.source.label,
@@ -4559,7 +4499,7 @@ fn dispatch_brief(
         card.star.action,
         card.star.result,
         brief_body(card),
-        direction_of(note, task),
+        direction_of(note, DIRECTION),
     );
     push_refs(&mut brief, card);
     if card.record_only {
@@ -4573,17 +4513,15 @@ fn dispatch_brief(
 /// place of the card.
 fn context_brief(
     context: &str,
-    start: Start,
-    task: Task,
-    note: &str,
+    start: Start, note: &str,
 ) -> String {
     let context = context.trim();
     let mut brief = format!(
         "# {}: {}\n\n## Context\n{}\n\n## Direction from the user (overrides the action and any skill)\n{}\n",
-        launch_label(start, task),
+        launch_label(start, false),
         context.lines().next().unwrap_or_default().trim(),
         context,
-        direction_of(Some(note), task),
+        direction_of(Some(note), DIRECTION),
     );
     push_instructions(&mut brief, start);
     brief

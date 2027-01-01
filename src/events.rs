@@ -260,10 +260,6 @@ pub struct AnswerReq {
     /// Record-only findings only. The user's edit of the chosen option's `draft`.
     #[serde(default)]
     pub draft: Option<String>,
-    /// The task preset whose direction a finding answer's brief carries. Unset, an option answer
-    /// takes the task its label implies and question answers take act.
-    #[serde(default)]
-    pub task: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
     #[serde(default)]

@@ -51,7 +51,7 @@ const calls = [],
     draft: () => ({ step: 0 }),
     noteValue: () => null,
     $: (selector) => (selector === '#note' ? { focus: () => calls.push(['focus note']) } : null),
-    openSheet: (card, mode, task) => calls.push(['dispatch', card.id, mode, task]),
+    openSheet: (card, mode) => calls.push(['dispatch', card.id, ...(mode ? [mode] : [])]),
     openPrompt: (card) => calls.push(['prompt', card.id]),
     act: (card, verb, body) => calls.push([verb, card.id, ...(body?.minutes ? [body.minutes] : [])]),
     openContext: (id) => calls.push(['context', id]),
@@ -69,7 +69,7 @@ vm.runInContext(
     `const node = (tag, props, ...children) => ({ tag, props: props || {}, children });\n` +
     `const h = (tag, props, ...children) => node(tag, props || {}, ...children);\n` +
     `const el = (tag, props, ...children) => h(tag, props || {}, ...children);\n` +
-    `${['otherAllowed', 'dock', 'primary', 'answerLabel', 'resultMessage', 'optionTask', 'quickOf'].map(functionSource).join('\n')}\n` +
+    `${['otherAllowed', 'dock', 'primary', 'answerLabel', 'resultMessage', 'quickOf'].map(functionSource).join('\n')}\n` +
     'Object.assign(globalThis, { ACTIONS, actionOf, dock, primary, resultMessage });',
   context,
 );
@@ -130,21 +130,21 @@ const DOCKS = {
   ask: ['Yes x', ...PROMPT, 'Peek v', 'Jump J'],
   'ask with questions': ['Answer as recommended x', ...PROMPT, 'Peek v', 'Jump J'],
   plan: ['Yes x', ...PROMPT, 'Peek v', 'Jump J'],
-  finding: ['Plan into + Act x', 'Dispatch new session d', ...REST],
-  'finding with questions': ['Plan into + Act x', 'Dispatch new session d', ...REST],
+  finding: ['Plan into x', 'Dispatch new session d', ...REST],
+  'finding with questions': ['Plan into x', 'Dispatch new session d', ...REST],
   reply: ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Acknowledge a', 'Skip s', 'Context t', 'Later l', 'Peek v', 'Jump J'],
-  'report with an open step': ['Plan into + Act x', ...STEP(true), 'Acknowledge & close C', ...REPLY, 'Peek v', 'Jump J'],
+  'report with an open step': ['Plan into x', ...STEP(true), 'Acknowledge & close C', ...REPLY, 'Peek v', 'Jump J'],
   'reply without a final report': ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Request final report r', ...REPLY, 'Peek v', 'Jump J'],
   'ended session': ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Restore run R', ...REPLY, 'Peek v', 'Jump J'],
   notice: ['*Acknowledge a', 'Dispatch new session d', ...REST],
-  'notice with an open step': ['Plan into + Act x', ...STEP(false), ...REPLY],
-  'warning notice': ['Plan into + Act x', ...STEP(false), ...REPLY],
+  'notice with an open step': ['Plan into x', ...STEP(false), ...REPLY],
+  'warning notice': ['Plan into x', ...STEP(false), ...REPLY],
   'record-only finding': ['Dispatch new session d', ...REST],
   'info with note': ['*Acknowledge & close C', 'Dispatch new session d', 'Send next prompt m', 'Acknowledge a', ...REST, 'Peek v', 'Jump J'],
 };
 // Keys that work without a button. Every card takes the other Dispatch modes and the Note
 // field. The rest work only on the shapes listed beside them.
-const KEYS_WITHOUT_BUTTON = ['p', 'f', 'A', 'P', 'n'],
+const KEYS_WITHOUT_BUTTON = ['p', 'P', 'n'],
   SHAPE_KEYS = {
     o: ['ask', 'ask with questions', 'plan', 'finding with questions'],
     w: ['reply'],
@@ -157,8 +157,6 @@ const KEYS = {
   plan: 'p',
   dispatchNew: 'd',
   nextPrompt: 'm',
-  fix: 'f',
-  act: 'A',
   planInto: 'P',
   doNext: 'D',
   close: 'C',
@@ -250,20 +248,20 @@ test('each key keeps one meaning on every card', () => {
   assert.deepEqual(press(ask, 'v'), ['peek ask']);
   assert.deepEqual(press(ask, 'J'), ['jump ask']);
   // Dispatch opens in the card's session. A report's open step starts a session of its own.
-  const launches = { d: ['', 'investigate'], f: ['', 'fix'], A: ['', 'act'], p: ['plan', 'act'], P: ['plan-into', 'act'] };
-  for (const [key, [mode, task]] of Object.entries(launches))
-    assert.deepEqual(press(finding, key), [`dispatch finding ${mode} ${task}`]);
-  assert.deepEqual(press(report, 'p'), ['dispatch done:%6:entry plan act']);
-  assert.deepEqual(press(report, 'D'), ['dispatch done:%6:entry goal act']);
-  assert.deepEqual(press(report, 'd'), ['dispatch done:%6:entry  investigate']);
+  const launches = { d: '', p: 'plan', P: 'plan-into' };
+  for (const [key, mode] of Object.entries(launches))
+    assert.deepEqual(press(finding, key), [`dispatch finding${mode ? ` ${mode}` : ''}`]);
+  assert.deepEqual(press(report, 'p'), ['dispatch done:%6:entry plan']);
+  assert.deepEqual(press(report, 'D'), ['dispatch done:%6:entry goal']);
+  assert.deepEqual(press(report, 'd'), ['dispatch done:%6:entry']);
   assert.deepEqual(press(reply, 'w'), ['copy done:%5:entry']);
   assert.deepEqual(press(SHAPES.plan, 'e'), ['picker plan-executor']);
 });
 
 test('Dispatch advertises the mode keys that have no button of their own', () => {
   const shortcuts = (card) => buttonsOf(card).find((item) => item.label === 'Dispatch new session').shortcuts;
-  assert.equal(shortcuts(SHAPES.finding), 'd f A p P');
-  assert.equal(shortcuts(SHAPES['report with an open step']), 'd f A P', 'p belongs to Plan next step there');
+  assert.equal(shortcuts(SHAPES.finding), 'd p P');
+  assert.equal(shortcuts(SHAPES['report with an open step']), 'd P', 'p belongs to Plan next step there');
 });
 
 test('an action announces the same result on every kind of card', () => {
@@ -274,11 +272,9 @@ test('an action announces the same result on every kind of card', () => {
     assert.equal(said('later', { minutes: 25 }), 'Later 25 minutes · Title', kind);
     assert.equal(said('close'), 'Closed · Title', kind);
     assert.equal(said('next-prompt', { text: 'go' }), 'Sent next prompt · Title', kind);
-    assert.equal(said('dispatch', { mode: 'goal', task: 'investigate' }), 'Investigating · Title', kind);
-    assert.equal(said('dispatch', { mode: 'goal', task: 'fix' }), 'Fixing · Title', kind);
-    assert.equal(said('dispatch', { mode: 'goal', task: 'act' }), 'Acting · Title', kind);
-    assert.equal(said('dispatch', { mode: 'plan-into', task: 'act' }), 'Planning · Title', kind);
-    assert.equal(said('dispatch', { mode: 'plan', task: 'act' }), 'Planning · Title', kind);
+    assert.equal(said('dispatch', { mode: 'goal' }), 'Launching · Title', kind);
+    assert.equal(said('dispatch', { mode: 'plan' }), 'Planning · Title', kind);
+    assert.equal(said('dispatch', { mode: 'plan-into' }), 'Planning · Title', kind);
   }
 });
 

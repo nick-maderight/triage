@@ -37,7 +37,6 @@ function sheet(cards, daemon = 'omp', touch = false) {
       },
     }),
     modes = ['goal', 'plan', 'plan-into'].map(button),
-    tasks = ['investigate', 'fix', 'act'].map(button),
     elements = {
       '#note': { value: '' },
       '#compose-prompt': { value: '', focus: () => focused.push('text'), addEventListener: (type, listener) => (listeners[type] = listener) },
@@ -60,8 +59,6 @@ function sheet(cards, daemon = 'omp', touch = false) {
       '#compose-session': { value: '' },
       '#compose-mode': { children: modes },
       '#compose-mode-help': { textContent: '' },
-      '#compose-task': { children: tasks },
-      '#compose-task-help': { textContent: '' },
       '#compose-models': { hidden: true },
       '#compose-executor-pair': { hidden: true },
       '#compose-executor-effort-pair': { hidden: true },
@@ -80,7 +77,6 @@ function sheet(cards, daemon = 'omp', touch = false) {
       sheetCardId: null,
       sheetEngine: '',
       composeMode: null,
-      composeTask: 'fix',
       composeNote: '',
       pending: null,
       remoteSwapUntil: 0,
@@ -144,10 +140,10 @@ function sheet(cards, daemon = 'omp', touch = false) {
     `${functionSource('actionBlocked')}\n` +
     `${slice('  const ompsdkUri =', '  const current =')}\n${functionSource('draft')}\n${functionSource('oneLine')}\n` +
       `${slice('  const noteValue =', '  function pick')}\n` +
-      `${['selectSegment', 'sheetMode', 'sheetCard', 'shownSheetMode', 'showSheetTarget', 'sheetTasks', 'setSheetMode', 'setSheetTask', 'openSheet', 'focusSheet', 'clearSheetCard', 'refreshEfforts', 'effortRow', 'effortLevels', 'rowLabel', 'executorEffortDefault'].map((name) => functionSource(name)).join('\n')}\n` +
+      `${['selectSegment', 'sheetMode', 'sheetCard', 'shownSheetMode', 'showSheetTarget', 'setSheetMode', 'openSheet', 'focusSheet', 'clearSheetCard', 'refreshEfforts', 'effortRow', 'effortLevels', 'rowLabel', 'executorEffortDefault'].map((name) => functionSource(name)).join('\n')}\n` +
       `${['api', 'startSession', 'dispatchCard', 'submitSheet'].map((name) => functionSource(name, true)).join('\n')}\n` +
       `${slice("  $('#compose-prompt').addEventListener('input'", '  wireSheetImage();')}\n` +
-      'Object.assign(globalThis, { draft, openSheet, clearSheetCard, setSheetMode, setSheetTask, sheetTasks, sheetMode, submitSheet });',
+      'Object.assign(globalThis, { draft, openSheet, clearSheetCard, setSheetMode, sheetMode, submitSheet });',
     context,
   );
   return {
@@ -160,9 +156,7 @@ function sheet(cards, daemon = 'omp', touch = false) {
     focused,
     engine: () => elements['#compose-engine'].value,
     mode: () => modes.find((button) => button.attrs['aria-checked'] === 'true')?.dataset.value,
-    task: () => tasks.find((button) => button.attrs['aria-checked'] === 'true')?.dataset.value,
     shownModes: () => modes.filter((button) => !button.hidden).map((button) => button.dataset.value),
-    shownTasks: () => tasks.filter((button) => !button.hidden).map((button) => button.dataset.value),
     // Types into the sheet's field the way the browser does.
     type(text) {
       elements['#compose-prompt'].value = text;
@@ -187,7 +181,7 @@ const report = { id: 'report', kind: 'info', title: 'Report', source: { pane: '%
 // session of its own and sends no working directory or tmux session, because the card has both.
 test('a card opens the sheet with its context and dispatches in a new window', async () => {
   const ui = sheet([report]);
-  ui.context.openSheet(report, 'goal', 'act', { newWindow: true });
+  ui.context.openSheet(report, 'goal');
   assert.equal(ui.state.sheetCardId, report.id);
   assert.equal(ui.elements['#compose-context'].hidden, false, 'the context strip shows the card');
   assert.equal(ui.elements['#compose-context-title'].textContent, 'Report');
@@ -195,17 +189,16 @@ test('a card opens the sheet with its context and dispatches in a new window', a
   assert.equal(ui.elements['#compose-prompt-label'].textContent, 'Instruction');
   assert.equal(ui.elements['#compose-cwd-pair'].hidden, true, 'a card supplies its own directory');
   assert.equal(ui.elements['#compose-session-pair'].hidden, true, 'a card supplies its own session');
-  assert.equal(ui.elements['#compose-prompt'].value, '', 'a task never fills the Instruction');
+  assert.equal(ui.elements['#compose-prompt'].value, '', 'a launch never fills the Instruction');
   assert.equal(ui.mode(), 'goal');
-  assert.equal(ui.task(), 'act');
   const sent = await ui.launch();
   assert.equal(sent.url, '/v1/cards/report/dispatch-new');
-  assert.deepEqual(plain(sent.body), { mode: 'goal', task: 'act', note: null, engine: null, model: null, thinking: null });
+  assert.deepEqual(plain(sent.body), { mode: 'goal', note: null, engine: null, model: null, thinking: null });
   assert.equal(ui.context.draft(report).note, '', 'an empty Instruction is no card note');
 
   // Dispatch from the same card goes to the same route, which always starts a new session.
   ui.state.cards.push(report);
-  ui.context.openSheet(report, 'goal', 'investigate');
+  ui.context.openSheet(report, 'goal');
   assert.equal('new_window' in (await ui.launch()).body, false);
 });
 
@@ -213,13 +206,13 @@ test('a card opens the sheet with its context and dispatches in a new window', a
 // options. A new session there opens on its options, as a card's sheet does everywhere.
 test('a new session opens in its text, and on its options on a touch screen', () => {
   const desk = sheet([report]);
-  desk.context.openSheet(null, 'goal', 'fix');
-  desk.context.openSheet(report, 'goal', 'act');
+  desk.context.openSheet(null, 'goal');
+  desk.context.openSheet(report, 'goal');
   desk.context.clearSheetCard();
   assert.deepEqual(desk.focused, ['text', 'options', 'text']);
   const tablet = sheet([report], 'omp', true);
-  tablet.context.openSheet(null, 'goal', 'fix');
-  tablet.context.openSheet(report, 'goal', 'act');
+  tablet.context.openSheet(null, 'goal');
+  tablet.context.openSheet(report, 'goal');
   tablet.context.clearSheetCard();
   assert.deepEqual(tablet.focused, ['options', 'options', 'options'], 'the keyboard stays down');
 });
@@ -228,54 +221,33 @@ test('a new session opens in its text, and on its options on a touch screen', ()
 // between shows the card's note, and a started session leaves no text behind.
 test('a closed New session sheet keeps its text until a session starts', async () => {
   const ui = sheet([report]);
-  ui.context.openSheet(null, 'goal', 'fix');
+  ui.context.openSheet(null, 'goal');
   ui.type('Check the backups');
   ui.elements['#compose'].close();
-  ui.context.openSheet(report, 'goal', 'act');
+  ui.context.openSheet(report, 'goal');
   assert.equal(ui.elements['#compose-prompt'].value, '', 'the card sheet shows the card note');
   ui.elements['#compose'].close();
-  ui.context.openSheet(null, 'goal', 'fix');
+  ui.context.openSheet(null, 'goal');
   assert.equal(ui.elements['#compose-prompt'].value, 'Check the backups');
   await ui.launch();
-  ui.context.openSheet(null, 'goal', 'fix');
+  ui.context.openSheet(null, 'goal');
   assert.equal(ui.elements['#compose-prompt'].value, '', 'a started session leaves no text');
 });
 
-// A task only says what the session is asked to do. It never fills the Instruction, so an empty
-// Instruction stays empty for every task.
-test('a task never writes into the Instruction', async () => {
-  const ui = sheet([report]);
-  ui.context.openSheet(report, 'goal', 'investigate');
-  const field = ui.elements['#compose-prompt'];
-  ui.context.setSheetTask('fix');
-  assert.equal(ui.task(), 'fix');
-  assert.equal(field.value, '', 'Fix leaves the Instruction empty');
-  ui.context.setSheetTask('act');
-  assert.equal(field.value, '', 'Act leaves the Instruction empty');
-  assert.equal(ui.context.draft(report).note, '');
-  const sent = await ui.launch();
-  assert.equal(sent.body.mode, 'goal');
-  assert.equal(sent.body.task, 'act');
-  assert.equal(sent.body.note, null, 'an empty Instruction sends no note');
-});
-
-test('a typed instruction survives a mode or task switch', () => {
+test('a typed instruction survives a mode switch', () => {
   const ui = sheet([report, finding]);
-  ui.context.openSheet(finding, 'goal', 'act');
+  ui.context.openSheet(finding, 'goal');
   ui.type('Only the staging rule');
   ui.context.setSheetMode('plan');
-  ui.context.setSheetTask('fix');
   assert.equal(ui.elements['#compose-prompt'].value, 'Only the staging rule');
   assert.equal(ui.context.draft(finding).note, 'Only the staging rule');
 });
 
-// Mode and Task are separate rows. A plain session offers every choice. A card offers every task
-// too. A finding's answers take every task but Investigate, which their own decisions settle.
-test('the sheet offers every mode, and every task but Investigate for a finding answer', () => {
+// A plain session offers every mode. A finding's answers take the same modes.
+test('the sheet offers every mode', () => {
   const ui = sheet([report, finding]);
-  ui.context.openSheet(null, 'goal', 'fix');
+  ui.context.openSheet(null, 'goal');
   assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
-  assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act']);
   ui.context.setSheetMode('plan-into');
   assert.equal(ui.elements['#compose-executor-pair'].hidden, false, 'plan into shows the execution model');
   assert.equal(ui.elements['#compose-executor-effort-pair'].hidden, false, 'plan into shows the execution effort');
@@ -283,47 +255,44 @@ test('the sheet offers every mode, and every task but Investigate for a finding 
   assert.equal(ui.elements['#compose-executor-pair'].hidden, true);
   assert.equal(ui.elements['#compose-executor-effort-pair'].hidden, true);
 
-  ui.context.openSheet(report, 'goal', 'investigate');
-  assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act']);
-
-  ui.context.openSheet(finding, 'goal', 'act', { answers: [{ option: 0 }] });
+  ui.context.openSheet(report, 'goal');
   assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
-  assert.deepEqual(ui.shownTasks(), ['fix', 'act']);
-  ui.context.setSheetTask('investigate');
-  assert.equal(ui.task(), 'act', 'an answered finding falls back to Act');
+
+  ui.context.openSheet(finding, 'goal', { answers: [{ option: 0 }] });
+  assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
 });
 
 test('an unpicked mode is Plan into before a catalog loads', () => {
   const ui = sheet([report]);
-  ui.context.openSheet(null, null, 'fix');
+  ui.context.openSheet(null, null);
   assert.equal(ui.mode(), 'plan-into', 'a sheet opened without a mode shows Plan into');
 });
 
 test('the sheet opens on the engine of a session card and on the last pick for every other card', () => {
   const ui = sheet([ompsdkReport, dshReport, report, finding]);
-  ui.context.openSheet(dshReport, 'plan', 'act');
+  ui.context.openSheet(dshReport, 'plan');
   assert.equal(ui.engine(), 'dsh', 'a dsh card continues in dsh');
   assert.equal(ui.mode(), 'plan', 'dsh runs a reviewed plan');
   assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
-  ui.context.openSheet(ompsdkReport, 'goal', 'investigate');
+  ui.context.openSheet(ompsdkReport, 'goal');
   assert.equal(ui.engine(), 'ompsdk', 'an ompsdk card continues in ompsdk');
-  ui.context.openSheet(report, 'goal', 'investigate');
+  ui.context.openSheet(report, 'goal');
   assert.equal(ui.engine(), '', 'a tmux card keeps Default, the last pick');
-  ui.context.openSheet(finding, 'goal', 'investigate');
+  ui.context.openSheet(finding, 'goal');
   assert.equal(ui.engine(), '', 'a card without a session keeps Default too');
 
   // The picker stores the engine the user picks. Every card without a session of the daemon follows it.
   ui.state.sheetEngine = 'ompsdk';
-  ui.context.openSheet(finding, 'goal', 'investigate');
+  ui.context.openSheet(finding, 'goal');
   assert.equal(ui.engine(), 'ompsdk');
-  ui.context.openSheet(report, 'goal', 'investigate');
+  ui.context.openSheet(report, 'goal');
   assert.equal(ui.engine(), 'ompsdk', 'a tmux card follows the last pick too');
 });
 
 test('the card and the sheet share one note', async () => {
   const ui = sheet([report, finding]);
   ui.context.draft(report).note = 'Check the logs first';
-  ui.context.openSheet(report, 'goal', 'investigate');
+  ui.context.openSheet(report, 'goal');
   assert.equal(ui.elements['#compose-prompt'].value, 'Check the logs first', 'the sheet opens on the card note');
   ui.type('Check the logs.\nThen the cache.');
   assert.equal(ui.context.draft(report).note, 'Check the logs.\nThen the cache.');
@@ -333,30 +302,23 @@ test('the card and the sheet share one note', async () => {
   // A finding option launches through its answer with the same note.
   ui.state.shownId = finding.id;
   ui.context.draft(finding).note = 'Only the staging rule';
-  ui.context.openSheet(finding, 'goal', 'act', { option: 0 });
+  ui.context.openSheet(finding, 'goal', { option: 0 });
   const sent = await ui.launch();
   assert.equal(sent.url, '/v1/cards/finding/answer');
-  assert.deepEqual(plain(sent.body), { option: 0, text: null, mode: 'goal', task: 'act', note: 'Only the staging rule', engine: null, model: null, thinking: null });
+  assert.deepEqual(plain(sent.body), { option: 0, text: null, mode: 'goal', note: 'Only the staging rule', engine: null, model: null, thinking: null });
 });
 
-test('Start sends the mode and the task picked in the sheet', async () => {
+test('Start sends the mode picked in the sheet', async () => {
   const plan = sheet([finding]);
-  plan.context.openSheet(finding, 'goal', 'investigate');
+  plan.context.openSheet(finding, 'goal');
   plan.context.setSheetMode('plan');
   assert.equal((await plan.launch()).body.mode, 'plan');
-
-  const fix = sheet([finding]);
-  fix.context.openSheet(finding, 'goal', 'investigate');
-  fix.context.setSheetTask('fix');
-  const sent = await fix.launch();
-  assert.equal(sent.body.mode, 'goal');
-  assert.equal(sent.body.task, 'fix');
 });
 
 // Clear drops the card and leaves the same sheet as a plain session, with the card's note gone.
 test('Clear turns the card sheet back into a plain new session', async () => {
   const ui = sheet([report]);
-  ui.context.openSheet(report, 'goal', 'act', { newWindow: true });
+  ui.context.openSheet(report, 'goal');
   ui.type('Change the cache');
   ui.context.clearSheetCard();
   assert.equal(ui.state.sheetCardId, null);
@@ -366,9 +328,7 @@ test('Clear turns the card sheet back into a plain new session', async () => {
   assert.equal(ui.elements['#compose-session-pair'].hidden, false, 'a plain session picks its own session');
   assert.equal(ui.elements['#compose-prompt'].value, '');
   assert.deepEqual(ui.shownModes(), ['goal', 'plan', 'plan-into']);
-  assert.deepEqual(ui.shownTasks(), ['investigate', 'fix', 'act']);
   assert.equal(ui.mode(), 'plan-into', 'Clear falls back to the unpicked default mode');
-  assert.equal(ui.task(), 'fix', 'Clear restores the last plain-session task');
   assert.equal(ui.elements['#compose-executor-pair'].hidden, false, 'Clear leaves Plan into showing the execution model');
   assert.equal(ui.elements['#compose-executor-effort-pair'].hidden, false, 'Clear leaves Plan into showing the execution effort');
 
@@ -388,23 +348,22 @@ test('Clear turns the card sheet back into a plain new session', async () => {
     executor: null,
     executor_thinking: null,
     mode: 'plan-into',
-    task: 'fix',
   });
 });
 
 test('Default on an ompsdk daemon hides the tmux session picker', () => {
   const ui = sheet([report, finding], 'ompsdk'),
     pair = ui.elements['#compose-session-pair'];
-  ui.context.openSheet(null, 'goal', 'fix');
+  ui.context.openSheet(null, 'goal');
   assert.equal(pair.hidden, true, 'a plain session on Default');
   ui.elements['#compose'].close();
-  ui.context.openSheet(report, 'goal', 'investigate');
+  ui.context.openSheet(report, 'goal');
   assert.equal(pair.hidden, true, 'a pane card supplies its own tmux session');
   ui.context.clearSheetCard();
   assert.equal(pair.hidden, true, 'Clear goes back to Default');
   ui.elements['#compose'].close();
   ui.state.sheetEngine = 'omp';
-  ui.context.openSheet(null, 'goal', 'fix');
+  ui.context.openSheet(null, 'goal');
   assert.equal(pair.hidden, false, 'a picked omp offers the picker');
 });
 
@@ -412,12 +371,12 @@ test('an unpicked mode follows the engine default and a picked mode sticks', asy
   const ui = sheet([finding], 'ompsdk'),
     catalogs = ui.context.PICKERS['compose-model'];
   catalogs.data = { default_mode: 'plan-into' };
-  ui.context.openSheet(null, null, 'fix');
+  ui.context.openSheet(null, null);
   assert.equal(ui.mode(), 'plan-into');
   ui.type('Start in Plan into');
   assert.equal((await ui.launch()).body.mode, 'plan-into');
   ui.state.cards.push(finding);
-  ui.context.openSheet(finding, null, 'act');
+  ui.context.openSheet(finding, null);
   assert.equal((await ui.launch()).body.mode, 'plan-into');
   catalogs.data = { default_mode: 'goal' };
   ui.context.setSheetMode(ui.state.composeMode, null);
@@ -427,26 +386,25 @@ test('an unpicked mode follows the engine default and a picked mode sticks', asy
   ui.context.setSheetMode(ui.state.composeMode, null);
   assert.equal(ui.mode(), 'plan');
 });
-// A plain session sends its mode and its task, and no note. The task is the only part of the
-// brief that a task changes.
-test('a plain session sends its mode and task with no note', async () => {
+// A plain session sends its mode, and no note.
+test('a plain session sends its mode with no note', async () => {
   const ui = sheet([report]);
-  ui.context.openSheet(null, 'goal', 'investigate');
+  ui.context.openSheet(null, 'goal');
   ui.type('Explore the cache layer');
   ui.context.setSheetMode('plan');
   const sent = await ui.launch();
   assert.equal(sent.url, '/v1/sessions');
   assert.equal(sent.body.mode, 'plan', 'the sheet keeps the mode it shows');
-  assert.equal(sent.body.task, 'investigate');
+  assert.equal('task' in sent.body, false);
   assert.equal('note' in sent.body, false, 'a plain session never sends a note');
 
-  const act = sheet([report]);
-  act.context.openSheet(null, 'goal', 'act');
-  act.type('Wire the retry');
-  const actBody = plain((await act.launch()).body);
-  assert.match(actBody.request_id, /^[a-z0-9]+$/, 'a retried Start reuses one request id');
-  delete actBody.request_id;
-  assert.deepEqual(actBody, {
+  const goal = sheet([report]);
+  goal.context.openSheet(null, 'goal');
+  goal.type('Wire the retry');
+  const goalBody = plain((await goal.launch()).body);
+  assert.match(goalBody.request_id, /^[a-z0-9]+$/, 'a retried Start reuses one request id');
+  delete goalBody.request_id;
+  assert.deepEqual(goalBody, {
     prompt: 'Wire the retry',
     cwd: null,
     session: null,
@@ -454,7 +412,6 @@ test('a plain session sends its mode and task with no note', async () => {
     model: null,
     thinking: null,
     mode: 'goal',
-    task: 'act',
   });
 });
 
@@ -462,11 +419,10 @@ test('an attached image rides a card dispatch', async () => {
   const ui = sheet([report]),
     image = { media_type: 'image/png', data: 'iVBORw0KGgo=', name: 'shot.png' };
   ui.image.value = image;
-  ui.context.openSheet(report, 'goal', 'investigate');
+  ui.context.openSheet(report, 'goal');
   const sent = await ui.launch();
   assert.deepEqual(plain(sent.body), {
     mode: 'goal',
-    task: 'investigate',
     note: null,
     engine: null,
     model: null,

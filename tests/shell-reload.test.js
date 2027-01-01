@@ -21,7 +21,6 @@ function cardDraft(overrides = {}) {
     other: '',
     open: false,
     dispatchMode: null,
-    dispatchTask: 'investigate',
     dispatchOption: null,
     dispatchAnswers: null,
     step: 0,

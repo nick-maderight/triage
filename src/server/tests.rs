@@ -536,7 +536,6 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         model: None,
         thinking: None,
         mode: Some("goal".to_owned()),
-        task: None,
         note: None,
         executor: None,
         executor_thinking: None,
@@ -560,7 +559,6 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         model: Some("provider/chosen".to_owned()),
         thinking: Some("high".to_owned()),
         mode: Some("goal".to_owned()),
-        task: None,
         note: None,
         executor: None,
         executor_thinking: None,
@@ -593,7 +591,6 @@ async fn new_session_prefers_request_then_daemon_launch_settings() {
         model: None,
         thinking: None,
         mode: Some("goal".to_owned()),
-        task: None,
         note: None,
         executor: None,
         executor_thinking: None,
@@ -636,7 +633,6 @@ async fn retried_start_with_one_request_id_launches_once() {
         model: None,
         thinking: None,
         mode: Some("goal".to_owned()),
-        task: None,
         note: None,
         executor: None,
         executor_thinking: None,
@@ -671,7 +667,6 @@ async fn new_session_plan_mode_launches_with_config_overlay() {
         model: None,
         thinking: None,
         mode: Some("plan".to_owned()),
-        task: None,
         note: None,
         executor: None,
         executor_thinking: None,
@@ -737,17 +732,8 @@ async fn new_session_with_a_note_dispatches_its_prompt_as_context() {
     let directory = TestDir::new("triage-session-context");
     let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
     let state = state(db, None);
-    for (refused, error) in [
-        (
-            serde_json::json!({"prompt": "Email: Pong", "note": "", "mode": "act"}),
-            "unknown mode",
-        ),
-        (
-            serde_json::json!({"prompt": "Email: Pong", "note": "", "task": "bogus"}),
-            "unknown task",
-        ),
-    ] {
-        let request = serde_json::from_value(refused).unwrap();
+    let refused = serde_json::json!({"prompt": "Email: Pong", "note": "", "mode": "act"});
+    let request = serde_json::from_value(refused).unwrap();
         let response =
             super::start_session(axum::extract::State(state.clone()), axum::Json(request)).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -755,14 +741,12 @@ async fn new_session_with_a_note_dispatches_its_prompt_as_context() {
             .await
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(body["error"], error);
-    }
+        assert_eq!(body["error"], "unknown mode");
     let request = serde_json::from_value(serde_json::json!({
         "prompt": "Email: Pong\n\nCURRENT THREAD\nPing?",
         "cwd": "/tmp",
         "note": "Draft a reply.",
         "mode": "goal",
-        "task": "act",
     }))
     .unwrap();
     let response = super::start_session(axum::extract::State(state), axum::Json(request)).await;
@@ -772,13 +756,12 @@ async fn new_session_with_a_note_dispatches_its_prompt_as_context() {
         .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
         .next()
         .unwrap();
-    // The Act direction text, copied here because cards keeps it private.
-    const ACT_DIRECTION: &str = "Do everything reasonably and think hard. Think ponytail: the smallest change that fully solves the task, with smart, efficient, effective and clean decisions.";
+    // The direction text, copied here because cards keeps it private.
+    const DIRECTION: &str = "Do everything reasonably and think hard. Think ponytail: the smallest change that fully solves the task, with smart, efficient, effective and clean decisions.\n\nIf this is a bug, investigate and fix the root cause permanently and generically, not just this one problem. Make sure you don't break anything and that this type of problem does not occur again.";
     assert!(
-        brief.starts_with("# Act: Email: Pong\n\n## Context\nEmail: Pong\n")
-            && brief.contains(&format!("{ACT_DIRECTION}\n\nDraft a reply.\n"))
-            && brief.contains("Take the whole action this brief calls for")
-            && !brief.contains("Investigate and fix the root cause"),
+        brief.starts_with("# Goal: Email: Pong\n\n## Context\nEmail: Pong\n")
+            && brief.contains(&format!("{DIRECTION}\n\nDraft a reply.\n"))
+            && brief.contains("Take the whole action this brief calls for"),
         "{brief}"
     );
 }
@@ -854,7 +837,6 @@ async fn new_plan_session_keeps_daemon_default_model_in_plan_mode() {
         model: None,
         thinking: None,
         mode: Some("plan".to_owned()),
-        task: None,
         note: None,
         executor: None,
         executor_thinking: None,
@@ -907,7 +889,6 @@ async fn new_session_plan_into_applies_effort_to_default_execution_model() {
         model: None,
         thinking: None,
         mode: Some("plan-into".to_owned()),
-        task: None,
         note: None,
         executor: None,
         executor_thinking: Some("medium".to_owned()),
@@ -1264,7 +1245,6 @@ async fn new_session_stores_an_image_and_hands_it_to_omp() {
         model: None,
         thinking: None,
         mode: Some("goal".to_owned()),
-        task: None,
         note: None,
         executor: None,
         executor_thinking: None,
@@ -1304,7 +1284,6 @@ async fn new_session_stores_an_image_and_hands_it_to_omp() {
         model: None,
         thinking: None,
         mode: Some("goal".to_owned()),
-        task: None,
         note: None,
         executor: None,
         executor_thinking: None,
@@ -1335,7 +1314,6 @@ async fn new_session_rejects_plan_into_effort_the_engine_cannot_take() {
             model: None,
             thinking: None,
             mode: Some("plan-into".to_owned()),
-            task: None,
             note: None,
             executor: executor.map(str::to_owned),
             executor_thinking: effort.map(str::to_owned),
@@ -1597,7 +1575,7 @@ fn finding_event_becomes_recommended_finding_card() {
     let card = card_from_event(&event(
             "triage.finding",
             "file:///workspace/src/main.rs",
-            serde_json::json!({"title": "Review this", "star": {"task": "Review"}, "options": [{"label": "Fix"}]}),
+            serde_json::json!({"title": "Review this", "star": {}, "options": [{"label": "Fix"}]}),
         ))
         .unwrap();
     assert_eq!(card.kind, Kind::Finding);
@@ -2285,7 +2263,7 @@ async fn gate_card_handled_without_a_decision_dismisses_its_run() {
     for (run, route, body, launched) in [
         ("run-skip", "skip", "", false),
         ("run-close", "close", "{}", false),
-        ("run-dispatch", "dispatch-new", r#"{"mode":"goal","task":"act"}"#, true),
+        ("run-dispatch", "dispatch-new", r#"{"mode":"goal"}"#, true),
         ("run-note", "answer", r#"{"mode":"goal","option":0,"note":"first one on Monday"}"#, true),
         ("run-text", "answer", r#"{"mode":"goal","text":"once a week"}"#, true),
     ] {
@@ -2723,7 +2701,7 @@ async fn dispatch_launches_a_record_only_finding_like_any_finding() {
             "title": "Davies: confirm scope",
             "record_only": true,
             "options": [{"label": "Send", "recommended": true}, {"label": "Hold"}],
-            "star": {"situation": "Their thread said yes.", "task": "The draft reply.", "action": "Send it.", "result": "They read it."},
+            "star": {"situation": "Their thread said yes.", "action": "Send it.", "result": "They read it."},
         }),
     ))
     .unwrap();
@@ -2734,7 +2712,7 @@ async fn dispatch_launches_a_record_only_finding_like_any_finding() {
         address,
         "POST",
         &format!("/v1/cards/{}/dispatch-new", card.id),
-        r#"{"mode":"goal","task":"act"}"#,
+        r#"{"mode":"goal"}"#,
     )
     .await;
     assert_eq!(served.status, StatusCode::OK, "{}", served.body);
@@ -2952,9 +2930,6 @@ async fn dispatch_rejects_unknown_mode_before_touching_the_card() {
     assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
     assert_eq!(unknown.body["error"], "unknown mode");
     assert!(state.db.card(&id).unwrap().unwrap().1.is_none());
-    let bogus_task = http_request(address, "POST", &path, r#"{"task":"bogus"}"#).await;
-    assert_eq!(bogus_task.status, StatusCode::BAD_REQUEST);
-    assert_eq!(bogus_task.body["error"], "unknown task");
     let legacy = http_request(address, "POST", &path, r#"{"mode":"act"}"#).await;
     assert_eq!(legacy.status, StatusCode::BAD_REQUEST);
     assert_eq!(legacy.body["error"], "unknown mode");
@@ -2962,7 +2937,7 @@ async fn dispatch_rejects_unknown_mode_before_touching_the_card() {
         address,
         "POST",
         "/v1/cards/missing/dispatch-new",
-        r#"{"mode":"goal","task":"act"}"#,
+        r#"{"mode":"goal"}"#,
     )
     .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
@@ -3267,7 +3242,7 @@ esac
         address,
         "POST",
         &format!("/v1/cards/{}/dispatch-new", card.id),
-        r#"{"mode":"plan-into","task":"act","model":"provider/chosen","executor":"provider/executor","executor_thinking":"high"}"#,
+        r#"{"mode":"plan-into","model":"provider/chosen","executor":"provider/executor","executor_thinking":"high"}"#,
     )
     .await;
     let mut args = std::env::var_os("TRIAGE_BUGHUNT_1792294661_TMUX_LOG").unwrap();
@@ -3284,7 +3259,7 @@ esac
         "{launch}"
     );
     assert!(
-        launch.contains("--plan-yolo --plan-yolo-into=provider/executor:high '# Plan into + Act: Plan into with the requested model' @'"),
+        launch.contains("--plan-yolo --plan-yolo-into=provider/executor:high '# Plan into: Plan into with the requested model' @'"),
         "{launch}"
     );
     assert!(!launch.contains("provider/daemon-model"), "{launch}");
@@ -3383,7 +3358,7 @@ esac
         address,
         "POST",
         &format!("/v1/cards/{}/dispatch-new", card.id),
-        r#"{"mode":"goal","task":"act","new_window":true}"#,
+        r#"{"mode":"goal","new_window":true}"#,
     )
     .await;
     let mut args = std::env::var_os("TRIAGE_BUGHUNT_1792294661_TMUX_LOG").unwrap();
@@ -3454,7 +3429,7 @@ esac
         address,
         "POST",
         &format!("/v1/cards/{}/dispatch-new", card.id),
-        r#"{"mode":"goal","task":"act"}"#,
+        r#"{"mode":"goal"}"#,
     )
     .await;
     let mut args = std::env::var_os("TRIAGE_BUGHUNT_1792294661_TMUX_LOG").unwrap();
@@ -3522,7 +3497,7 @@ async fn dispatch_rejects_executor_outside_plan_into_and_bad_launch_choices() {
         address,
         "POST",
         &path,
-        r#"{"mode":"goal","task":"act","executor":"provider/x"}"#,
+        r#"{"mode":"goal","executor":"provider/x"}"#,
     )
     .await;
     assert_eq!(outside.status, StatusCode::BAD_REQUEST);
@@ -3540,7 +3515,7 @@ async fn dispatch_rejects_executor_outside_plan_into_and_bad_launch_choices() {
         address,
         "POST",
         &path,
-        r#"{"mode":"goal","task":"act","thinking":"sideways"}"#,
+        r#"{"mode":"goal","thinking":"sideways"}"#,
     )
     .await;
     assert_eq!(thinking.status, StatusCode::BAD_REQUEST);
@@ -3549,7 +3524,7 @@ async fn dispatch_rejects_executor_outside_plan_into_and_bad_launch_choices() {
         address,
         "POST",
         &path,
-        r#"{"mode":"goal","task":"act","executor_thinking":"low"}"#,
+        r#"{"mode":"goal","executor_thinking":"low"}"#,
     )
     .await;
     assert_eq!(effort_outside.status, StatusCode::BAD_REQUEST);
@@ -3616,7 +3591,7 @@ case "$1" in list-panes) printf '' ;; esac
         address,
         "POST",
         &path,
-        r#"{"option":0,"mode":"goal","task":"act","model":"provider/chosen","thinking":"high"}"#,
+        r#"{"option":0,"mode":"goal","model":"provider/chosen","thinking":"high"}"#,
     )
     .await;
     let mut args_path = std::env::var_os("TRIAGE_BUGHUNT_1792294661_TMUX_LOG").unwrap();
@@ -3649,9 +3624,6 @@ async fn finding_answer_rejects_unknown_mode_and_thinking_level() {
     let mode = http_request(address, "POST", &path, r#"{"option":0,"mode":"fix"}"#).await;
     assert_eq!(mode.status, StatusCode::BAD_REQUEST);
     assert_eq!(mode.body["error"], "unknown mode");
-    let task = http_request(address, "POST", &path, r#"{"option":0,"task":"plan"}"#).await;
-    assert_eq!(task.status, StatusCode::BAD_REQUEST);
-    assert_eq!(task.body["error"], "unknown task");
     let thinking = http_request(
         address,
         "POST",
@@ -3684,11 +3656,10 @@ async fn new_session_rejects_unknown_mode_and_executor_outside_plan_into() {
         address,
         "POST",
         "/v1/sessions",
-        r#"{"prompt":"Reply pong.","task":"bogus"}"#,
+        r#"{"prompt":"Reply pong.","task":"fix"}"#,
     )
     .await;
-    assert_eq!(bogus_task.status, StatusCode::BAD_REQUEST);
-    assert_eq!(bogus_task.body["error"], "unknown task");
+    assert_eq!(bogus_task.status, StatusCode::UNPROCESSABLE_ENTITY);
     let legacy = http_request(
         address,
         "POST",

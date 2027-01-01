@@ -124,6 +124,18 @@
                           (source . ((uri . "ompsdk://session/r1"))))))
                  '(("q1" "r1") ()))))
 
+(ert-deftest triage-inbox-test-finished-reports-follow-the-plan-into-rule ()
+  "A Plan into report counts as finished, an investigation does not, and old cards do."
+  (let ((triage-queue-cards
+         (list (triage-inbox-test--report "new" "Plan into: a" "complete")
+               (triage-inbox-test--report "investigate" "Plan into + Investigate: a" "complete")
+               (triage-inbox-test--report "fix" "Plan into + Fix: a" "complete")
+               (triage-inbox-test--report "act" "Plan into + Act: a" "complete")))
+        (triage-queue-hidden nil))
+    (should (equal (mapcar (lambda (card) (alist-get 'id card))
+                           (triage-queue-finished))
+                   '("new" "fix" "act")))))
+
 (ert-deftest triage-inbox-test-filter-keeps-the-deck-to-one-status ()
   "A status filter holds back the cards of other statuses."
   (let ((triage-inbox-test--queue

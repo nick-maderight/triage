@@ -52,7 +52,6 @@ const S = {
   sheetEngine: '',
   promptCardId: null,
   composeMode: null,
-  composeTask: 'fix',
   peekPane: null,
   peekToken: 0,
   peekTimer: 0,
@@ -194,13 +193,6 @@ const S = {
     plan: 'Read-only planning. The plan arrives here for review before anything runs.',
     'plan-into': 'Plans read-only, then runs the plan without review.',
   };
-  // What a session is asked to do. The daemon keeps each task's direction text. The sheet
-  // shows its help line, and the result message names the launch by its verb.
-  const TASKS = {
-    investigate: { help: 'Read-only. The session checks the facts and reports back.', doing: 'Investigating' },
-    fix: { help: 'Finds the root cause, fixes it for good, and checks nothing else broke.', doing: 'Fixing' },
-    act: { help: 'Carries out the work with the smallest change that fully solves it.', doing: 'Acting' },
-  };
   // Every card action in dock order. Each entry holds its key, its button label, the cards that
   // offer it and what it does. An action without a label has no button. The dock, Enter and the
   // key handler all read this table. A card that offers an action shows one button for it under
@@ -221,15 +213,15 @@ const S = {
     plan: {
       key: 'p',
       label: (c) => hasStep(c) && 'Plan next step',
-      run: (c) => openSheet(c, 'plan', 'act'),
+      run: (c) => openSheet(c, 'plan'),
     },
     // Dispatch new session opens the sheet on this card and starts a fresh session for it. It also
-    // names the keys that open the sheet with another mode or task.
+    // names the keys that open the sheet with another mode.
     dispatchNew: {
       key: 'd',
       label: 'Dispatch new session',
-      also: ['fix', 'act', 'plan', 'planInto'],
-      run: (c) => openSheet(c, null, 'investigate'),
+      also: ['plan', 'planInto'],
+      run: (c) => openSheet(c, null),
     },
     // Send next prompt submits one more turn to the card's own session.
     nextPrompt: {
@@ -238,14 +230,12 @@ const S = {
       offered: paneOf,
       run: (c) => openPrompt(c),
     },
-    fix: { key: 'f', run: (c) => openSheet(c, null, 'fix') },
-    act: { key: 'A', run: (c) => openSheet(c, null, 'act') },
-    planInto: { key: 'P', run: (c) => openSheet(c, 'plan-into', 'act') },
+    planInto: { key: 'P', run: (c) => openSheet(c, 'plan-into') },
     doNext: {
       key: 'D',
       label: 'Do next step',
       offered: hasStep,
-      run: (c) => openSheet(c, 'goal', 'act'),
+      run: (c) => openSheet(c, 'goal'),
     },
     close: {
       key: 'C',
@@ -331,26 +321,20 @@ const S = {
     const i = (c.options || []).findIndex((o) => o.recommended);
     return i < 0 ? 0 : i;
   };
-  function optionTask(option) {
-    const label = option.label.trimStart().toLowerCase();
-    if (!label.startsWith('investigate')) return 'act';
-    // Alert findings say Investigate, but their direction asks for the fix to go out.
-    return label.includes('fix') || /ship the fix/i.test(option.direction || '') ? 'fix' : 'investigate';
-  }
   // Returns the one-click suggestion for a card, or null. A launch sends the same fields as the
   // session sheet, using the daemon's defaults for the rest.
   function quickOf(c) {
     // Record-only answers keep their own option button, because the producer may send mail.
     if (c.record_only) return null;
     const note = noteValue(c),
-      launch = (task, answer = null, picks = '') => ({
-        label: `Plan into + ${task[0].toUpperCase()}${task.slice(1)}`,
-        help: `${picks}${MODES['plan-into']} ${TASKS[task].help}`,
+      launch = (answer = null, picks = '') => ({
+        label: 'Plan into',
+        help: `${picks}${MODES['plan-into']}`,
         run: () =>
           act(
             c,
             answer ? 'answer' : 'dispatch-new',
-            { ...answer, mode: 'plan-into', task, note, engine: ompsdkOf(c) ? 'ompsdk' : dshOf(c) ? 'dsh' : null },
+            { ...answer, mode: 'plan-into', note, engine: ompsdkOf(c) ? 'ompsdk' : dshOf(c) ? 'dsh' : null },
             'quick',
           ),
       });
@@ -358,7 +342,7 @@ const S = {
       const notice = c.status === 'notice',
         broken = notice && ['warn', 'warning', 'error'].includes(c.level);
       if (!hasStep(c) && !note && !broken) return null;
-      return launch(notice && !hasStep(c) ? 'fix' : 'act');
+      return launch();
     }
     if (c.questions?.length) {
       const answers = c.questions.map((q, i) => {
@@ -368,13 +352,13 @@ const S = {
       if (answers.includes(null)) return null;
       const picks = `Answers ${answers.map((a, i) => answerLabel(c.questions[i], a)).join(', ')}. `;
       return c.kind === 'finding'
-        ? launch('act', { answers }, picks)
+        ? launch({ answers }, picks)
         : { label: 'Answer as recommended', help: picks.trim(), run: () => act(c, 'answer', { answers, note }, 'quick') };
     }
     const i = (c.options || []).findIndex((o) => o.recommended),
       option = c.options?.[i];
     if (!option) return null;
-    if (c.kind === 'finding') return launch(optionTask(option), { option: i, text: null }, `Answers ${option.label}. `);
+    if (c.kind === 'finding') return launch({ option: i, text: null }, `Answers ${option.label}. `);
     return {
       label: option.label,
       help:
@@ -413,7 +397,6 @@ const S = {
         promptModel: '',
         open: false,
         dispatchMode: null,
-        dispatchTask: 'investigate',
         dispatchOption: null,
         dispatchAnswers: null,
         step: 0,
@@ -670,7 +653,6 @@ const S = {
         d.other.trim() ||
         d.prompt ||
         d.dispatchMode != null ||
-        d.dispatchTask !== 'investigate' ||
         d.dispatchOption != null ||
         d.dispatchAnswers != null ||
         d.step !== 0 ||
@@ -1710,7 +1692,7 @@ const S = {
   function sendAnswers(c) {
     const d = draft(c);
     if (c.questions.some((_, i) => d.answers[i] == null)) return;
-    if (c.kind === 'finding') openSheet(c, null, 'act', { answers: d.answers });
+    if (c.kind === 'finding') openSheet(c, null, { answers: d.answers });
     else act(c, 'answer', { answers: d.answers, note: noteValue(c) }, 'send');
   }
   function primaryStep(c) {
@@ -2142,7 +2124,7 @@ const S = {
     }
     if (verb === 'dispatch' || verb === 'dispatch-new' || (verb === 'answer' && body.answers && c.kind === 'finding'))
       return `${
-        body.mode === 'plan' || body.mode === 'plan-into' ? 'Planning' : TASKS[body.task]?.doing ?? 'Launching'
+        body.mode === 'plan' || body.mode === 'plan-into' ? 'Planning' : 'Launching'
       } · ${c.title}`;
     if (verb === 'remind') return `Reminder set · ${c.title}`;
     if (verb === 'close') return `Closed · ${c.title}`;
@@ -2284,7 +2266,7 @@ const S = {
       }
       return act(c, 'answer', { option: i, text: recordText(c), note: noteValue(c) }, `option-${i}`);
     }
-    if (c.kind === 'finding') return openSheet(c, null, optionTask(option), { option: i });
+    if (c.kind === 'finding') return openSheet(c, null, { option: i });
     const needsOther = c.kind === 'plan' && option.label === 'Refine',
       text = needsOther ? draft(c).other.trim() : null;
     if (needsOther && !text) {
@@ -2531,7 +2513,7 @@ const S = {
     if (detail || changed) $('#peek-hint').textContent = detail || PEEK_HINTS[state] || '';
   }
   function openCompose() {
-    openSheet(null, S.composeMode, S.composeTask);
+    openSheet(null, S.composeMode);
   }
   // The session sheet, Plan approval and the status filter share the picker.
   const PICKERS = {
@@ -3088,7 +3070,6 @@ const S = {
       model: $('#compose-model').value.trim() || null,
       thinking: $('#compose-thinking').value.trim() || null,
       mode,
-      task: S.composeTask,
     };
     if (image) body.image = image;
     if (mode === 'plan-into') {
@@ -3146,7 +3127,6 @@ const S = {
     d.note = $('#compose-prompt').value;
     const launch = {
       mode,
-      task: d.dispatchTask,
       note: noteValue(c),
       engine: $('#compose-engine').value || null,
       model: $('#compose-model').value.trim() || null,
@@ -3207,12 +3187,6 @@ const S = {
     $('#compose-cwd-pair').hidden = Boolean(c);
     $('#compose-session-pair').hidden = Boolean(c) || engine === 'ompsdk' || engine === 'dsh';
   }
-  // The tasks the sheet offers. A finding's answers already decide, question by question, what to
-  // investigate. Its sheet drops Investigate.
-  function sheetTasks(c = sheetCard()) {
-    const tasks = Object.keys(TASKS);
-    return c && draft(c).dispatchAnswers ? tasks.filter((task) => task !== 'investigate') : tasks;
-  }
   // Mode says how the session starts. Start sends the mode the sheet shows.
   // An unpicked mode follows the engine's default. A picked mode sticks.
   function setSheetMode(mode, c = sheetCard()) {
@@ -3229,20 +3203,10 @@ const S = {
     refreshEfforts('compose');
     for (const id of ['model', 'executor']) refreshPicker(`compose-${id}`);
   }
-  // Task says what the session is asked to do. A task the context does not offer falls back to Act.
-  function setSheetTask(task, c = sheetCard()) {
-    const tasks = sheetTasks(c);
-    if (!tasks.includes(task)) task = 'act';
-    if (c) draft(c).dispatchTask = task;
-    else S.composeTask = task;
-    for (const b of $('#compose-task').children) b.hidden = !tasks.includes(b.dataset.value);
-    selectSegment($('#compose-task'), task);
-    $('#compose-task-help').textContent = TASKS[task].help;
-  }
   // Opens the session sheet. With a card it is that card's launch, and the context strip names the
   // card until Clear drops it. Without one it starts a plain session. A card launch always opens a
   // fresh session of its own, never another turn in the card's session.
-  function openSheet(c, mode, task, { option = null, answers = null } = {}) {
+  function openSheet(c, mode, { option = null, answers = null } = {}) {
     if (c && (S.pending || !c.id || actionBlocked(c, 'sheet'))) return;
     const field = $('#compose-engine');
     S.sheetCardId = c ? c.id : null;
@@ -3279,7 +3243,6 @@ const S = {
       : 'Ask a question, give a task, or start a chat';
     showSheetTarget(c, field.value || PICKERS['compose-engine'].fallback);
     setSheetMode(mode, c);
-    setSheetTask(task, c);
     $('#compose-hint').textContent = '';
     $('#compose-start').disabled = false;
     showDialog($('#compose'));
@@ -3309,7 +3272,6 @@ const S = {
     if (!same) clearModels('compose');
     showSheetTarget(null, field.value || daemon);
     setSheetMode(S.composeMode, null);
-    setSheetTask(S.composeTask, null);
     $('#compose-hint').textContent = '';
     $('#compose-start').disabled = false;
     void loadComposeSessions();
@@ -3567,7 +3529,7 @@ const S = {
   }
 
   // Finished cards still waiting in the deck. Closing one ends its session when the card is a
-  // finished Fix or Act report. Only the cards this filter shows are closed.
+  // finished Plan into report that is no investigation. Only the cards this filter shows are closed.
   function finishedCards() {
     const asking = new Set(
       [...S.cards, ...S.hidden].filter((c) => c.kind !== 'info' && c.source?.uri).map((c) => c.source.uri),
@@ -3578,7 +3540,7 @@ const S = {
         c.kind === 'info' &&
         Number(c.priority) !== 5 &&
         ['complete', 'complete-pending-verification'].includes(c.status) &&
-        /^Plan into \+ (Fix|Act)\b/.test(c.star?.task || '') &&
+        /^Plan into(?! \+ Investigate)\b/.test(c.star?.task || '') &&
         !c.star?.action &&
         !asking.has(c.source?.uri),
     );
@@ -3983,7 +3945,6 @@ const S = {
   // picked key hands focus back to the sheet's options, the way an Emacs choice prompt does.
   for (const [group, pick] of [
     [$('#compose-mode'), (value) => setSheetMode(value)],
-    [$('#compose-task'), (value) => setSheetTask(value)],
     // The daemon's own engine stays the blank Default and follows the daemon.
     [$('#compose-engine-quick'), (value) => pickValue('compose-engine', value === PICKERS['compose-engine'].fallback ? '' : value)],
   ]) {
@@ -4035,7 +3996,6 @@ const S = {
   // as RET never launches in Emacs.
   const SHEET_KEYS = {
     m: 'compose-mode',
-    T: 'compose-task',
     d: 'compose-cwd',
     s: 'compose-session',
     e: 'compose-engine-quick',

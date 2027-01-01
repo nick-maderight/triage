@@ -32,8 +32,8 @@ vm.runInContext(
   [
     slice('  const ompsdkUri =', '  const current ='),
     'const noteValue = (c) => draft(c).note.trim() || null;',
-    ['optionTask', 'quickOf'].map(functionSource).join('\n'),
-    'Object.assign(globalThis, { quickOf, optionTask });',
+    functionSource('quickOf'),
+    'Object.assign(globalThis, { quickOf });',
   ].join('\n'),
   context,
 );
@@ -48,19 +48,19 @@ const runQuick = (card) => {
   return calls[0];
 };
 
-test('an alert finding whose direction asks for the fix runs Fix', () => {
+test('a finding option suggests Plan into with its answer', () => {
   const card = {
     id: 'alert',
     kind: 'finding',
     source: { uri: 'urn:rule' },
     options: [opt('Investigate the alert', { direction: 'Ship the fix to production.' })],
   };
-  assert.equal(quickOf(card).label, 'Plan into + Fix');
+  assert.equal(quickOf(card).label, 'Plan into');
   const sent = runQuick(card);
   assert.equal(sent.verb, 'answer');
-  assert.equal(sent.body.task, 'fix');
   assert.deepEqual(sent.body.answers, undefined, 'a plain finding sends its option');
   assert.equal(sent.body.option, 0);
+  assert.equal('task' in sent.body, false);
 });
 
 test('a finding question keeps the answer already given', () => {
@@ -80,7 +80,7 @@ test('a step report on an ompsdk card names its engine and sends a new dispatch'
   const sent = runQuick(card);
   assert.equal(sent.verb, 'dispatch-new');
   assert.equal(sent.body.engine, 'ompsdk');
-  assert.equal(sent.body.task, 'act');
+  assert.equal('task' in sent.body, false);
   assert.equal(sent.body.mode, 'plan-into');
 });
 
@@ -100,10 +100,10 @@ test('a finished report with no note sends no note', () => {
   assert.equal(runQuick(card).body.note, null);
 });
 
-test('a warning notice without a step suggests Fix', () => {
+test('a warning notice without a step suggests Plan into', () => {
   const card = { id: 'warn', kind: 'info', status: 'notice', level: 'warn', source: { uri: 'urn:job' } };
-  assert.equal(quickOf(card).label, 'Plan into + Fix');
-  assert.equal(runQuick(card).body.task, 'fix');
+  assert.equal(quickOf(card).label, 'Plan into');
+  assert.equal('task' in runQuick(card).body, false);
 });
 
 test('a record-only finding offers no suggestion', () => {
