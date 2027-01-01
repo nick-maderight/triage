@@ -1332,6 +1332,29 @@ pub fn last_assistant_text(transcript: &std::path::Path) -> std::io::Result<Opti
     Ok(last)
 }
 
+/// The model a session runs on, from its transcript: the `model` of the last `model_change` entry
+/// from byte `from` on. omp writes such an entry on every switch, the first model included.
+// shortcut: reads the whole transcript from `from`, about a second per 300 MB. Read the tail first if the sheet feels slow.
+pub fn session_model(transcript: &Path, from: u64) -> io::Result<Option<String>> {
+    let file = File::open(transcript)?;
+    let mut reader = BufReader::new(file);
+    reader.seek(SeekFrom::Start(from))?;
+    let mut model = None;
+    for line in reader.lines() {
+        let line = line?;
+        if !line.contains("model_change") {
+            continue;
+        }
+        if let Ok(value) = serde_json::from_str::<Value>(&line)
+            && value.get("type").and_then(Value::as_str) == Some("model_change")
+            && let Some(name) = value.get("model").and_then(Value::as_str)
+        {
+            model = Some(name.to_owned());
+        }
+    }
+    Ok(model)
+}
+
 /// The tail Peek reads first, and the most it reads when the tail holds few messages.
 const SCREEN_SPAN: u64 = 256 * 1024;
 const SCREEN_SPAN_MAX: u64 = 16 * 1024 * 1024;
@@ -2615,6 +2638,21 @@ mod tests {
         let end = turn_end(&path).unwrap();
         fs::remove_file(path).unwrap();
         end
+    }
+
+    #[test]
+    fn session_model_is_the_last_model_change_from_the_offset() {
+        let path = std::env::temp_dir().join(format!("triage-omp-model-{}.jsonl", std::process::id()));
+        let user = r#"{"type":"message","id":"u1","message":{"role":"user","content":[{"type":"text","text":"the word model_change alone is not a switch"}]}}"#;
+        let first = r#"{"type":"model_change","model":"magpie/group/luna-latest","role":"temporary"}"#;
+        let second = r#"{"type":"model_change","model":"magpie/group/execution","role":"temporary"}"#;
+        fs::write(&path, format!("{user}\n{first}\n{second}\n")).unwrap();
+        let first_end = fs::metadata(&path).unwrap().len() - second.len() as u64 - 1;
+        assert_eq!(session_model(&path, 0).unwrap().as_deref(), Some("magpie/group/execution"));
+        assert_eq!(session_model(&path, first_end).unwrap().as_deref(), Some("magpie/group/execution"));
+        let end = fs::metadata(&path).unwrap().len();
+        assert_eq!(session_model(&path, end).unwrap(), None);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

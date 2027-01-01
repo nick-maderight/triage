@@ -410,6 +410,7 @@ const S = {
         note: '',
         other: '',
         prompt: '',
+        promptModel: '',
         open: false,
         dispatchMode: null,
         dispatchTask: 'investigate',
@@ -2542,6 +2543,7 @@ const S = {
     'compose-thinking': { title: 'Thinking', placeholder: 'Search levels', free: false, fallback: 'Daemon default', options: [] },
     'compose-executor': { title: 'Execution model', placeholder: 'Search or type a selector', free: true, fallback: 'omp smol role', options: [] },
     'compose-executor-effort': { title: 'Execution effort', placeholder: 'Search levels', free: false, fallback: 'high', options: [] },
+    'prompt-model': { title: 'Model', placeholder: 'Search or type a selector', free: true, blank: 'Current', fallback: '', options: [] },
     'plan-executor': { title: 'Execution model', placeholder: 'Search roles', free: false, fallback: 'omp smol role', options: [] },
     'plan-executor-effort': { title: 'Execution effort', placeholder: 'Search levels', free: false, fallback: 'high', options: [] },
   };
@@ -2730,6 +2732,8 @@ const S = {
   }
   // A value picked from the list or from a button beside the field.
   function pickValue(id, value) {
+    // The model a session already runs on is the prompt sheet's blank choice.
+    if (id === 'prompt-model' && value === PICKERS[id].data?.default) value = '';
     const changed = id.endsWith('-engine') && $(`#${id}`).value !== value;
     setPickerValue(id, value);
     if (id === 'compose-engine') {
@@ -2737,6 +2741,11 @@ const S = {
       const c = sheetCard();
       showSheetTarget(c, value || PICKERS['compose-engine'].fallback);
       setSheetMode(c ? draft(c).dispatchMode : S.composeMode, c);
+    }
+    if (id === 'prompt-model') {
+      const card = promptCard();
+      if (card) draft(card).promptModel = value;
+      showPromptModel();
     }
     if (id === 'plan-executor' && current()?.kind === 'plan') draft(current()).executor = value;
     if (id === 'plan-executor-effort' && current()?.kind === 'plan') draft(current()).executorThinking = value;
@@ -2819,9 +2828,7 @@ const S = {
       if (run !== modelLoad) return;
       const daemon = base.engine || 'omp',
         lists = { [daemon]: base },
-        load = async (engine) => (lists[engine] ??= await api(`/v1/models?engine=${engine}`)),
-        options = (list) =>
-          (list || []).map(({ selector, name }) => pickerOption(selector, name, name === selector ? null : selector));
+        load = async (engine) => (lists[engine] ??= await api(`/v1/models?engine=${engine}`));
       const engine = $('#compose-engine')?.value || daemon,
         data = await load(engine);
       if (run !== modelLoad) return;
@@ -2833,7 +2840,7 @@ const S = {
         setSheetMode(c ? draft(c).dispatchMode : S.composeMode, c);
       }
       PICKERS['compose-engine'].fallback = daemon;
-      model.options = executor.options = options(data.models);
+      model.options = executor.options = modelOptions(data.models);
       showSheetTarget(sheetCard(), engine);
       refreshEfforts('compose');
       for (const id of ['engine', 'model', 'thinking', 'executor', 'executor-effort'])
@@ -2846,7 +2853,7 @@ const S = {
       if (run !== modelLoad) return;
       PICKERS['plan-executor'].data = planModels;
       planExecutorLabels(planEngine);
-      PICKERS['plan-executor'].options = options(planModels.execution_models);
+      PICKERS['plan-executor'].options = modelOptions(planModels.execution_models);
       refreshEfforts('plan');
       refreshPicker('plan-executor');
       refreshPicker('plan-executor-effort');
@@ -2928,6 +2935,10 @@ const S = {
   // Default. One with no per-model list at all offers its whole list.
   function effortLevels(data, selector, fallback) {
     return effortRow(data, selector, fallback)?.efforts || data?.thinking || [];
+  }
+  // The picker rows of a catalog's model list.
+  function modelOptions(list) {
+    return (list || []).map(({ selector, name }) => pickerOption(selector, name, name === selector ? null : selector));
   }
   // The name a catalog row carries, or null when the catalog lists none for that selector.
   function rowLabel(data, selector) {
@@ -3317,12 +3328,57 @@ const S = {
     $('#prompt-text').value = draft(c).prompt;
     $('#prompt-hint').textContent = '';
     $('#prompt-send').disabled = false;
+    // The buttons of the last card's engine stay while this card's model is read. Another engine's go.
+    const cfg = PICKERS['prompt-model'];
+    cfg.loaded = false;
+    cfg.fallback = 'reading…';
+    if (cfg.data?.engine === (c.engine || 'omp')) cfg.data = { ...cfg.data, default: '' };
+    else [cfg.data, cfg.options] = [null, []];
+    setPickerValue('prompt-model', draft(c).promptModel);
+    showPromptModel();
     showDialog($('#prompt'));
     $('#prompt-text').focus();
+    void loadPromptModel(c);
+  }
+  // The line under Model says which model the session runs on, and what a pick changes.
+  function showPromptModel() {
+    const cfg = PICKERS['prompt-model'],
+      current = cfg.data?.default || '',
+      picked = $('#prompt-model').value,
+      name = (selector) => rowLabel(cfg.data, selector) || selector;
+    $('#prompt-model-help').textContent = !cfg.loaded
+      ? 'Reading this session’s model…'
+      : picked && picked !== current
+        ? current
+          ? `The session switches from ${name(current)} to ${name(picked)} before it takes this prompt.`
+          : `The session switches to ${name(picked)} before it takes this prompt.`
+        : current
+          ? `This session runs on ${name(current)}.`
+          : 'Triage cannot tell which model this session runs on.';
+  }
+  // The card's session names its model, and its engine's catalog names the others. Both arrive
+  // after the sheet opens. An answer for a card the sheet has left is dropped.
+  async function loadPromptModel(c) {
+    const cfg = PICKERS['prompt-model'],
+      [session, data] = await Promise.all([
+        api(`/v1/cards/${enc(c.id)}/model`).catch(() => ({})),
+        api(`/v1/models?engine=${c.engine || 'omp'}`).catch(() => ({})),
+      ]);
+    if (S.promptCardId !== c.id) return;
+    const current = session.model || '',
+      d = draft(c);
+    cfg.loaded = true;
+    cfg.data = { ...data, engine: c.engine || 'omp', default: current };
+    cfg.options = modelOptions(data.models);
+    cfg.fallback = rowLabel(data, current) || current || 'not known';
+    if (d.promptModel === current) d.promptModel = '';
+    $('#prompt-model').value = d.promptModel;
+    refreshPicker('prompt-model');
+    showPromptModel();
   }
   // Sends `text` to the card's own session. `close` runs just before the send leaves. Returns
   // why nothing was sent, or '' when the send left or the card is busy.
-  function deliverPrompt(c, text, close) {
+  function deliverPrompt(c, text, close, model = null) {
     if (!c) return 'This card is no longer in the queue.';
     if (!text.trim()) return 'Type a prompt first.';
     if (c.id === S.stale) return 'Handled elsewhere. Copy your text first.';
@@ -3330,13 +3386,13 @@ const S = {
     draft(c).prompt = text;
     close();
     // The card leaves as it does for an answer. The daemon delivers the prompt on its own time.
-    void act(c, 'next-prompt', { text }, 'next-prompt');
+    void act(c, 'next-prompt', model ? { text, model } : { text }, 'next-prompt');
     return '';
   }
   function sendNextPrompt(e) {
     e.preventDefault();
     const field = $('#prompt-text'),
-      why = deliverPrompt(promptCard(), field.value, () => $('#prompt').close());
+      why = deliverPrompt(promptCard(), field.value, () => $('#prompt').close(), $('#prompt-model').value || null);
     $('#prompt-hint').textContent = why;
     if (why === 'Type a prompt first.') field.focus();
   }
@@ -3964,6 +4020,13 @@ const S = {
     if (!b) return;
     pickModelQuick(b.dataset.value);
     $('#compose-form').focus({ preventScroll: true });
+  });
+  // The prompt sheet's Model buttons pick the way its list does, and the text takes the focus back.
+  $('#prompt-model-quick').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-value]');
+    if (!b) return;
+    pickValue('prompt-model', b.dataset.value);
+    $('#prompt-text').focus({ preventScroll: true });
   });
   // Outside a text field the sheet takes the option keys of the Emacs launch sheet. m and T move
   // into Mode and Task, the picker keys open their picker, a attaches an image and D drops it.

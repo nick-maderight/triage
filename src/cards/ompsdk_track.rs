@@ -976,7 +976,7 @@ fn reopen(memo: &mut Memo, db: &Db, client: &Client, entry: &Entry, now: i64) ->
     let saved = if nudged { transcript_len(sid).unwrap_or(0) } else { 0 };
     let sent = if nudged {
         let said = entry.next.as_deref().map(|next| format!("\n\n{next}")).unwrap_or_default();
-        nudge(client, entry, &said)
+        nudge(client, entry, &said, None)
     } else {
         hand_next(client, entry, resumed.running)
     };
@@ -1034,12 +1034,14 @@ fn turn_over(sid: &str) -> bool {
 }
 
 /// Put a cut session back in its mode and on its model, then send the cut prompt with `said` after it.
-fn nudge(client: &Client, entry: &Entry, said: &str) -> Result<(), String> {
+fn nudge(client: &Client, entry: &Entry, said: &str, model: Option<&str>) -> Result<(), String> {
     let sid = entry.sid.as_str();
     if entry.planning {
         client.set_config(sid, "mode", "plan")?;
     }
-    if let Some(executor) = &entry.executor {
+    if let Some(model) = model {
+        configure(client, sid, Some(model), None)?;
+    } else if let Some(executor) = &entry.executor {
         configure(client, sid, executor.model.as_deref(), executor.thinking.as_deref())?;
     }
     client.prompt(sid, prompt_blocks(&format!("{}{said}", cut_prompt(entry)), None))
@@ -1903,9 +1905,9 @@ pub(super) fn request_report(db: &Db, card: &Card, sid: &str, launch: &Launch) -
 
 /// Send the user's text as the next prompt of an ompsdk session the card names. A running turn
 /// takes it by steering.
-pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, text: &str) -> Result<(), String> {
+pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, text: &str, model: Option<&str>) -> Result<(), String> {
     let entry = adopt(db, card, sid)?;
-    deliver_text(db, &entry, launch, text)?;
+    deliver_text(db, &entry, launch, text, model)?;
     let reason = format!("prompted ompsdk:{sid}");
     if record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(reason)) {
         Ok(())
@@ -1915,9 +1917,10 @@ pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, text: &st
 }
 
 /// Give the session the user's words. A running turn is steered, which closes its open ask. An idle
-/// session gets a new prompt, and a cut one gets them after its cut prompt. Triage never retries a
-/// send whose outcome is unknown.
-fn deliver_text(db: &Db, entry: &Entry, launch: &Launch, text: &str) -> Result<(), String> {
+/// session gets a new prompt, and a cut one gets them after its cut prompt. `model` moves the
+/// session to that model first. A running turn takes none. Triage never retries a send whose
+/// outcome is unknown.
+fn deliver_text(db: &Db, entry: &Entry, launch: &Launch, text: &str, model: Option<&str>) -> Result<(), String> {
     let sid = entry.sid.as_str();
     let (client, running) = retrying(|| {
         let client = ompsdk::client(socket(launch)?)?;
@@ -1927,6 +1930,9 @@ fn deliver_text(db: &Db, entry: &Entry, launch: &Launch, text: &str) -> Result<(
     let open = client.elicitations(sid);
     let was_cut = entry.cut && !running;
     if running {
+        if model.is_some() {
+            return Err(super::MID_TURN.to_owned());
+        }
         if client.steer(sid, text)? != "injected" {
             return Err("the running turn did not take the text".to_owned());
         }
@@ -1944,8 +1950,11 @@ fn deliver_text(db: &Db, entry: &Entry, launch: &Launch, text: &str) -> Result<(
         let lost = reopened(&client, entry)?;
         if was_cut {
             // The cut lost the session's mode and model, which the cut prompt path restores.
-            nudge(&client, entry, &format!("\n\n{lost}{text}"))?;
+            nudge(&client, entry, &format!("\n\n{lost}{text}"), model)?;
         } else {
+            if let Some(model) = model {
+                configure(&client, sid, Some(model), None)?;
+            }
             client.prompt(sid, prompt_blocks(&format!("{lost}{text}"), None))?;
         }
     }
@@ -1953,6 +1962,11 @@ fn deliver_text(db: &Db, entry: &Entry, launch: &Launch, text: &str) -> Result<(
         // The cut prompt carried every answer in words.
         if was_cut {
             entry.answers.iter_mut().for_each(|said| said.queued = None);
+        }
+        // A revive sets the plan's execution model again. The model the user moved the session to takes its place.
+        if let (Some(model), Some(executor)) = (model, entry.executor.as_mut()) {
+            executor.model = Some(model.to_owned());
+            executor.thinking = None;
         }
         entry.loaded = true;
         entry.cut = false;
@@ -2008,7 +2022,7 @@ pub(super) fn send(db: &Db, sid: &str, launch: &Launch, text: &str) -> Result<()
     let _guard = lock.lock().unwrap_or_else(|poison| poison.into_inner());
     audit::available(db, sid)?;
     let entry = lookup(db, sid).filter(|entry| !entry.forget).ok_or("session not found")?;
-    deliver_text(db, &entry, launch, text)?;
+    deliver_text(db, &entry, launch, text, None)?;
     let uri = card_source(&entry).uri;
     let mut answered = db.unresolved_cards().map_err(|error| error.to_string())?;
     answered.retain(|card| card.kind == Kind::Info && card.source.uri == uri);

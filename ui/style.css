@@ -1807,6 +1807,25 @@ dialog.modal[open]:has(.compose) {
   max-width: 45%;
   margin-top: 3px;
 }
+
+/* The next prompt sheet is narrow. Its Model label sits above the buttons at every width, as the session sheet's does in its options column, and Send sits where Start does. */
+#prompt-options .pair.quick-pair {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 6px;
+}
+/* A session often runs on a model with no button. The field then names it on its own line, which leaves the buttons one row. */
+#prompt-options .quick-row:has(.picker-field:not([data-quick])) {
+  flex-wrap: wrap;
+}
+#prompt-options .quick-row:has(.picker-field:not([data-quick])) > * {
+  flex: 1 0 100%;
+  max-width: none;
+}
+#prompt-actions {
+  justify-content: flex-end;
+}
+
 dialog.picker {
   inset: auto;
   margin: 0;
@@ -2367,7 +2386,8 @@ dialog.picker::backdrop {
     flex-wrap: nowrap;
     gap: 0;
   }
-  #compose-prompt {
+  #compose-prompt,
+  #prompt-text {
     grid-row: 2;
     grid-column: 1 / -1;
     align-self: stretch;
@@ -2395,6 +2415,7 @@ dialog.picker::backdrop {
   #compose-task-label,
   #compose-engine-label,
   #compose-model-label,
+  #prompt-model-label,
   .quick-row .picker-field[data-quick] .picker-value {
     position: absolute;
     width: 1px;

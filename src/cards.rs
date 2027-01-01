@@ -1039,8 +1039,8 @@ pub fn dispatch(
 
 /// Send `text` to the card's own session as its next prompt. The text goes out unchanged. Triage
 /// adds no brief file and no report format. An omp pane that is waiting takes it, and so do
-/// ompsdk and dsh sessions.
-pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str) -> Result<(), String> {
+/// ompsdk and dsh sessions. `model` moves the session to that model first.
+pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str, model: Option<&str>) -> Result<(), String> {
     if text.trim().is_empty() {
         return Err("prompt is empty".to_owned());
     }
@@ -1056,18 +1056,85 @@ pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str) -> Result<
         return Err("card is not queued".to_owned());
     }
     if let Some(sid) = ompsdk::session_id(card) {
-        return ompsdk_track::prompt(db, card, sid, launch, text);
+        return ompsdk_track::prompt(db, card, sid, launch, text, model);
     }
     if let Some(sid) = dsh_track::session_id(card) {
-        return dsh_track::prompt(db, card, sid, launch, text);
+        return dsh_track::prompt(db, card, sid, launch, text, model);
     }
     let pane = card.source.pane.as_deref().ok_or_else(|| "card has no pane".to_owned())?;
+    if let Some(model) = model {
+        switch_pane_model(pane, model)?;
+    }
     send(pane, text)?;
     if record_swipe(db, &card.id, "done", None, Some("Send next prompt".to_owned()), Some(text.to_owned()), Some(format!("prompted {pane}"))) {
         Ok(())
     } else {
         Err("could not record swipe".to_owned())
     }
+}
+
+/// Why a session that is in a turn keeps its model.
+pub(crate) const MID_TURN: &str = "the session is in a turn, and its model can change only between turns";
+/// How long an omp pane gets to record a model switch.
+const SWITCH_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 15 });
+
+/// Move the omp session in `pane` to `model` by typing its `/switch` command. The probe on a live
+/// pane showed one Enter runs a full selector and spells a partial one out, so the spelled command
+/// gets a second Enter. The transcript's `model_change` entry is the only proof the switch took.
+fn switch_pane_model(pane: &str, model: &str) -> Result<(), String> {
+    let panes = tmux::list_panes().map_err(|error| error.to_string())?;
+    let target = panes
+        .iter()
+        .find(|candidate| candidate.id == pane)
+        .ok_or_else(|| "pane not found".to_owned())?;
+    match omp::classify(&target.title) {
+        PaneState::Other => Err("pane is not running omp".to_owned()),
+        PaneState::Waiting => Ok(()),
+        _ => Err(MID_TURN.to_owned()),
+    }?;
+    let screen = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
+    if !omp::editor_empty(&screen) {
+        return Err("editor is not empty".to_owned());
+    }
+    let transcript = omp::transcript_path(target).ok_or_else(|| "pane has no transcript".to_owned())?;
+    let from = std::fs::metadata(&transcript).map(|meta| meta.len()).unwrap_or(0);
+    tmux::send_text(pane, &format!("/switch {model}")).map_err(|error| error.to_string())?;
+    let started = Instant::now();
+    let mut sent_again = false;
+    loop {
+        if omp::session_model(&transcript, from).map_err(|error| error.to_string())?.is_some() {
+            return Ok(());
+        }
+        // The completion list may have taken the first Enter and spelled the selector out. Press Enter again once.
+        if !sent_again && started.elapsed() > Duration::from_secs(1) {
+            sent_again = true;
+            let screen = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
+            if !omp::editor_empty(&screen) {
+                tmux::send_keys(pane, &["Enter"]).map_err(|error| error.to_string())?;
+            }
+        }
+        if started.elapsed() > SWITCH_WAIT {
+            return Err(format!("omp did not switch to {model}"));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The model the card's session runs on now, or None when triage cannot tell. An omp
+/// session's transcript records each switch, and a dsh run's record holds its choice.
+pub fn session_model(db: &Db, card: &Card) -> Option<String> {
+    if let Some(sid) = ompsdk::session_id(card) {
+        let path = ompsdk_track::transcript_of(sid)?;
+        return omp::session_model(&path, 0).ok().flatten();
+    }
+    if let Some(sid) = dsh_track::session_id(card) {
+        return dsh_track::model_of(db.path(), sid);
+    }
+    let pane = card.source.pane.as_deref()?;
+    let panes = tmux::list_panes().ok()?;
+    let target = panes.iter().find(|candidate| candidate.id == pane)?;
+    let path = omp::transcript_path(target)?;
+    omp::session_model(&path, 0).ok().flatten()
 }
 
 /// Acknowledge a card and close the tmux pane it came from, which exits the harness in it and

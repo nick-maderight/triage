@@ -5389,7 +5389,7 @@ fn next_prompt_sends_only_the_submitted_text_to_the_waiting_pane() {
         let info = info_card("done:%12:report", "%12");
         db.insert_card(&info).unwrap();
         let text = "line one\n  indented: café 名前\tend";
-        let result = next_prompt(&db, &info, &in_session("session"), text);
+        let result = next_prompt(&db, &info, &in_session("session"), text, None);
         let swipe = current_swipe(&db, &info.id);
         let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
         assert!(
@@ -5414,14 +5414,91 @@ fn next_prompt_sends_only_the_submitted_text_to_the_waiting_pane() {
 
 #[cfg(unix)]
 #[test]
+fn next_prompt_switches_the_pane_model_before_the_text() {
+    if let Some(root) = child_root("next_prompt_switches_the_pane_model_before_the_text") {
+        fs::write(root.join("tmux-waiting"), "").unwrap();
+        fs::write(root.join("tmux-idle-screen"), "").unwrap();
+        let transcript = root.join("transcript.jsonl");
+        let change = |model: &str| json!({"type": "model_change", "model": model}).to_string();
+        write_transcript(&root, FAKE_TMUX_TTY, &transcript, &[change("openai/gpt-x")]);
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let info = info_card("done:%12:report", "%12");
+        db.insert_card(&info).unwrap();
+        assert_eq!(session_model(&db, &info).as_deref(), Some("openai/gpt-x"));
+        // omp records the switch once it has run the typed command.
+        let (keys_log, line) = (root.join("tmux-keys.log"), change("anthropic/claude-smol"));
+        let omp = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !fs::read_to_string(&keys_log).unwrap_or_default().contains("/switch anthropic/claude-smol") {
+                assert!(Instant::now() < deadline, "the switch was never typed");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let mut file = fs::OpenOptions::new().append(true).open(transcript).unwrap();
+            writeln!(file, "{line}").unwrap();
+        });
+        next_prompt(&db, &info, &in_session("session"), "carry on", Some("anthropic/claude-smol")).unwrap();
+        omp.join().unwrap();
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap();
+        assert!(keys.find("/switch anthropic/claude-smol").unwrap() < keys.find("carry on").unwrap(), "{keys}");
+        assert_eq!(current_swipe(&db, &info.id).reason.as_deref(), Some("prompted %12"));
+        assert_eq!(session_model(&db, &info).as_deref(), Some("anthropic/claude-smol"));
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "next_prompt_switches_the_pane_model_before_the_text",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+// A switch that omp never records and a pane in a turn both keep the text and the card.
+#[cfg(unix)]
+#[test]
+fn next_prompt_holds_the_text_when_the_pane_never_switches() {
+    if let Some(root) = child_root("next_prompt_holds_the_text_when_the_pane_never_switches") {
+        fs::write(root.join("tmux-working"), "").unwrap();
+        fs::write(root.join("tmux-idle-screen"), "").unwrap();
+        let first = json!({"type": "model_change", "model": "openai/gpt-x"}).to_string();
+        write_transcript(&root, FAKE_TMUX_TTY, &root.join("transcript.jsonl"), &[first]);
+        let db = Db::open(&root.join("triage.db")).unwrap();
+        let info = info_card("done:%12:report", "%12");
+        db.insert_card(&info).unwrap();
+        let prompt = || next_prompt(&db, &info, &in_session("session"), "carry on", Some("anthropic/claude-smol"));
+        assert_eq!(prompt(), Err(MID_TURN.to_owned()));
+        assert!(!root.join("tmux-keys.log").exists(), "a pane in a turn was typed into");
+        fs::write(root.join("tmux-waiting"), "").unwrap();
+        let refused = prompt().unwrap_err();
+        assert!(refused.contains("did not switch"), "{refused}");
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap();
+        assert!(!keys.contains("carry on"), "{keys}");
+        assert!(db.card(&info.id).unwrap().unwrap().1.is_none(), "the card left the queue");
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "next_prompt_holds_the_text_when_the_pane_never_switches",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn next_prompt_refuses_blank_and_command_text_without_touching_the_pane() {
     if let Some(root) = child_root("next_prompt_refuses_blank_and_command_text_without_touching_the_pane") {
         fs::write(root.join("tmux-waiting"), "").unwrap();
         let db = Db::open(&root.join("triage.db")).unwrap();
         let info = info_card("done:%12:report", "%12");
         db.insert_card(&info).unwrap();
-        let blank = next_prompt(&db, &info, &in_session("session"), "   \n ");
-        let command = next_prompt(&db, &info, &in_session("session"), "/quit");
+        let blank = next_prompt(&db, &info, &in_session("session"), "   \n ", None);
+        let command = next_prompt(&db, &info, &in_session("session"), "/quit", None);
         let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap_or_default();
         assert!(blank.is_err() && command.is_err() && keys.is_empty());
         return;
@@ -12463,10 +12540,40 @@ fn ompsdk_next_prompt_sends_the_text_once_as_a_prompt() {
     let launch = ompsdk_launch(&fake);
     let card = ompsdk_card(&db, "done:ompsdk:sid-1:next", Kind::Info);
     let text = "line one\n  keep: café 名前\tend";
-    next_prompt(&db, &card, &launch, text).unwrap();
+    next_prompt(&db, &card, &launch, text, None).unwrap();
     wait_for(&fake, |m| m["method"] == "session/prompt" && m["params"]["prompt"][0]["text"] == text);
     assert_eq!(ompsdk_prompts(&fake, text), [text], "the exact text is sent once as a prompt");
     assert_eq!(current_swipe(&db, &card.id).reason.as_deref(), Some("prompted ompsdk:sid-1"));
+}
+
+#[test]
+fn ompsdk_next_prompt_sets_the_model_before_the_prompt() {
+    let _lock = ompsdk_lock();
+    let prompted = |model: &str| {
+        let scratch = Scratch::new();
+        let db = Db::open(&scratch.path().join("triage.db")).unwrap();
+        let fake = FakeOmpsdk::start(scratch.path());
+        let card = ompsdk_card(&db, "done:ompsdk:sid-1:next", Kind::Info);
+        let result = next_prompt(&db, &card, &ompsdk_launch(&fake), "carry on", Some(model));
+        if result.is_ok() {
+            wait_for(&fake, |m| m["method"] == "session/prompt");
+        }
+        (result, fake.sent(), db.card(&card.id).unwrap().unwrap().1.is_some())
+    };
+    let prompt_at = |sent: &[Value]| sent.iter().position(|m| m["method"] == "session/prompt");
+
+    let (result, sent, handled) = prompted("anthropic/claude-smol");
+    assert_eq!(result, Ok(()));
+    let set = sent.iter().position(|m| {
+        m["method"] == "session/set_config_option" && m["params"]["configId"] == "model" && m["params"]["value"] == "anthropic/claude-smol"
+    });
+    assert!(set.is_some() && set < prompt_at(&sent), "{sent:?}");
+    assert!(handled);
+
+    let (result, sent, handled) = prompted("openai/missing");
+    assert_eq!(result, Err("unknown model openai/missing".to_owned()));
+    assert!(prompt_at(&sent).is_none(), "{sent:?}");
+    assert!(!handled, "the refused card left the queue");
 }
 
 #[test]
@@ -12513,6 +12620,13 @@ fn ompsdk_peek_send_steers_child() {
     ompsdk_track::send(&db, "sid-1", &launch, "Go on").unwrap();
     wait_for(&fake, |m| m["method"] == "_session/steering" && m["params"]["prompt"][0]["text"] == "Go on");
     assert!(ompsdk_prompts(&fake, "Go on").is_empty(), "a running turn takes no new prompt");
+    let card = ompsdk_card(&db, "done:ompsdk:sid-1:next", Kind::Info);
+    let moved = next_prompt(&db, &card, &launch, "Move", Some("anthropic/claude-smol"));
+    assert_eq!(moved, Err(MID_TURN.to_owned()), "a running turn keeps its model");
+    assert!(
+        fake.find(|m| m["method"] == "_session/steering" && m["params"]["prompt"][0]["text"] == "Move").is_none(),
+        "the refused text reached the turn"
+    );
 }
 
 fn ompsdk_mid_reply_entry(id: &str, message: &str) -> Value {
