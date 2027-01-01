@@ -966,14 +966,39 @@ The sheet starts a fresh session for the card."
   (interactive)
   (triage-launch-dispatch (triage-inbox--card 'dispatch-new) nil "investigate"))
 
-(defun triage-inbox-next-prompt ()
-  "Send one more turn to the shown card's own session."
-  (interactive)
+(defun triage-inbox--read-prompt-model (card current)
+  "Read the model to move CARD's session to before its next prompt.
+CURRENT is the selector it runs on now, or nil.  Return nil to keep it."
+  (let* ((catalog (triage-api-request-sync
+                   'get (format "/v1/models?engine=%s"
+                                (or (alist-get 'engine card) "omp"))))
+         (name (and current (triage-launch--model-fallback catalog current))))
+    (triage-launch--read-quick-model
+     (if name (format "Current (%s)" name) "Current")
+     (cons (cons 'default current) catalog))))
+
+(defun triage-inbox-next-prompt (&optional switch)
+  "Send one more turn to the shown card's own session.
+The prompt names the model the session runs on.  With prefix argument
+SWITCH, pick another model first; the session moves to it before it
+takes the text."
+  (interactive "P")
   (let* ((card (triage-inbox--card 'next-prompt))
-         (text (read-string "Next prompt: ")))
+         (current (condition-case nil
+                      (alist-get 'model
+                                 (triage-api-request-sync
+                                  'get (triage-api-card-path (alist-get 'id card) "model")
+                                  :timeout 5))
+                    (triage-api-error nil)))
+         (model (and switch (triage-inbox--read-prompt-model card current)))
+         (text (read-string (format "Next prompt (%s): "
+                                    (or model current "model unknown")))))
     (when (string-blank-p text)
       (user-error "Type what the session should do next"))
-    (triage-inbox--act card "next-prompt" `((text . ,text)))))
+    (triage-inbox--act card "next-prompt"
+                       (if model
+                           `((text . ,text) (model . ,model))
+                         `((text . ,text))))))
 
 (defun triage-inbox-fix ()
   "Open the Dispatch sheet with Fix on the engine's default mode."

@@ -194,6 +194,14 @@ try {
 <label for="prompt-text" id="prompt-label" data-od-id="prompt-label">Prompt</label>
 <textarea class="field" id="prompt-text" rows="4" autocomplete="off" placeholder="Type the next prompt for this session" data-od-id="prompt-text"></textarea>
 </div>
+<div class="compose-grid" id="prompt-options" data-od-id="prompt-options">
+<div class="pair quick-pair"><label id="prompt-model-label" for="prompt-model">Model</label>
+<div class="quick-row" data-od-id="prompt-model-row">
+<div class="segmented" id="prompt-model-quick" role="radiogroup" aria-labelledby="prompt-model-label" data-od-id="prompt-model-quick"></div>
+<button type="button" class="field picker-field" id="prompt-model" value="" aria-labelledby="prompt-model-label prompt-model" aria-describedby="prompt-model-help" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="prompt-model"></button>
+</div></div>
+</div>
+<p class="mode-help" id="prompt-model-help" aria-live="polite" data-od-id="prompt-model-help"></p>
 <div class="compose-actions" id="prompt-actions" data-od-id="prompt-actions">
 <button type="submit" class="btn primary" id="prompt-send" data-od-id="prompt-send">Send</button>
 </div>

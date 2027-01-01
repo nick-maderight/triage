@@ -190,6 +190,7 @@ fn router(state: Arc<AppState>, port: Option<u16>) -> axum::Router {
         .route("/v1/cards/{id}/skip", axum::routing::post(skip))
         .route("/v1/cards/{id}/later", axum::routing::post(later))
         .route("/v1/cards/{id}/next-prompt", axum::routing::post(next_prompt))
+        .route("/v1/cards/{id}/model", axum::routing::get(card_model))
         .route("/v1/cards/{id}/dispatch-new", axum::routing::post(dispatch_new))
         .route("/v1/cards/{id}/report", axum::routing::post(request_report))
         .route("/v1/cards/{id}/restore", axum::routing::post(restore))
@@ -757,6 +758,9 @@ async fn dispatch_with(
 #[derive(Debug, serde::Deserialize)]
 struct NextPromptRequest {
     text: String,
+    /// The model the session moves to before it takes the text. Unset keeps its model.
+    #[serde(default)]
+    model: Option<String>,
 }
 
 /// Send the submitted text to the card's own session. The server picks the destination from the
@@ -767,7 +771,31 @@ async fn next_prompt(
     axum::Json(request): axum::Json<NextPromptRequest>,
 ) -> axum::response::Response {
     let launch = state.launch.clone();
-    card_action(state, id, move |db, card| crate::cards::next_prompt(db, &card, &launch, &request.text)).await
+    card_action(state, id, move |db, card| {
+        let model = crate::cards::model_selector(request.model.as_deref()).map_err(CardActionError::BadRequest)?;
+        crate::cards::next_prompt(db, &card, &launch, &request.text, model).map_err(CardActionError::from)
+    })
+    .await
+}
+
+/// The model the card's session runs on now. The next prompt sheet names it before a send.
+async fn card_model(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> axum::response::Response {
+    match tokio::task::spawn_blocking(move || {
+        state
+            .db
+            .card(&id)
+            .map(|found| found.map(|(card, _)| crate::cards::session_model(&state.db, &card)))
+    })
+    .await
+    {
+        Ok(Ok(Some(model))) => axum::Json(serde_json::json!({"model": model})).into_response(),
+        Ok(Ok(None)) => error_response(axum::http::StatusCode::NOT_FOUND, "card not found"),
+        Ok(Err(error)) => internal_error(error),
+        Err(error) => internal_error(error),
+    }
 }
 
 /// Start a fresh session for the card. It never resumes the card's own session.

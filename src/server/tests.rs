@@ -2968,6 +2968,22 @@ async fn dispatch_rejects_unknown_mode_before_touching_the_card() {
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     server.abort();
 }
+
+#[tokio::test]
+async fn card_model_names_the_session_model() {
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    let id = "done:report:1";
+    db.insert_card(&pending_report(id, &[])).unwrap();
+    let (address, server) = start_http_server(state(db, None)).await;
+    let known = http_request(address, "GET", &format!("{}/model", card_path(id)), "").await;
+    assert_eq!(known.status, StatusCode::OK);
+    assert_eq!(known.body, serde_json::json!({"model": null}));
+    let missing = http_request(address, "GET", "/v1/cards/missing/model", "").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.body["error"], "card not found");
+    server.abort();
+}
+
 #[tokio::test]
 async fn read_endpoints_reject_hostile_host() {
     let (address, server) =

@@ -560,7 +560,7 @@ test('plan picker loads cycle roles without replacing the general model catalog'
       current: () => null,
     });
   vm.runInContext(
-    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('sheetMode')}\n${functionSource('shownSheetMode')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
+    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('modelOptions')}\n${functionSource('refreshEfforts')}\n${functionSource('sheetMode')}\n${functionSource('shownSheetMode')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
     context,
   );
   await context.loadModels();
@@ -610,7 +610,7 @@ test('the session sheet lists the models of the engine its Engine field picks', 
       current: () => null,
     });
   vm.runInContext(
-    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('sheetMode')}\n${functionSource('shownSheetMode')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
+    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('modelOptions')}\n${functionSource('refreshEfforts')}\n${functionSource('sheetMode')}\n${functionSource('shownSheetMode')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
     context,
   );
   await context.loadModels();
@@ -693,7 +693,7 @@ test('a catalog that answers late never fills the model field of another engine'
     }),
     values = (id) => Array.from(pickers[id].options, (option) => option.value);
   vm.runInContext(
-    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('refreshEfforts')}\n${functionSource('sheetMode')}\n${functionSource('shownSheetMode')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
+    `${functionSource('planExecutorLabels')}\n${functionSource('loadModels', true)}\n${functionSource('modelOptions')}\n${functionSource('refreshEfforts')}\n${functionSource('sheetMode')}\n${functionSource('shownSheetMode')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('sheetCard')}\n${functionSource('showSheetTarget')}\nglobalThis.loadModels = loadModels;`,
     context,
   );
 

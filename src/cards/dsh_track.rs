@@ -484,6 +484,11 @@ impl Session {
         self.choices.as_ref().is_some_and(|choices| choices.review)
     }
 
+    /// Whether `sid` is this run's planner session, which works under the planner's choice.
+    fn is_planner(&self, sid: &str) -> bool {
+        self.planner_sid.as_deref() == Some(sid)
+    }
+
     /// Whether `sid` is a planner whose plan is not approved yet. The user's words then go back
     /// to its plan.
     fn under_review(&self, sid: &str) -> bool {
@@ -1134,12 +1139,12 @@ impl<'a> Run<'a> {
     }
 
     /// Run a turn on the user's words in a session that is idle, and post the reply. It keeps
-    /// the star of the card it answers.
-    fn follow_up(&mut self, slot: Slot, words: &str, star: super::Star, owed: bool) -> Result<(), String> {
+    /// the star of the card it answers. `choice` moves the session to that model first.
+    fn follow_up(&mut self, slot: Slot, words: &str, star: super::Star, owed: bool, choice: Option<&PhaseChoice>) -> Result<(), String> {
         let sid = slot.0.clone();
         let cwd = PathBuf::from(&self.session().cwd);
         let mode = Phase::Executor.permission_mode(Task::Act);
-        let answered = open_session(self.host, &cwd, mode, None, Some(slot)).and_then(|open| match open {
+        let answered = open_session(self.host, &cwd, mode, choice, Some(slot)).and_then(|open| match open {
             Some(open) => self.turn(&open, dsh::content(words, None)),
             None => Ok(None),
         });
@@ -1429,12 +1434,40 @@ pub(super) fn planner_of(db_path: &Path, sid: &str) -> Option<String> {
     Store::load(db_path).ok()?.of(sid)?.planner_sid.clone().filter(|planner| planner != sid)
 }
 
+/// The model session `sid` runs on, from the choices its run recorded.
+pub(super) fn model_of(db_path: &Path, sid: &str) -> Option<String> {
+    let store = Store::load(db_path).ok()?;
+    let session = store.of(sid)?;
+    let choices = session.choices.as_ref()?;
+    let choice = if session.is_planner(sid) { choices.planner.as_ref()? } else { &choices.executor };
+    Some(choice.selector.clone())
+}
+
+/// The choice that moves a session to `selector` and leaves its effort to dsh.
+fn switch_choice(routes: &Path, selector: &str) -> Result<PhaseChoice, String> {
+    let rows = catalog(routes)?;
+    let row = rows
+        .iter()
+        .find(|row| row.selector == selector)
+        .ok_or_else(|| format!("dsh has no model {selector}"))?;
+    Ok(PhaseChoice { selector: selector.to_owned(), provider: row.provider.clone(), model: row.model.clone(), effort: None })
+}
+
 /// Give a session the user's words. A running turn takes them as a message, which also closes
 /// its open question. An idle session starts a new turn, and that turn's own thread posts the
 /// reply. A planner that waits for approval revises its plan. `card` is the card they answer.
-fn deliver(db: &Db, sid: &str, card: Option<&Card>, launch: &Launch, words: &str) -> Result<(), String> {
+/// `model` moves the session to that model first, and a session in a turn refuses it.
+fn deliver(db: &Db, sid: &str, card: Option<&Card>, launch: &Launch, words: &str, model: Option<&str>) -> Result<(), String> {
+    let choice = match model {
+        Some(model) => Some(switch_choice(&Host::of(db.path(), launch)?.routes, model)?),
+        None => None,
+    };
     // A child between two turns takes no message, and one that is done lets the session go.
-    let steered = || link(sid).map_or(Ok(false), |link| link.steer(sid, words));
+    let steered = || match link(sid) {
+        Some(_) if choice.is_some() => Err(super::MID_TURN.to_owned()),
+        Some(link) => link.steer(sid, words),
+        None => Ok(false),
+    };
     let Some(slot) = Slot::hold_unless(sid, steered)? else {
         return Ok(());
     };
@@ -1447,9 +1480,21 @@ fn deliver(db: &Db, sid: &str, card: Option<&Card>, launch: &Launch, words: &str
         (None, None) => return Err("session not found".to_owned()),
     };
     let words = words.to_owned();
+    // The run's record names the model its session runs on. The next sheet reads it from there.
+    if let (Some(choice), Some(origin)) = (&choice, &origin)
+        && let Some(choices) = store.entry(&origin.run).choices.as_mut()
+    {
+        if origin.is_planner(sid) {
+            choices.planner = Some(choice.clone());
+        } else {
+            choices.executor = choice.clone();
+        }
+        store.save_run(db.path(), &origin.run)?;
+    }
     if let Some(origin) = origin.as_ref().filter(|origin| origin.under_review(sid)) {
         let key = origin.run.clone();
-        let planner = origin.choices.as_ref().and_then(|choices| choices.planner.clone()).ok_or("the run has no planner")?;
+        let planned = origin.choices.as_ref().and_then(|choices| choices.planner.clone());
+        let planner = choice.or(planned).ok_or("the run has no planner")?;
         thread::spawn(move || {
             let refined = Run::load(&host, &key).and_then(|mut run| run.plan(&planner, true, Some((slot, &words))));
             if let Err(error) = refined {
@@ -1476,7 +1521,7 @@ fn deliver(db: &Db, sid: &str, card: Option<&Card>, launch: &Launch, words: &str
     };
     store.save_run(db.path(), &key).map_err(|error| format!("could not save the follow-up: {error}"))?;
     thread::spawn(move || {
-        let answered = Run::load(&host, &key).and_then(|mut run| run.follow_up(slot, &words, star, owed));
+        let answered = Run::load(&host, &key).and_then(|mut run| run.follow_up(slot, &words, star, owed, choice.as_ref()));
         if let Err(error) = answered {
             eprintln!("triage: dsh: {key}: {error}");
         }
@@ -1494,8 +1539,8 @@ fn resolve(db: &Db, card: &Card, did: &str, note: Option<&str>, reason: String) 
 }
 
 /// Send the user's words to the session a card names.
-pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, words: &str) -> Result<(), String> {
-    deliver(db, sid, Some(card), launch, words)?;
+pub(super) fn prompt(db: &Db, card: &Card, sid: &str, launch: &Launch, words: &str, model: Option<&str>) -> Result<(), String> {
+    deliver(db, sid, Some(card), launch, words, model)?;
     resolve(db, card, "Send next prompt", Some(words), format!("prompted dsh:{sid}"))
 }
 
@@ -1504,7 +1549,7 @@ pub(super) fn request_report(db: &Db, card: &Card, sid: &str, launch: &Launch) -
     if served().contains_key(sid) {
         return Err("session is busy".to_owned());
     }
-    deliver(db, sid, Some(card), launch, &super::report_request(db)?)?;
+    deliver(db, sid, Some(card), launch, &super::report_request(db)?, None)?;
     resolve(db, card, "Request final report", None, format!("report requested dsh:{sid}"))
 }
 
@@ -1515,7 +1560,7 @@ pub(super) fn send(db: &Db, sid: &str, launch: &Launch, words: &str) -> Result<(
     let uri = Session::uri(sid);
     let mut answered = db.unresolved_cards().map_err(|error| error.to_string())?;
     answered.retain(|card| card.source.uri == uri && !waits(card));
-    deliver(db, sid, answered.first(), launch, words)?;
+    deliver(db, sid, answered.first(), launch, words, None)?;
     super::finish_cards(db, answered, &format!("prompted dsh:{sid}"), &mut 0);
     Ok(())
 }
@@ -1571,7 +1616,7 @@ pub(super) fn answer_plan(
     let key = run.map(|run| run.run.clone()).ok_or("no plan waits for this answer")?;
     let text = match refinement {
         Some(words) => {
-            deliver(db, sid, Some(card), launch, words)?;
+            deliver(db, sid, Some(card), launch, words, None)?;
             Some(words.to_owned())
         }
         None => {

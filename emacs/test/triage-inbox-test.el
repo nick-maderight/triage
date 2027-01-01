@@ -759,6 +759,35 @@ A click leaves the pinned window selected, and so does marked text."
         (triage-inbox--pick card 0)
         (should (equal acted '("answer" ((option . 0) (text . :null) (note . :null)))))))))
 
+(ert-deftest triage-inbox-test-next-prompt-names-the-model-and-sends-a-switch ()
+  "The next prompt names the session's model, and a prefix sends another."
+  (triage-inbox-test--with-deck
+      (list '((id . "c1") (kind . "info") (title . "Done")
+              (source . ((pane . "%1")))))
+    (let (prompts bodies)
+      (cl-letf (((symbol-function 'triage-api-request-sync)
+                 (lambda (_method path &rest _)
+                   (if (string-suffix-p "/model" path)
+                       '((model . "openai/gpt-x"))
+                     '((models . (((selector . "openai/gpt-x") (name . "GPT X"))))))))
+                ((symbol-function 'read-string)
+                 (lambda (prompt &rest _) (push prompt prompts) "go"))
+                ((symbol-function 'triage-launch--read-quick-model)
+                 (lambda (label catalog)
+                   (should (equal label "Current (GPT X)"))
+                   (should (equal (alist-get 'default catalog) "openai/gpt-x"))
+                   "anthropic/claude-smol"))
+                ((symbol-function 'triage-queue-act)
+                 (lambda (_card _verb body) (push body bodies) t)))
+        (triage-inbox-next-prompt)
+        (triage-inbox-next-prompt '(4)))
+      (should (equal (reverse prompts)
+                     '("Next prompt (openai/gpt-x): "
+                       "Next prompt (anthropic/claude-smol): ")))
+      (should (equal (reverse bodies)
+                     '(((text . "go"))
+                       ((text . "go") (model . "anthropic/claude-smol"))))))))
+
 (ert-deftest triage-inbox-test-acknowledge-list-acknowledges-only-members ()
   "G acknowledges every priority 5 card in the shown list and no others."
   (triage-inbox-test--with-deck

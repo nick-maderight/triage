@@ -648,7 +648,7 @@ fn a_next_prompt_resumes_the_session_and_sends_the_text_once() {
     std::fs::write(dir.join("delay"), "1").unwrap();
     let card = dsh_card(&dir, "sid-next");
     db.insert_card(&card).unwrap();
-    crate::cards::next_prompt(&db, &card, &dsh_launch(&dir, bin), "Keep both lines.").unwrap();
+    crate::cards::next_prompt(&db, &card, &dsh_launch(&dir, bin), "Keep both lines.", None).unwrap();
     // The card resolved while the turn was still running.
     assert!(reports(&db, "sid-next").is_empty(), "the next prompt waited for the turn");
     assert_eq!(working(&db).len(), 1, "the follow-up is not in flight");
@@ -664,6 +664,34 @@ fn a_next_prompt_resumes_the_session_and_sends_the_text_once() {
     assert_eq!(prompts.len(), 1, "the text is sent once");
     assert!(prompts[0].contains("Keep both lines."), "the exact text reaches the session");
     assert!(logged(&dir, "config.log").is_empty(), "the session lost the model or effort it had");
+}
+
+#[test]
+fn a_next_prompt_with_a_model_moves_the_session_to_it() {
+    let _serial = serial();
+    // A plan under review revises on the planner's model. A finished goal runs on the executor's.
+    for (mode, reply) in [("goal", "All done.\nTRIAGE_GOAL_DONE"), ("plan", PLAN)] {
+        let dir = scratch(&format!("switch-{mode}"));
+        let bin = fake_dsh(&dir, &[reply]);
+        started(&dir, &bin, mode);
+        let (db, launch) = (opened(&dir), dsh_launch(&dir, bin));
+        let mut posted = unresolved(&db, |_| true);
+        assert_eq!(posted.len(), 1, "{mode}: {posted:?}");
+        let card = posted.remove(0);
+        let model = |card: &Card| crate::cards::session_model(&db, card);
+        assert_eq!(model(&card).as_deref(), Some(ROUTE), "{mode}");
+
+        let missing = crate::cards::next_prompt(&db, &card, &launch, "Go on.", Some("other/group/none"));
+        assert_eq!(missing, Err("dsh has no model other/group/none".to_owned()), "{mode}");
+        assert_eq!(logged(&dir, "prompts.log").len(), 1, "{mode}: the refused text reached the session");
+
+        crate::cards::next_prompt(&db, &card, &launch, "Go on.", Some("other/group/second")).unwrap();
+        let answer = awaited(&db, |next| next.id != card.id);
+        assert_eq!(model(&answer).as_deref(), Some("other/group/second"), "{mode}");
+        let set: Vec<String> = logged(&dir, "config.log").into_iter().filter(|line| line.starts_with("model=")).collect();
+        assert_eq!(set.last().map(String::as_str), Some(r#"model=[\"other\",\"group/second\"]"#), "{mode}: {set:?}");
+        assert!(logged(&dir, "prompts.log")[1].contains("Go on."), "{mode}");
+    }
 }
 
 #[test]
@@ -748,7 +776,7 @@ fn permitted(name: &str, announced: bool, option: Option<usize>) -> (Card, Strin
     let card = dsh_card(&dir, "sid-perm");
     db.insert_card(&card).unwrap();
     let launch = dsh_launch(&dir, fake_dsh_asking(&dir, announced));
-    crate::cards::next_prompt(&db, &card, &launch, "write it").unwrap();
+    crate::cards::next_prompt(&db, &card, &launch, "write it", None).unwrap();
     let shown = match option {
         Some(option) => {
             let shown = awaited(&db, waits);
