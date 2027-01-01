@@ -1,7 +1,7 @@
 //! Triage's dsh sessions. One `dsh --profile acp` child runs per active phase, directly in the
 //! card's cwd, and the durable record next to the database decides what a restart may repeat.
 
-use super::{Launch, Peek, Task, ompsdk_track};
+use super::{Launch, Peek, ompsdk_track};
 use crate::db::Db;
 use crate::dsh::{self, DshChild, Link, Turn};
 use crate::events::{Answer, AnswerReq, Card, CardOption, CardQuestion, CardStatus, Kind, Source, Star, now_ms};
@@ -43,12 +43,12 @@ pub enum Phase {
 }
 
 impl Phase {
-    /// The `DSH_PERMISSION_MODE` the phase runs under. Only the planner is forced to read-only;
-    /// an executor follows its task.
-    pub fn permission_mode(self, task: Task) -> &'static str {
+    /// The `DSH_PERMISSION_MODE` the phase runs under. Only the planner is forced to read-only.
+    /// An executor follows the launch.
+    pub fn permission_mode(self, read_only: bool) -> &'static str {
         match self {
             Self::Planner => "read-only",
-            Self::Executor if task == Task::Investigate => "read-only",
+            Self::Executor if read_only => "read-only",
             Self::Executor => "workspace-write",
         }
     }
@@ -1057,7 +1057,7 @@ impl<'a> Run<'a> {
             (None, Some(sid)) => (Some(Slot::hold(sid)?), dsh::content(&planner_resume_prompt(brief), None)),
             (None, None) => (None, dsh::content(&planner_prompt(brief)?, session.image()?.as_ref())),
         };
-        let mode = Phase::Planner.permission_mode(Task::Investigate);
+        let mode = Phase::Planner.permission_mode(true);
         let Some(open) = open_session(self.host, &cwd, mode, Some(planner), resume)? else {
             return Ok(None);
         };
@@ -1107,7 +1107,7 @@ impl<'a> Run<'a> {
             (None, Some(plan)) => dsh::content(&executor_prompt(brief, plan)?, session.image()?.as_ref()),
             (None, None) => dsh::content(&first_prompt(brief)?, session.image()?.as_ref()),
         };
-        let mode = Phase::Executor.permission_mode(if session.read_only { Task::Investigate } else { Task::Act });
+        let mode = Phase::Executor.permission_mode(session.read_only);
         let resume = cut.map(Slot::hold).transpose()?;
         let Some(open) = open_session(self.host, &cwd, mode, Some(&choices.executor), resume)? else {
             return Ok(());
@@ -1143,7 +1143,7 @@ impl<'a> Run<'a> {
     fn follow_up(&mut self, slot: Slot, words: &str, star: super::Star, owed: bool, choice: Option<&PhaseChoice>) -> Result<(), String> {
         let sid = slot.0.clone();
         let cwd = PathBuf::from(&self.session().cwd);
-        let mode = Phase::Executor.permission_mode(Task::Act);
+        let mode = Phase::Executor.permission_mode(false);
         let answered = open_session(self.host, &cwd, mode, choice, Some(slot)).and_then(|open| match open {
             Some(open) => self.turn(&open, dsh::content(words, None)),
             None => Ok(None),
@@ -1931,9 +1931,9 @@ mod tests {
 
     #[test]
     fn phases_set_their_permission_mode() {
-        assert_eq!(Phase::Planner.permission_mode(Task::Act), "read-only");
-        assert_eq!(Phase::Executor.permission_mode(Task::Investigate), "read-only");
-        assert_eq!(Phase::Executor.permission_mode(Task::Act), "workspace-write");
+        assert_eq!(Phase::Planner.permission_mode(false), "read-only");
+        assert_eq!(Phase::Executor.permission_mode(true), "read-only");
+        assert_eq!(Phase::Executor.permission_mode(false), "workspace-write");
     }
 
     #[test]

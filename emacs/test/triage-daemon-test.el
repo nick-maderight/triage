@@ -283,7 +283,7 @@ The daemon answers 422 to a body it cannot read and 404 to a card it lacks."
            (id (alist-get 'id card)))
       ;; omp fails at once on the tmux stub.  ompsdk would wait for its daemon.
       (triage-queue-act card "dispatch-new"
-                        '((mode . "goal") (task . "act") (note . :null) (new_window . :false)
+                        '((mode . "goal") (note . :null) (new_window . :false)
                           (engine . "omp")))
       (triage-test--wait
        (lambda ()
@@ -334,7 +334,6 @@ The daemon answers 422 to a body it cannot read and 404 to a card it lacks."
       (setq triage-launch--kind 'context
             triage-launch--context "Org: Ping\n\n### Task\n\n* TODO Ping\n"
             triage-launch--mode "goal"
-            triage-launch--task "act"
             triage-launch--engine "omp")
       (insert "Reply pong.")
       (let ((request (symbol-function 'triage-api-request))

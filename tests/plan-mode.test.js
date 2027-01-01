@@ -37,17 +37,14 @@ const modes = (list) =>
   }));
 const checked = (group) => group.find((button) => button.getAttribute('aria-checked') === 'true').dataset.value;
 
-test('d, A, p, P and c open the session sheet with matching modes and tasks while g refreshes and v keeps Peek', () => {
+test('d, p, P and c open the session sheet with matching modes while g refreshes and v keeps Peek', () => {
   const card = { id: 'card-1', kind: 'plan', title: 'Plan ready: Update tests', source: { pane: '%7' } },
     modeButtons = modes(['goal', 'plan', 'plan-into']),
-    taskButtons = modes(['investigate', 'fix', 'act']),
     dialog = { open: false },
     elements = {
       '#peek': { open: false },
       '#compose-mode': { children: modeButtons },
       '#compose-mode-help': { textContent: '' },
-      '#compose-task': { children: taskButtons },
-      '#compose-task-help': { textContent: '' },
       '#compose-hint': { textContent: '' },
       '#compose-prompt': { value: '', focus() {} },
       '#compose-prompt-label': { textContent: '' },
@@ -75,9 +72,8 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
       sheetCardId: null,
       sheetEngine: '',
       composeMode: 'goal',
-      composeTask: 'fix',
       composeNote: '',
-      drafts: new Map([[card.id, { dispatchMode: 'goal', dispatchTask: 'investigate', note: 'Review the plan', dispatchAnswers: null }]]),
+      drafts: new Map([[card.id, { dispatchMode: 'goal', note: 'Review the plan', dispatchAnswers: null }]]),
     },
     context = vm.createContext({
       S: state,
@@ -122,7 +118,7 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
       retryNow: () => actions.push(['refresh']),
     });
   vm.runInContext(
-    `${tableSources}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('shownSheetMode')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('openCompose')}\n${functionSource('refreshEfforts')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${keydownSource}`,
+    `${tableSources}\n${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('shownSheetMode')}\n${functionSource('showSheetTarget')}\n${functionSource('setSheetMode')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('openCompose')}\n${functionSource('refreshEfforts')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${keydownSource}`,
     context,
   );
 
@@ -142,46 +138,30 @@ test('d, A, p, P and c open the session sheet with matching modes and tasks whil
     return event;
   };
   const selected = () => checked(modeButtons);
-  const task = () => checked(taskButtons);
 
   press('d');
   assert.equal(dialog.open, true);
   assert.equal(state.sheetCardId, card.id);
   assert.equal(selected(), 'plan-into', 'd opens on Plan into, the default mode');
-  assert.equal(task(), 'investigate');
-  dialog.open = false;
-  press('A');
-  assert.equal(selected(), 'plan-into');
-  assert.equal(task(), 'act');
-  assert.equal(elements['#compose-executor-effort-pair'].hidden, false);
   dialog.open = false;
   press('p');
   assert.equal(selected(), 'plan');
-  assert.equal(task(), 'act', 'Plan opens on Act');
   assert.equal(state.drafts.get(card.id).dispatchMode, 'plan');
-  assert.equal(state.drafts.get(card.id).dispatchTask, 'act');
   assert.match(elements['#compose-mode-help'].textContent, /plan/i);
   dialog.open = false;
   press('P');
   assert.equal(selected(), 'plan-into');
-  assert.equal(task(), 'act', 'Plan into opens on Act');
   assert.equal(state.drafts.get(card.id).dispatchMode, 'plan-into');
   assert.equal(elements['#compose-executor-effort-pair'].hidden, false);
   assert.match(elements['#compose-mode-help'].textContent, /without review/);
   dialog.open = false;
-  press('A');
-  assert.equal(selected(), 'plan-into', 'Act returns to the default mode');
-  assert.equal(task(), 'act');
-  assert.equal(elements['#compose-executor-effort-pair'].hidden, false);
-  dialog.open = false;
-  // c opens a plain session on the remembered mode and task.
+  // c opens a plain session on the remembered mode.
   press('c');
   assert.equal(dialog.open, true);
   assert.equal(state.sheetCardId, null);
   assert.equal(elements['#compose-prompt-label'].textContent, 'What should the session do?');
   assert.equal(elements['#compose-cwd-pair'].hidden, false);
   assert.equal(selected(), 'goal');
-  assert.equal(task(), 'fix');
   dialog.open = false;
   press('g');
   press('v');
@@ -225,7 +205,7 @@ test('a acknowledges the shown card even when a button holds focus', () => {
       enc: encodeURIComponent,
       noteValue: () => null,
       act: (current, _verb, _body, control) => actions.push([control, current.id]),
-      openSheet: (current, mode, task) => actions.push(['dispatch', current.id, mode, task]),
+      openSheet: (current, mode) => actions.push(['dispatch', current.id, mode]),
     });
   vm.runInContext(`${tableSources}\n${keydownSource}`, context);
 
@@ -267,10 +247,10 @@ test('a acknowledges the shown card even when a button holds focus', () => {
   // Every sheet dispatch starts a fresh session and passes no window flag.
   card = { id: 'report-card', kind: 'info', star: { action: 'Fix it' } };
   press('p');
-  assert.deepEqual(actions.at(-1), ['dispatch', 'report-card', 'plan', 'act']);
+  assert.deepEqual(actions.at(-1), ['dispatch', 'report-card', 'plan']);
   card = { id: 'plan-card', kind: 'plan', title: 'Plan' };
   press('p');
-  assert.deepEqual(actions.at(-1), ['dispatch', 'plan-card', 'plan', 'act']);
+  assert.deepEqual(actions.at(-1), ['dispatch', 'plan-card', 'plan']);
 });
 
 test('the session sheet posts model and thinking for every card mode', async () => {
@@ -280,8 +260,8 @@ test('the session sheet posts model and thinking for every card mode', async () 
       cards: [card, planInto],
       counts: { finding: 2 },
       drafts: new Map([
-        [card.id, { dispatchMode: 'plan', dispatchTask: 'act', note: '' }],
-        [planInto.id, { dispatchMode: 'plan-into', dispatchTask: 'act', note: '' }],
+        [card.id, { dispatchMode: 'plan', note: '' }],
+        [planInto.id, { dispatchMode: 'plan-into', note: '' }],
       ]),
       sheetCardId: card.id,
       pending: null,
@@ -328,7 +308,6 @@ test('the session sheet posts model and thinking for every card mode', async () 
   assert.equal(requests[0].url, '/v1/cards/launch-card/dispatch-new');
   assert.deepEqual(JSON.parse(JSON.stringify(requests[0].body)), {
     mode: 'plan',
-    task: 'act',
     note: 'Make a plan',
     engine: 'ompsdk',
     model: 'provider/planner',
@@ -342,7 +321,6 @@ test('the session sheet posts model and thinking for every card mode', async () 
   assert.equal(requests.length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(requests[0].body)), {
     mode: 'plan-into',
-    task: 'act',
     engine: 'ompsdk',
     note: 'Make a plan',
     model: 'provider/planner',
@@ -360,15 +338,12 @@ test('finding options open the session sheet and answer with its choices', async
       ],
     },
     modeButtons = modes(['goal', 'plan', 'plan-into']),
-    taskButtons = modes(['investigate', 'fix', 'act']),
     dialog = { open: false, close() { this.open = false; } },
     start = { disabled: false },
     hint = { textContent: '' },
     elements = {
       '#compose-mode': { children: modeButtons },
       '#compose-mode-help': { textContent: '' },
-      '#compose-task': { children: taskButtons },
-      '#compose-task-help': { textContent: '' },
       '#compose-executor-pair': { hidden: true },
       '#compose-executor-effort-pair': { hidden: true },
       '#compose-prompt': { value: '', focus() {} },
@@ -396,11 +371,6 @@ test('finding options open the session sheet and answer with its choices', async
     requests = [],
     context = vm.createContext({
       MODES: { goal: 'goal help', plan: 'plan help', 'plan-into': 'plan into help' },
-      TASKS: {
-        investigate: { help: 'Investigate help', doing: 'Investigating' },
-        fix: { help: 'Fix help', doing: 'Fixing' },
-        act: { help: 'Act help', doing: 'Acting' },
-      },
       S: state,
       PICKERS: {
         'compose-engine': { fallback: 'omp', options: [] },
@@ -417,7 +387,7 @@ test('finding options open the session sheet and answer with its choices', async
       $: (selector) => elements[selector] || null,
       draft: (current) => {
         if (!state.drafts.has(current.id)) state.drafts.set(current.id, {
-          note: 'Do the safe thing', dispatchMode: 'goal', dispatchTask: 'investigate', dispatchOption: null, dispatchAnswers: null,
+          note: 'Do the safe thing', dispatchMode: 'goal', dispatchOption: null, dispatchAnswers: null,
         });
         return state.drafts.get(current.id);
       },
@@ -444,18 +414,17 @@ test('finding options open the session sheet and answer with its choices', async
       },
     });
   vm.runInContext(
-    `${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('optionTask')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('shownSheetMode')}\n${functionSource('showSheetTarget')}\n${functionSource('sheetTasks')}\n${functionSource('setSheetMode')}\n${functionSource('setSheetTask')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('refreshEfforts')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
+    `${functionSource('actionBlocked')}\n${functionSource('sheetMode')}\n${functionSource('selectSegment')}\n${functionSource('sheetCard')}\n${functionSource('shownSheetMode')}\n${functionSource('showSheetTarget')}\n${functionSource('setSheetMode')}\n${functionSource('openSheet')}\n${functionSource('focusSheet')}\n${functionSource('refreshEfforts')}\n${functionSource('effortRow')}\n${functionSource('effortLevels')}\n${functionSource('rowLabel')}\n${functionSource('executorEffortDefault')}\n${functionSource('pick')}\n${functionSource('dispatchCard', true)}\n${functionSource('submitSheet', true)}\nglobalThis.pick = pick; globalThis.submitSheet = submitSheet;`,
     context,
   );
   context.pick(card, 0);
   assert.equal(dialog.open, true);
   assert.equal(checked(modeButtons), 'plan-into', 'a finding option opens on the default mode');
-  assert.equal(checked(taskButtons), 'act');
   assert.equal(elements['#compose-prompt'].value, 'Do the safe thing');
   await context.submitSheet({ preventDefault() {} });
   assert.equal(requests[0].url, '/v1/cards/finding-card/answer');
   assert.deepEqual(JSON.parse(JSON.stringify(requests[0].body)), {
-    option: 0, text: null, note: 'Do the safe thing', mode: 'plan-into', task: 'act',
+    option: 0, text: null, note: 'Do the safe thing', mode: 'plan-into',
     engine: null, model: 'provider/chosen', thinking: 'xhigh', executor: 'provider/executor', executor_thinking: 'max',
   });
 
@@ -463,7 +432,6 @@ test('finding options open the session sheet and answer with its choices', async
   state.cards = [card];
   state.counts.finding = 1;
   context.pick(card, 1);
-  assert.equal(checked(taskButtons), 'investigate');
   // Picking another Mode in the sheet changes what Start sends.
   context.setSheetMode('plan');
   await context.submitSheet({ preventDefault() {} });
@@ -490,7 +458,7 @@ test('a plain session posts its mode and the execution model only for Plan into'
       '#compose': { close() {} },
     },
     context = vm.createContext({
-      S: { composeMode: 'goal', composeTask: 'fix', sheetCardId: null, cards: [] },
+      S: { composeMode: 'goal', sheetCardId: null, cards: [] },
       $: (selector) => elements[selector] || null,
       fetch: async (url, init) => {
         requests.push({ url, init });
@@ -523,7 +491,6 @@ test('a plain session posts its mode and the execution model only for Plan into'
   assert.equal(bodies[0].mode, 'goal');
   assert.equal(bodies[1].mode, 'plan');
   assert.equal(bodies[2].mode, 'plan-into');
-  assert.ok(bodies.every((body) => body.task === 'fix'));
   assert.equal(bodies[2].executor, 'provider/executor');
   assert.equal(bodies[2].executor_thinking, 'max');
   assert.ok(!('executor' in bodies[0]) && !('executor' in bodies[1]));

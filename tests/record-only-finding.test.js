@@ -35,7 +35,6 @@ function harness(state, hash = '') {
     },
     act: (...args) => calls.act.push(args),
     openSheet: (...args) => calls.sheets.push(args),
-    optionTask: () => 'act',
     noteValue: () => null,
     otherAllowed: () => false,
     actionBlocked: () => false,
@@ -186,7 +185,7 @@ const sliceBetween = (from, to) => {
   return app.slice(start, end);
 };
 // The action table, Enter and the key handler load from app.js as the page runs them.
-const ACTION_SOURCE = sliceBetween('  const ompsdkUri =', '  function optionTask(');
+const ACTION_SOURCE = sliceBetween('  const ompsdkUri =', '  function quickOf(');
 const KEY_SOURCE = sliceBetween('  const textField =', "  document.addEventListener('click'");
 function loadActions(context) {
   vm.runInContext(
@@ -213,7 +212,7 @@ const keyEvent = (key) => ({ key, target: { closest: () => null }, metaKey: fals
 test('a record-only finding offers the launch actions like any finding', () => {
   const { context } = harness({ pending: null, remoteSwapUntil: 0, drafts: new Map() });
   loadActions(context);
-  for (const [key, id] of [['d', 'dispatchNew'], ['f', 'fix'], ['A', 'act'], ['p', 'plan'], ['P', 'planInto']])
+  for (const [key, id] of [['d', 'dispatchNew'], ['p', 'plan'], ['P', 'planInto']])
     assert.equal(context.actionOf(recordCard, key), id, `${key} opens ${id} on a record-only card`);
   assert.equal(context.labelOf(recordCard, 'dispatchNew'), 'Dispatch new session', 'the dispatch button shows');
 });

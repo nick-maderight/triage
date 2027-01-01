@@ -50,7 +50,6 @@ test('a choice takes the mnemonic key the Emacs client gives it', () => {
   const cases = [
     [['Goal', 'Plan', 'Plan into'], 'g p P'],
     [['Goal', 'Plan into'], 'g p'],
-    [['Investigate', 'Fix', 'Act'], 'i f a'],
     [['Default', 'omp', 'ompsdk'], 'd o O'],
     [
       ['Default (omp default)', 'auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],

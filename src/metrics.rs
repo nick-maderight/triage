@@ -1,7 +1,7 @@
 //! Usage metrics. The instruments are OpenTelemetry's, and `GET /metrics` serves them in the
 //! Prometheus text format. Labels hold kinds and names, never the text of a card.
 
-use crate::cards::{Launch, Start, Task};
+use crate::cards::{Launch, Start};
 use crate::events::{Card, Kind, Swipe};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Histogram, MeterProvider as _};
@@ -186,8 +186,8 @@ pub async fn http(request: axum::extract::Request, next: axum::middleware::Next)
     response
 }
 
-/// Count a launch by engine, mode, task and model, then hand its result back.
-pub fn launched<T>(launch: &Launch, start: Start, task: Task, result: Result<T, String>) -> Result<T, String> {
+/// Count a launch by engine, mode and model, then hand its result back.
+pub fn launched<T>(launch: &Launch, start: Start, result: Result<T, String>) -> Result<T, String> {
     let mode = match start {
         Start::Goal => "goal",
         Start::Plan => "plan",
@@ -198,7 +198,6 @@ pub fn launched<T>(launch: &Launch, start: Start, task: Task, result: Result<T, 
         &[
             KeyValue::new("engine", launch.engine.name()),
             KeyValue::new("mode", mode),
-            KeyValue::new("task", task.label()),
             KeyValue::new("model", launch.model.clone().unwrap_or_else(|| "default".to_owned())),
             KeyValue::new("result", if result.is_ok() { "ok" } else { "error" }),
         ],

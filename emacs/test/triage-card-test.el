@@ -183,15 +183,6 @@ Only a dsh card offers Context by its session address."
                  (questions . (((label . "Q1") (question . "?") (allow_other . nil)))))
                0)))
 
-(ert-deftest triage-card-test-option-task ()
-  "The option label picks the task."
-  (should (equal (triage-card-option-task "Investigate + fix it") "fix"))
-  (should (equal (triage-card-option-task "investigate and fix") "fix"))
-  (should (equal (triage-card-option-task " investigate") "investigate"))
-  (should (equal (triage-card-option-task "Fix it") "act"))
-  (should (equal (triage-card-option-task "Skip") "act"))
-  (should (equal (triage-card-option-task "Do as recommended") "act")))
-
 (ert-deftest triage-card-test-rec-index-and-sorted-options ()
   "Recommended options sort first and keep their original index."
   (let ((options '(((label . "A")) ((label . "B") (recommended . t)) ((label . "C")))))
@@ -263,16 +254,13 @@ Only a dsh card offers Context by its session address."
   (let ((finding '((id . "f") (kind . "finding") (title . "T")))
         (info '((id . "i") (kind . "info") (title . "T"))))
     (should (equal (triage-card-result-message
-                    finding "dispatch-new" '((mode . "goal") (task . "fix")))
-                   "Fixing · T"))
+                    finding "dispatch-new" '((mode . "goal")))
+                   "Launching · T"))
     (should (equal (triage-card-result-message
-                    finding "dispatch-new" '((mode . "goal") (task . "act")))
-                   "Acting · T"))
+                    finding "dispatch-new" '((mode . "plan")))
+                   "Planning · T"))
     (should (equal (triage-card-result-message
-                    finding "dispatch-new" '((mode . "goal") (task . "investigate")))
-                   "Investigating · T"))
-    (should (equal (triage-card-result-message
-                    finding "dispatch-new" '((mode . "plan") (task . "act")))
+                    finding "dispatch-new" '((mode . "plan-into")))
                    "Planning · T"))
     (should (equal (triage-card-result-message finding "skip" nil) "Skipped · T"))
     (should (equal (triage-card-result-message finding "close" '((note . :null)))
@@ -331,8 +319,6 @@ Only a dsh card offers Context by its session address."
                   (mapcar #'cadr triage-card-modes)
                   (mapcar (lambda (row) (nth 3 row)) triage-card-modes))
                  '(?g ?P ?p)))
-  (should (equal (triage-card-choice-keys (mapcar #'cadr triage-card-tasks))
-                '(?i ?f ?a)))
   (should (equal (triage-card-choice-keys '("Default" "omp" "ompsdk"))
                  '(?d ?o ?O)))
   (should (equal (triage-card-choice-keys

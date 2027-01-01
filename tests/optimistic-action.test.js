@@ -177,7 +177,7 @@ test('a record-only dispatch leaves the deck like any dispatch', async () => {
   const { state, context } = harness({ cards: [recordCard, card('b')], api: async () => ({}) });
   state.counts = { finding: 1, ask: 1 };
 
-  await context.act(state.cards[0], 'dispatch', { mode: 'plan-into', task: 'act' }, 'dispatch');
+  await context.act(state.cards[0], 'dispatch', { mode: 'plan-into' }, 'dispatch');
   await settled();
 
   assert.deepEqual(state.cards.map((c) => c.id), ['b'], 'the dispatched record-only card left the deck');

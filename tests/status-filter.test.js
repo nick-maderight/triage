@@ -106,6 +106,23 @@ test('a finished Plan into + Fix report stays in the deck', () => {
   assert.deepEqual(ids(state.cards), ['r1']);
 });
 
+test('a finished Plan into report stays in the deck', () => {
+  const { state, update } = queueHarness();
+
+  update([report('r1', 'Plan into: wire the thing')]);
+
+  assert.deepEqual(ids(state.cards), ['r1']);
+});
+
+test('a finished Plan into + Investigate report is not finished', async () => {
+  const harness = queueHarness({ cards: [report('r1', 'Plan into + Investigate: wire the thing')] });
+
+  assert.deepEqual(harness.finished(), []);
+  await harness.close();
+  assert.deepEqual(harness.requests, []);
+  assert.deepEqual(ids(harness.state.cards), ['r1']);
+});
+
 test('a report with an open step stays in the deck', () => {
   const { state, update } = queueHarness();
 

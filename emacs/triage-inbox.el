@@ -716,7 +716,7 @@ execution model."
                              (note . ,(triage-inbox--note-value draft))
                              ,@(and edit `((draft . ,edit)))))))
      ((equal kind "finding")
-      (triage-launch-dispatch card nil (triage-card-option-task option) :option i))
+      (triage-launch-dispatch card nil :option i))
      (t
       (let* ((refine (and (equal kind "plan") (equal label "Refine")))
              (text (and refine (triage-inbox--refinement draft)))
@@ -757,7 +757,7 @@ does nothing."
     (when (or (null answers) (cl-some #'null answers))
       (user-error "Answer every question first"))
     (if (equal (alist-get 'kind card) "finding")
-        (triage-launch-dispatch card nil "act" :answers answers)
+        (triage-launch-dispatch card nil :answers answers)
       (triage-inbox--act card "answer"
                          `((answers . ,answers)
                            (note . ,(triage-inbox--note-value draft)))))))
@@ -958,13 +958,13 @@ A blank buffer clears the edit, and the option sends its own draft again."
   "Open the plan sheet, with the Act task, for the shown card."
   (interactive)
   (let ((card (triage-inbox--card 'plan)))
-    (triage-launch-dispatch card "plan" "act")))
+    (triage-launch-dispatch card "plan")))
 
 (defun triage-inbox-dispatch-new ()
   "Open the Dispatch sheet with Investigate on the engine's default mode.
 The sheet starts a fresh session for the card."
   (interactive)
-  (triage-launch-dispatch (triage-inbox--card 'dispatch-new) nil "investigate"))
+  (triage-launch-dispatch (triage-inbox--card 'dispatch-new) nil))
 
 (defun triage-inbox--read-prompt-model (card current)
   "Read the model to move CARD's session to before its next prompt.
@@ -1000,15 +1000,6 @@ takes the text."
                            `((text . ,text) (model . ,model))
                          `((text . ,text))))))
 
-(defun triage-inbox-fix ()
-  "Open the Dispatch sheet with Fix on the engine's default mode."
-  (interactive)
-  (triage-launch-dispatch (triage-inbox--card 'fix) nil "fix"))
-
-(defun triage-inbox-act ()
-  "Open the Dispatch sheet with Act on the engine's default mode."
-  (interactive)
-  (triage-launch-dispatch (triage-inbox--card 'act) nil "act"))
 
 (defun triage-inbox-quick ()
   "Run the shown card's one-click suggestion, as its dock row describes."
@@ -1023,12 +1014,12 @@ takes the text."
 (defun triage-inbox-plan-into ()
   "Open the Plan into sheet with Act for the shown card."
   (interactive)
-  (triage-launch-dispatch (triage-inbox--card 'plan-into) "plan-into" "act"))
+  (triage-launch-dispatch (triage-inbox--card 'plan-into) "plan-into"))
 
 (defun triage-inbox-do-next ()
   "Open the Goal sheet with Act to carry out the next step."
   (interactive)
-  (triage-launch-dispatch (triage-inbox--card 'do-next) "goal" "act"))
+  (triage-launch-dispatch (triage-inbox--card 'do-next) "goal"))
 
 (defun triage-inbox-close ()
   "Acknowledge the shown card and close its pane session."
@@ -1237,10 +1228,6 @@ With no STATUS, show every card."
      :inapt-if-not (lambda () (triage-inbox--offers-p 'dispatch-new)))
     ("m" "Send next prompt" triage-inbox-next-prompt
      :inapt-if-not (lambda () (triage-inbox--offers-p 'next-prompt)))
-    ("f" "Fix" triage-inbox-fix
-     :inapt-if-not (lambda () (triage-inbox--offers-p 'fix)))
-    ("A" "Act" triage-inbox-act
-     :inapt-if-not (lambda () (triage-inbox--offers-p 'act)))
     ("P" "Plan into" triage-inbox-plan-into
      :inapt-if-not (lambda () (triage-inbox--offers-p 'plan-into)))
     ("p" "Plan" triage-inbox-plan

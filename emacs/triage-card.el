@@ -92,18 +92,9 @@ A status without a tone is stored as (LABEL), so its tone is nil.")
     ("plan-into" "Plan into" "Plans read-only, then runs the plan without review." ?p))
   "Launch sheet modes as (WIRE LABEL HELP KEY) rows, the ways a session starts.")
 
-(defconst triage-card-tasks
-  '(("investigate" "Investigate" "Read-only. The session checks the facts and reports back." "Investigating")
-    ("fix" "Fix" "Finds the root cause, fixes it for good, and checks nothing else broke." "Fixing")
-    ("act" "Act" "Carries out the work with the smallest change that fully solves it." "Acting"))
-  "This constant lists launch tasks.  Each row contains all launch text.
-The row stores the wire value, label, help, and verb, while the daemon
-applies its direction text.")
-(defun triage-card--acting-verb (mode task)
-  "Return the past-tense verb shown for a dispatch in MODE and TASK."
-  (if (member mode '("plan" "plan-into"))
-      "Planning"
-    (or (nth 3 (assoc task triage-card-tasks)) "Launching")))
+(defun triage-card--acting-verb (mode)
+  "Return the past-tense verb shown for a dispatch in MODE."
+  (if (member mode '("plan" "plan-into")) "Planning" "Launching"))
 
 (defun triage-card--answer-label (card answer index)
   "Return the text shown for ANSWER to question INDEX of CARD.
@@ -295,20 +286,6 @@ A multi-select question opens with these rows ticked."
            for index from 0
            when (alist-get 'recommended option) collect index))
 
-(defun triage-card-option-task (option)
-  "Return the task selected by OPTION's label.
-Port of optionTask in ui/app.js."
-  (let* ((label-text (if (stringp option)
-                         option
-                       (or (alist-get 'label option) "")))
-         (label (downcase (string-trim-left label-text)))
-         (direction (if (stringp option) "" (or (alist-get 'direction option) ""))))
-    (cond ((not (string-prefix-p "investigate" label)) "act")
-          ;; Alert findings say Investigate, but their direction asks for the fix.
-          ((or (string-search "fix" label)
-               (string-match-p "ship the fix" (downcase direction)))
-           "fix")
-          (t "investigate"))))
 
 (defun triage-card-sorted-options (options)
   "Return OPTIONS as (INDEX . OPTION) pairs, recommended ones first.
@@ -494,7 +471,7 @@ Port resultMessage from ui/app.js."
     ((or (member verb '("dispatch" "dispatch-new"))
          (and (equal verb "answer") answers (equal kind "finding")))
       (format "%s · %s"
-              (triage-card--acting-verb (alist-get 'mode body) (alist-get 'task body))
+              (triage-card--acting-verb (alist-get 'mode body))
               title))
      ((equal verb "close") (format "Closed · %s" title))
      ((equal verb "report") (format "Requested report · %s" title))
@@ -554,15 +531,12 @@ Port of quickOf in ui/app.js."
            (engine (cond ((triage-card-ompsdk-id card) "ompsdk")
                          ((triage-card-dsh-id card) "dsh")))
            (launch
-            (lambda (task answer picks)
-              (list :label (format "Plan into + %s" (capitalize task))
-                    :help (concat picks
-                                  (nth 2 (assoc "plan-into" triage-card-modes)) " "
-                                  (nth 2 (assoc task triage-card-tasks)))
+            (lambda (answer picks)
+              (list :label "Plan into"
+                    :help (concat picks (nth 2 (assoc "plan-into" triage-card-modes)))
                     :verb (if answer "answer" "dispatch-new")
                     :body (append
                            (list (cons 'mode "plan-into")
-                                 (cons 'task task)
                                  (cons 'note (or note :null))
                                  (cons 'engine engine))
                            answer)))))
@@ -572,15 +546,13 @@ Port of quickOf in ui/app.js."
                (broken (and notice (member (alist-get 'level card)
                                            '("warn" "warning" "error")))))
           (when (or (triage-card-has-step-p card) note broken)
-            (funcall launch
-                     (if (and notice (not (triage-card-has-step-p card))) "fix" "act")
-                     nil ""))))
+            (funcall launch nil ""))))
        ((alist-get 'questions card)
         (let ((answers (triage-card--quick-answers card)))
           (when (not (seq-contains-p answers nil))
             (let ((picks (format "Answers %s. " (triage-card--answer-labels card answers))))
               (if (equal (alist-get 'kind card) "finding")
-                  (funcall launch "act" (list (cons 'answers answers)) picks)
+                  (funcall launch (list (cons 'answers answers)) picks)
                 (list :label "Answer as recommended"
                       :help (string-trim picks)
                       :verb "answer"
@@ -592,8 +564,7 @@ Port of quickOf in ui/app.js."
                (option (and i (nth i options))))
           (when option
             (if (equal (alist-get 'kind card) "finding")
-                (funcall launch (triage-card-option-task option)
-                         (list (cons 'option i) (cons 'text :null))
+                (funcall launch (list (cons 'option i) (cons 'text :null))
                          (format "Answers %s. " (alist-get 'label option)))
               (list :label (alist-get 'label option)
                     :help (or (alist-get 'description option)
@@ -624,8 +595,6 @@ Port of quickOf in ui/app.js."
    (list 'next-prompt :key "m" :label "Send next prompt"
          :offered (lambda (card _step) (triage-card-pane card))
          :command 'triage-inbox-next-prompt)
-   (list 'fix :key "f" :command 'triage-inbox-fix)
-   (list 'act :key "A" :command 'triage-inbox-act)
    (list 'plan-into :key "P" :command 'triage-inbox-plan-into)
    (list 'do-next :key "D" :label "Do next step"
          :offered (lambda (card _step) (triage-card-has-step-p card))

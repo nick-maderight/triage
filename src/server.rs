@@ -478,9 +478,6 @@ async fn answer(
     axum::Json(request): axum::Json<AnswerRequest>,
 ) -> axum::response::Response {
     let answer = request.answer;
-    if answer.task.as_deref().is_some_and(|task| crate::cards::Task::parse(task).is_none()) {
-        return error_response(axum::http::StatusCode::BAD_REQUEST, "unknown task");
-    }
     let mut launch = state.launch.clone();
     if let Err(error) = apply_launch_choices(
         &mut launch,
@@ -667,9 +664,6 @@ struct AnswerRequest {
 struct DispatchRequest {
     #[serde(default)]
     mode: Option<String>,
-    /// The task preset, `investigate` when unset.
-    #[serde(default)]
-    task: Option<String>,
     #[serde(default)]
     note: Option<String>,
     #[serde(default)]
@@ -696,13 +690,6 @@ async fn dispatch_with(
     id: String,
     request: DispatchRequest,
 ) -> axum::response::Response {
-    let task = match request.task.as_deref() {
-        None => crate::cards::Task::Investigate,
-        Some(task) => match crate::cards::Task::parse(task) {
-            Some(task) => task,
-            None => return error_response(axum::http::StatusCode::BAD_REQUEST, "unknown task"),
-        },
-    };
     let mut launch = state.launch.clone();
     if let Err(error) = apply_launch_choices(
         &mut launch,
@@ -745,7 +732,6 @@ async fn dispatch_with(
             db,
             &card,
             start,
-            task,
             note.as_deref(),
             &launch,
             image.as_ref(),
@@ -970,10 +956,6 @@ struct SessionRequest {
     thinking: Option<String>,
     #[serde(default)]
     mode: Option<String>,
-    /// The task preset, `fix` for a plain session and `investigate` for a context launch when
-    /// unset.
-    #[serde(default)]
-    task: Option<String>,
     /// The direction from the user. A request that names one dispatches its prompt as context.
     #[serde(default)]
     note: Option<String>,
@@ -1470,14 +1452,6 @@ async fn start_session(
     if let Err(error) = checked {
         return error_response(axum::http::StatusCode::BAD_REQUEST, &error);
     }
-    let task = match request.task.as_deref() {
-        None if request.note.is_some() => crate::cards::Task::Investigate,
-        None => crate::cards::Task::Fix,
-        Some(task) => match crate::cards::Task::parse(task) {
-            Some(task) => task,
-            None => return error_response(axum::http::StatusCode::BAD_REQUEST, "unknown task"),
-        },
-    };
     // A slow session start must not hold the response. A worker sends its outcome once; the
     // handler waits LAUNCH_GRACE for it, and a watcher turns a later failure into a card.
     // shortcut: a restart forgets the ids, so a retry after a restart launches again.
@@ -1532,13 +1506,11 @@ async fn start_session(
                     &cwd,
                     &launch,
                     start,
-                    task,
                     image.as_ref(),
                 ),
                 Some(note) => crate::cards::dispatch_context(
                     &action_state.db,
                     &request.prompt,
-                    task,
                     note,
                     &cwd,
                     &launch,

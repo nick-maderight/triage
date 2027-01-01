@@ -952,7 +952,6 @@
         compose.querySelector('#compose-form').requestSubmit();
         await waitFor(() => posted, 'plan-into session body posted');
         assert(posted.mode === 'plan-into', 'posted mode is plan-into');
-        assert(posted.task === 'fix', 'posted task is the chosen Fix');
         assert(!('note' in posted), 'a plain session sends no note');
         assert(posted.executor === 'fixture/beta-2', 'posted executor is the chosen selector');
         assert(posted.executor_thinking === 'high', 'posted execution effort is the chosen level');
@@ -984,7 +983,6 @@
         assert(!compose.querySelector('#compose-executor-effort-pair').hidden, 'Plan into shows the execution effort field on omp');
         assert(visible(document.querySelector('#compose-executor-effort')), 'Plan into shows the execution effort field on omp');
         assert(segmentRow(compose.querySelector('#compose-mode')), 'the three mode segments share one row');
-        assert(segmentRow(compose.querySelector('#compose-task')), 'the five task segments share one row');
         assert(modelDefault().includes('Alpha One'), 'the Model Default names the daemon model');
         assert(text('#compose-thinking').includes('max'), 'the Thinking Default names the daemon level');
         // The sheet reads the new engine's models when it opens, so the executor default settles
@@ -1020,7 +1018,6 @@
         note = document.querySelector('#compose-prompt'),
         cardNote = () => document.querySelector('#note'),
         mode = (name) => document.querySelector(`#compose-mode-${name}`),
-        task = (name) => document.querySelector(`#compose-task-${name}`),
         press = (key) =>
           document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })),
         pressIn = (key, target = dialog) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })),
@@ -1035,24 +1032,9 @@
         press('d');
         await waitFor(() => dialog.open, 'session sheet open');
         await waitFor(() => mode(expected).getAttribute('aria-checked') === 'true', 'd opens on the engine default mode');
-        assert(task('investigate').getAttribute('aria-checked') === 'true', 'd selects Investigate');
-        assert(task('act').getAttribute('aria-checked') === 'false', 'Act starts unchecked');
         assert(document.querySelector('#compose-cwd-pair').hidden, 'a card hides the directory');
         assert(document.querySelector('#compose-session-pair').hidden, 'a card hides the tmux session');
         assert(document.activeElement === form, 'a card sheet opens on its options');
-        task('fix').click();
-        assert(task('fix').getAttribute('aria-checked') === 'true', 'Fix is selected after click');
-        assert(note.value === '', 'a task never writes into the Instruction');
-        task('act').click();
-        assert(task('act').getAttribute('aria-checked') === 'true', 'Act is selected after click');
-        assert(task('investigate').getAttribute('aria-checked') === 'false', 'Act replaces Investigate');
-        pressIn('T');
-        assert(document.activeElement === task('act'), 'T moves to the checked task');
-        const taskKeys = [...document.querySelectorAll('#compose-task .seg:not([hidden]) kbd')].map((k) => k.textContent).join(' ');
-        assert(taskKeys === 'i f a', `the tasks take the Emacs keys (${taskKeys})`);
-        pressIn('f', document.activeElement);
-        assert(task('fix').getAttribute('aria-checked') === 'true', 'f selects Fix');
-        assert(document.activeElement === form, 'a picked task hands focus back to the options');
         pressIn('M');
         const picker = document.querySelector('#picker');
         assert(picker.open, 'M opens the Model picker with Advanced closed');
@@ -1074,7 +1056,6 @@
         assert(preview.hidden, 'D drops the image');
         pressIn('Tab', form);
         assert(document.activeElement === note, 'Tab moves from the options into the Instruction');
-        task('act').click();
         type(note, 'fixture instruction\nsecond line');
         pressIn('q', form);
         assert(!dialog.open, 'q closes the session sheet');
@@ -1082,13 +1063,11 @@
         document.querySelector('#dispatchNew-btn').click();
         await waitFor(() => dialog.open, 'session sheet reopened from the dock');
         assert(note.value === 'fixture instruction\nsecond line', 'the instruction persists');
-        assert(task('investigate').getAttribute('aria-checked') === 'true', 'Dispatch reopens on Investigate');
         dialog.close();
         type(cardNote(), 'note from the card');
-        press('A');
-        await waitFor(() => dialog.open, 'session sheet open from A');
-        assert(task('act').getAttribute('aria-checked') === 'true', 'A selects Act');
-        assert(mode(expected).getAttribute('aria-checked') === 'true', 'A keeps the engine default mode');
+        press('d');
+        await waitFor(() => dialog.open, 'session sheet open from d');
+        assert(mode(expected).getAttribute('aria-checked') === 'true', 'd keeps the engine default mode');
         assert(note.value === 'note from the card', 'the sheet opens on the card note');
         return { scenario: 'session', passed: true };
       } finally {
@@ -1440,7 +1419,7 @@
   // least 640px wide and 481px tall fills the window with the sheet and gives the field the height
   // the options leave, which is at least 12 lines once the window has the room. At 960px wide and
   // wider than it is tall, the options sit beside the text. On a phone, Start stays on screen and
-  // the Mode and Task buttons fit the width. A card's Dispatch is checked too when the inbox shows
+  // the Mode buttons fit the width. A card's Dispatch is checked too when the inbox shows
   // a card.
   const checkSheetText = async () => {
     await waitFor(() => document.querySelector('main > .card, main > .empty'), 'a card or the empty inbox');

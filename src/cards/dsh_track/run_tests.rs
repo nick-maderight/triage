@@ -623,7 +623,8 @@ fn a_card_dispatch_starts_dsh_at_once_and_the_run_posts_its_report() {
     std::fs::write(dir.join("delay"), "1").unwrap();
     let card = dsh_card(&dir, "sid-old");
     db.insert_card(&card).unwrap();
-    crate::cards::dispatch(&db, &card, Start::Goal, Task::Act, None, &dsh_launch(&dir, bin), None, true).unwrap();
+    crate::cards::dispatch(&db, &card, Start::Goal,
+        None, &dsh_launch(&dir, bin), None, true).unwrap();
     // The dispatch answered while the turn was still running, and the card left the queue.
     assert!(reports(&db, "sid-1").is_empty(), "the dispatch waited for the run");
     let reason = db.card(&card.id).unwrap().unwrap().1.and_then(|swipe| swipe.reason).unwrap();

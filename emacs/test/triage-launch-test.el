@@ -7,28 +7,26 @@
 (require 'ert)
 (require 'triage)
 
-(defun triage-launch-test--sheet (kind mode task)
-  "Turn the current buffer into a drawn launch sheet of KIND in MODE and TASK."
+(defun triage-launch-test--sheet (kind mode)
+  "Turn the current buffer into a drawn launch sheet of KIND in MODE."
   (triage-launch-mode)
   (setq triage-launch--kind kind
         triage-launch--context (and (eq kind 'context) "Org: Child\n")
         triage-launch--catalogs nil)
   (triage-launch--set-mode mode)
-  (triage-launch--set-task task)
   (triage-launch--draw))
 
 ;; Option rows keep one-key setting changes; launch stays on C-c C-c.
 (ert-deftest triage-launch-test-option-rows-take-one-key ()
   "One key on the option rows acts at once, while the body still takes text."
   (with-temp-buffer
-    (triage-launch-test--sheet 'dispatch "goal" "investigate")
+    (triage-launch-test--sheet 'dispatch "goal")
     (triage-launch-edit)
     (insert "typed")
     (dolist (position (list (point-min) (1- triage-launch--body-start)))
       (goto-char position)
       (should (eq (key-binding "e") #'triage-launch-set-engine))
       (should (eq (key-binding "m") #'triage-launch-set-mode))
-      (should (eq (key-binding "T") #'triage-launch-set-task))
       (should-not (eq (key-binding (kbd "RET")) #'triage-launch-submit))
       (should (eq (key-binding (kbd "C-c C-c")) #'triage-launch-submit))
       (should (eq (key-binding "q") #'triage-launch-cancel))
@@ -50,7 +48,7 @@
 (ert-deftest triage-launch-test-a-redraw-keeps-point-in-its-zone ()
   "A redraw, such as a model catalog arriving, leaves point in the text or on its row."
   (with-temp-buffer
-    (triage-launch-test--sheet 'compose "goal" "fix")
+    (triage-launch-test--sheet 'compose "goal")
     (triage-launch-edit)
     (triage-launch--draw)
     (should (= (point) triage-launch--body-start))
@@ -68,7 +66,7 @@
 (ert-deftest triage-launch-test-a-mode-change-keeps-point-on-the-options ()
   "Picking a mode leaves the body and the point on the option rows."
   (with-temp-buffer
-    (triage-launch-test--sheet 'context "goal" "investigate")
+    (triage-launch-test--sheet 'context "goal")
     (triage-launch--set-body "Keep this")
     (goto-char (point-min))
     (cl-letf (((symbol-function 'read-multiple-choice)
@@ -84,26 +82,12 @@
     (should-not (string-match-p "^x  Exec model" (buffer-string)))
     (should-error (triage-launch-set-executor) :type 'user-error)))
 
-(ert-deftest triage-launch-test-a-task-change-keeps-the-body ()
-  "Picking a task leaves the body as it was, with point on the option rows."
-  (with-temp-buffer
-    (triage-launch-test--sheet 'context "goal" "investigate")
-    (triage-launch--set-body "Keep this")
-    (goto-char (point-min))
-    (cl-letf (((symbol-function 'read-multiple-choice)
-               (lambda (_prompt choices)
-                 (seq-find (lambda (choice) (equal (nth 1 choice) "Act")) choices))))
-      (triage-launch-set-task))
-    (should (equal triage-launch--task "act"))
-    (should (equal (triage-launch--body) "Keep this"))
-    (should (< (point) triage-launch--body-start))))
-
 (ert-deftest triage-launch-test-ompsdk-offers-no-tmux-session ()
   "An ompsdk launch, picked or the daemon's default, has no tmux session row."
   (with-temp-buffer
     (let ((triage-launch--daemon-engine "omp")
           (triage-launch--engine nil))
-      (triage-launch-test--sheet 'compose "goal" "fix")
+      (triage-launch-test--sheet 'compose "goal")
       (should (string-match-p "^s  tmux session" (buffer-string)))
       (should (triage-launch--offers-p "s"))
       (setq triage-launch--daemon-engine "ompsdk")
@@ -123,8 +107,8 @@
     (let ((triage-launch--daemon-engine "omp")
           (triage-launch--engine nil)
           (triage-launch--advanced nil))
-      (triage-launch-test--sheet 'compose "plan-into" "fix")
-      (dolist (row '("^m  Mode" "^T  Task" "^s  tmux session" "^e  Engine"
+      (triage-launch-test--sheet 'compose "plan-into")
+      (dolist (row '("^m  Mode" "^s  tmux session" "^e  Engine"
                      "^M  Model" "^A  Advanced"))
         (should (string-match-p row (buffer-string))))
       (dolist (row '("^x  Exec model" "^d  Directory" "^t  Thinking" "^X  Exec effort"))
@@ -150,7 +134,7 @@
     (let ((triage-launch--daemon-engine "omp")
           (triage-launch--engine nil)
           (triage-launch--advanced nil))
-      (triage-launch-test--sheet 'compose "plan-into" "fix")
+      (triage-launch-test--sheet 'compose "plan-into")
       (should-not (string-match-p "^x  Exec model" (buffer-string)))
       (should-not (triage-launch--offers-p "x"))
       (should-error (triage-launch-set-executor) :type 'user-error)
@@ -164,7 +148,7 @@ Defaults name the execution row and high."
   (with-temp-buffer
     (let ((triage-launch--daemon-engine "omp")
           (triage-launch--advanced t))
-      (triage-launch-test--sheet 'compose "plan-into" "fix")
+      (triage-launch-test--sheet 'compose "plan-into")
       (setq triage-launch--engine "dsh"
             triage-launch--catalogs
             '(("dsh" (engine . "dsh")
@@ -393,7 +377,7 @@ Defaults name the execution row and high."
         (should searched)
         (should (equal triage-launch--model "@opus"))))))
 (ert-deftest triage-launch-test-context-opens-a-dispatch-sheet ()
-  "A context launch opens a Dispatch sheet on Plan into and Fix."
+  "A context launch opens a Dispatch sheet on Plan into."
   (let ((buffer (get-buffer-create triage-launch--context-buffer))
         catalog-engine)
     (with-current-buffer buffer
@@ -410,7 +394,6 @@ Defaults name the execution row and high."
             (should (eq triage-launch--kind 'context))
             (should-not triage-launch--mode)
             (should (equal (triage-launch--effective-mode) "plan-into"))
-            (should (equal triage-launch--task "fix"))
             (should (equal (triage-launch--body) ""))
             (should (equal triage-launch--cwd "/tmp/"))
             (should (equal triage-launch--engine "ompsdk"))
@@ -451,7 +434,7 @@ Defaults name the execution row and high."
 (ert-deftest triage-launch-test-context-submit-sends-note-and-dispatch-mode ()
   "A context Dispatch posts the context as the prompt and the body as its note."
   (with-temp-buffer
-    (triage-launch-test--sheet 'context "goal" "act")
+    (triage-launch-test--sheet 'context "goal")
     (triage-launch--set-body "  ")
     (let (body)
       (cl-letf (((symbol-function 'triage-api-request)
@@ -461,7 +444,7 @@ Defaults name the execution row and high."
         (triage-launch-submit))
       (should (equal (alist-get 'prompt body) "Org: Child\n"))
       (should (equal (alist-get 'mode body) "goal"))
-      (should (equal (alist-get 'task body) "act"))
+      (should-not (assq 'task body))
       (should (equal (alist-get 'note body) "")))))
 
 (ert-deftest triage-launch-test-cancel-keeps-a-new-session-prompt ()
@@ -470,7 +453,7 @@ Defaults name the execution row and high."
     (unwind-protect
         (progn
           (with-current-buffer buffer
-            (triage-launch-test--sheet 'compose "goal" "fix")
+            (triage-launch-test--sheet 'compose "goal")
             (triage-launch-edit)
             (insert "Unsent prompt"))
           (switch-to-buffer buffer)
@@ -566,7 +549,6 @@ Defaults name the execution row and high."
             (triage-launch--submit-session))
           (should (= calls 1))
           (should (equal (plist-get (cdr args) :mode) "plan-into"))
-          (should (equal (plist-get (cdr args) :task) "fix"))
           (should-not (plist-get (cdr args) :note))
           (should-not (get-buffer-window buffer))
           (should-not (get-buffer triage-launch--compose-buffer))
@@ -606,7 +588,7 @@ Defaults name the execution row and high."
       (should (equal (alist-get 'cwd body) "~/Documents/orgstuff/")))))
 
 (ert-deftest triage-launch-test-start-session-rejects-structured-mode ()
-  "The session API rejects a structured or retired mode and an unknown task."
+  "The session API rejects a structured or retired mode."
   (let (called)
     (cl-letf (((symbol-function 'triage-api-request)
                (lambda (&rest _) (setq called t))))
@@ -614,7 +596,6 @@ Defaults name the execution row and high."
        (triage-start-session "Task" :mode '((mode . "goal")))
        :type 'user-error)
       (should-error (triage-start-session "Task" :mode "act") :type 'user-error)
-      (should-error (triage-start-session "Task" :task "bogus") :type 'user-error)
       (should-not called))))
 (ert-deftest triage-launch-test-start-session-reuses-request-id-until-success ()
   "The same launch body reuses one request id and a changed body mints another."
@@ -639,17 +620,17 @@ Defaults name the execution row and high."
 (ert-deftest triage-launch-test-reload-gives-a-held-keymap-its-new-keys ()
   "`triage-reload' brings a key into the keymap object a drawn sheet holds."
   (with-temp-buffer
-    (triage-launch-test--sheet 'dispatch "goal" "fix")
+    (triage-launch-test--sheet 'dispatch "goal")
     (let ((map triage-launch-options-map))
       (unwind-protect
           (progn
-            (keymap-unset map "T" t)
+            (keymap-unset map "m" t)
             (goto-char (point-min))
-            (should-not (eq (key-binding "T") #'triage-launch-set-task))
+            (should-not (eq (key-binding "m") #'triage-launch-set-mode))
             (triage-reload)
             (should (eq triage-launch-options-map map))
-            (should (eq (key-binding "T") #'triage-launch-set-task)))
-        (keymap-set triage-launch-options-map "T" #'triage-launch-set-task)))))
+            (should (eq (key-binding "m") #'triage-launch-set-mode)))
+        (keymap-set triage-launch-options-map "m" #'triage-launch-set-mode)))))
 
 (ert-deftest triage-launch-test-reload-finishes-without-a-dropped-file ()
   "`triage-reload' passes over a file that left the client since it loaded."
@@ -683,7 +664,7 @@ Defaults name the execution row and high."
                   ((symbol-function 'pop-to-buffer) #'ignore))
           (triage-launch-dispatch
            '((id . "pane") (kind . info) (title . "Pane") (source (pane . "%5")))
-           nil "act")
+           nil)
           (with-current-buffer buffer
             (should-not triage-launch--engine)
             (should (equal (triage-launch--effective-mode) "plan-into")))
@@ -691,7 +672,7 @@ Defaults name the execution row and high."
             (triage-launch-dispatch
              `((id . "session") (kind . info) (title . "Session") (engine . ,engine)
                (source (uri . ,(concat engine "://session/abc"))))
-             "plan" "act")
+             "plan")
             (with-current-buffer buffer
               (should (equal triage-launch--engine engine))
               (should (equal (triage-launch--effective-mode) "plan")))))

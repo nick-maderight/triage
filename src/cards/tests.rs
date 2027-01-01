@@ -701,7 +701,7 @@ fn finding_brief_includes_agent_done_status_contract() {
         label: "Do as recommended".to_owned(),
         ..CardOption::default()
     };
-    let brief = finding_brief(&card, &option, None, Start::Goal, Task::Act);
+    let brief = finding_brief(&card, &option, None, Start::Goal);
     assert!(
         brief.contains("ENVOY_STATUS: complete")
             && brief.contains("ENVOY_STATUS: agent-done")
@@ -751,10 +751,10 @@ fn briefs_forbid_asking_for_a_send_and_shape_the_report_as_star() {
         "{REPORT_STEP}"
     );
     let card = finding_card(Path::new("/tmp"));
-    let brief = dispatch_brief(&card, Start::Goal, Task::Act, Some("just draft and stop"));
+    let brief = dispatch_brief(&card, Start::Goal, Some("just draft and stop"));
     assert!(brief.contains(REPORT_STEP), "{brief}");
     assert!(
-        brief.contains(&format!("## Direction from the user (overrides the action and any skill)\n{ACT_DIRECTION}\n\njust draft and stop\n")),
+        brief.contains(&format!("## Direction from the user (overrides the action and any skill)\n{DIRECTION}\n\njust draft and stop\n")),
         "{brief}"
     );
     assert_eq!(
@@ -786,14 +786,12 @@ fn a_brief_never_words_a_step_as_waiting_on_approval() {
     }
     let card = finding_card(Path::new("/tmp"));
     for start in [Start::Goal, Start::Plan, Start::PlanInto(None, None)] {
-        for task in [Task::Investigate, Task::Fix, Task::Act] {
-            let brief = dispatch_brief(&card, start, task, None).to_lowercase();
+        let brief = dispatch_brief(&card, start, None).to_lowercase();
             let brief = brief.split_whitespace().collect::<Vec<_>>().join(" ");
             let said = phrases.iter().find(|phrase| brief.contains(phrase.as_str()));
-            assert_eq!(said, None, "in the {start:?} brief of {task:?}");
+            assert_eq!(said, None, "in the {start:?} brief");
         }
     }
-}
 
 #[test]
 fn a_headline_shows_a_link_label_and_ends_at_a_sentence() {
@@ -845,9 +843,13 @@ fn a_long_headline_ends_at_its_last_sentence_or_word() {
 #[test]
 fn briefs_require_the_whole_outcome_and_keep_recommendations_exceptional() {
     let card = finding_card(Path::new("/tmp"));
-    let act = dispatch_brief(&card, Start::Goal, Task::Act, None);
-    let investigation = dispatch_brief(&card, Start::Goal, Task::Investigate, None);
-    let session = session_brief("Build every requested part.", Start::Goal, Task::Fix);
+    let act = dispatch_brief(&card, Start::Goal, None);
+    let option = CardOption {
+        label: "Investigate first".to_owned(),
+        ..CardOption::default()
+    };
+    let investigation = finding_brief(&card, &option, None, Start::Goal);
+    let session = session_brief("Build every requested part.", Start::Goal);
     let recommendation_rules = [
         "A non-investigation `complete` report writes `Recommended action: none`.",
         "An investigation may name one evidence-backed next action.",
@@ -911,9 +913,9 @@ fn a_brief_keeps_shipped_work_complete_when_only_a_later_check_is_left() {
     let card = finding_card(Path::new("/tmp"));
     let (_, format) = report_request_and_format();
     for text in [
-        dispatch_brief(&card, Start::Goal, Task::Fix, None),
-        dispatch_brief(&card, Start::PlanInto(None, None), Task::Act, None),
-        session_brief("Ship the nightly change.", Start::Goal, Task::Fix),
+        dispatch_brief(&card, Start::Goal, None),
+        dispatch_brief(&card, Start::PlanInto(None, None), None),
+        session_brief("Ship the nightly change.", Start::Goal),
         format,
     ] {
         assert!(text.contains("A pending check never makes a report `incomplete`."), "{text}");
@@ -928,66 +930,42 @@ fn a_brief_keeps_shipped_work_complete_when_only_a_later_check_is_left() {
     }
 }
 
-// Nick's rule: a task changes only the direction text its brief carries and the title word that
-// names it. Every other line of the brief stays the same for every task.
+// Every launch mode uses the same direction. The mode only changes how the session starts.
 #[test]
-fn tasks_change_only_the_direction_and_title() {
+fn launch_modes_share_one_direction() {
     let card = finding_card(Path::new("/tmp"));
     let option = CardOption {
         label: "Apply".to_owned(),
         ..CardOption::default()
     };
     for start in [Start::Goal, Start::Plan, Start::PlanInto(None, None)] {
-        let act = [
-            dispatch_brief(&card, start, Task::Act, None),
-            finding_brief(&card, &option, None, start, Task::Act),
-            context_brief("Org: Child\n", start, Task::Act, ""),
-            session_brief("Build it.", start, Task::Act),
-        ];
-        for task in [Task::Investigate, Task::Fix] {
-            let briefs = [
-                dispatch_brief(&card, start, task, None),
-                finding_brief(&card, &option, None, start, task),
-                context_brief("Org: Child\n", start, task, ""),
-                session_brief("Build it.", start, task),
-            ];
-            for (brief, expected) in briefs.iter().zip(&act) {
-                let title = format!("# {}: ", launch_label(start, task));
-                let act_title = format!("# {}: ", launch_label(start, Task::Act));
-                let brief = brief
-                    .replace(task.direction(), ACT_DIRECTION)
-                    .replacen(&title, &act_title, 1);
-                assert_eq!(&brief, expected, "{start:?} {task:?}");
+        let dispatch = dispatch_brief(&card, start, None);
+        let finding = finding_brief(&card, &option, None, start);
+        let context = context_brief("Org: Child\n", start, "");
+        let session = session_brief("Build it.", start);
+        for brief in [&dispatch, &finding, &context, &session] {
+            assert!(brief
+                    .contains(DIRECTION), "{start:?}");
             }
         }
     }
-}
 
-// A typed note follows the task's direction text. A blank note leaves that text alone.
+// The shared direction precedes a typed note; a blank note adds nothing.
 #[test]
-fn a_note_follows_the_task_direction() {
+fn a_note_follows_the_shared_direction() {
     let card = finding_card(Path::new("/tmp"));
-    let typed = dispatch_brief(&card, Start::Goal, Task::Act, Some("just the docs"));
+    let typed = dispatch_brief(&card, Start::Goal, Some("just the docs"));
     assert!(
         typed.contains(&format!(
-            "## Direction from the user (overrides the action and any skill)\n{ACT_DIRECTION}\n\njust the docs\n"
+            "## Direction from the user (overrides the action and any skill)\n{DIRECTION}\n\njust the docs\n"
         )),
         "{typed}"
     );
-    let blank = dispatch_brief(&card, Start::Goal, Task::Act, Some("  \n"));
+    let blank = dispatch_brief(&card, Start::Goal, Some("  \n"));
     assert!(
-        blank.contains(&format!("{ACT_DIRECTION}\n\n## References\n")),
+        blank.contains(&format!("{DIRECTION}\n\n## References\n")),
         "{blank}"
     );
-}
-
-#[test]
-fn an_option_label_names_the_task_it_implies() {
-    assert_eq!(option_task("Investigate first"), Task::Investigate);
-    assert_eq!(option_task("investigate and fix"), Task::Fix);
-    assert_eq!(option_task("Investigate + fix"), Task::Fix);
-    assert_eq!(option_task("Fix it"), Task::Act);
-    assert_eq!(option_task("Skip"), Task::Act);
 }
 
 // Regression: on 2026-10-31 the user picked "Investigate first" on a transcript-audit finding
@@ -1000,7 +978,7 @@ fn investigate_first_option_briefs_a_read_only_answer() {
         label: "Investigate first".to_owned(),
         ..CardOption::default()
     };
-    let brief = finding_brief(&card, &option, None, Start::Goal, Task::Investigate);
+    let brief = finding_brief(&card, &option, None, Start::Goal);
     assert!(brief.contains("## Action\n"));
     assert!(!brief.contains("Proposed action"));
     assert!(brief.contains(&format!(
@@ -1014,26 +992,28 @@ fn investigate_first_option_briefs_a_read_only_answer() {
 #[test]
 fn a_context_brief_reads_like_a_card_dispatch() {
     let context = "Org: Child\n\n### Task\n\n** TODO Child\n";
-    let look = context_brief(context, Start::Goal, Task::Investigate, "");
+    let look = context_brief(context, Start::Goal, "");
     assert!(
-        look.starts_with("# Investigate: Org: Child\n\n## Context\nOrg: Child\n"),
+        look.starts_with("# Goal: Org: Child\n\n## Context\nOrg: Child\n"),
         "{look}"
     );
     assert!(look.contains(&format!(
         "{GOAL_INSTRUCTION}\n\n{ENVOY_STATUS_CONTRACT}{REPORT_STEP}"
     )));
     assert!(look.contains(&format!(
-        "## Direction from the user (overrides the action and any skill)\n{INVESTIGATE_DIRECTION}\n"
+        "## Direction from the user (overrides the action and any skill)\n{DIRECTION}\n"
     )));
 
-    let fix = context_brief(context, Start::Goal, Task::Fix, " \n");
-    assert!(fix.contains(&format!("## Direction from the user (overrides the action and any skill)\n{FIX_DIRECTION}\n")), "{fix}");
+    let fix = context_brief(context, Start::Goal, " \n");
+    assert!(fix.contains(&format!(
+            "## Direction from the user (overrides the action and any skill)\n{DIRECTION}\n"
+        )), "{fix}");
     assert!(fix.contains(GOAL_INSTRUCTION) && fix.contains(ENVOY_STATUS_CONTRACT));
 
-    let typed = context_brief(context, Start::Plan, Task::Act, "Only the docs");
-    assert!(typed.starts_with("# Plan + Act: Org: Child\n"), "{typed}");
+    let typed = context_brief(context, Start::Plan, "Only the docs");
+    assert!(typed.starts_with("# Plan: Org: Child\n"), "{typed}");
     assert!(
-        typed.contains(&format!("{ACT_DIRECTION}\n\nOnly the docs\n"))
+        typed.contains(&format!("{DIRECTION}\n\nOnly the docs\n"))
             && typed.contains(PLAN_REPORT_STEP),
         "{typed}"
     );
@@ -1045,7 +1025,7 @@ fn finding_brief_plan_mode_includes_review_contract() {
         label: "Do as recommended".to_owned(),
         ..CardOption::default()
     };
-    let brief = finding_brief(&card, &option, None, Start::Plan, Task::Act);
+    let brief = finding_brief(&card, &option, None, Start::Plan);
     assert!(brief.contains("## Action\n"));
     assert!(brief.contains(PLAN_INSTRUCTION));
     assert!(brief.ends_with(&format!(
@@ -1129,8 +1109,8 @@ fn finding_answer_plan_mode_writes_reviewable_brief_and_config_overlay() {
 #[test]
 fn plan_briefs_make_the_plan_repeat_the_status_contract_for_a_fresh_session() {
     let card = info_card("done:%12:plan", "%12");
-    let dispatched = dispatch_brief(&card, Start::Plan, Task::Act, None);
-    let composed = session_brief("Prepare a plan.", Start::Plan, Task::Act);
+    let dispatched = dispatch_brief(&card, Start::Plan, None);
+    let composed = session_brief("Prepare a plan.", Start::Plan);
     assert!(
         dispatched.ends_with(&format!(
             "{ENVOY_STATUS_CONTRACT}{REPORT_STEP}\n{PLAN_REPORT_STEP}\n"
@@ -1143,16 +1123,16 @@ fn plan_briefs_make_the_plan_repeat_the_status_contract_for_a_fresh_session() {
         )),
         "{composed}"
     );
-    assert!(!dispatch_brief(&card, Start::Goal, Task::Act, None).contains(PLAN_REPORT_STEP));
+    assert!(!dispatch_brief(&card, Start::Goal, None).contains(PLAN_REPORT_STEP));
     assert!(
-        !session_brief("Reply with pong.", Start::Goal, Task::Fix).contains(PLAN_REPORT_STEP)
+        !session_brief("Reply with pong.", Start::Goal).contains(PLAN_REPORT_STEP)
     );
     assert!(
-        dispatch_brief(&card, Start::Goal, Task::Act, None)
+        dispatch_brief(&card, Start::Goal, None)
             .ends_with(&format!("{ENVOY_STATUS_CONTRACT}{REPORT_STEP}"))
     );
     assert!(
-        session_brief("Reply with pong.", Start::Goal, Task::Fix)
+        session_brief("Reply with pong.", Start::Goal)
             .ends_with(&format!("{ENVOY_STATUS_CONTRACT}{REPORT_STEP}"))
     );
 }
@@ -1176,11 +1156,11 @@ fn finding_briefs_use_private_unique_paths_for_long_ids_and_database_paths() {
         };
         let first = write_brief(
             &configured_db,
-            finding_brief(&short_card, &option, None, Start::Goal, Task::Act),
+            finding_brief(&short_card, &option, None, Start::Goal),
         );
         let second = write_brief(
             &configured_db,
-            finding_brief(&short_card, &option, None, Start::Goal, Task::Act),
+            finding_brief(&short_card, &option, None, Start::Goal),
         );
         let expected_directory = configured.join("briefs");
         let first_path = first.as_ref().ok();
@@ -1208,7 +1188,7 @@ fn finding_briefs_use_private_unique_paths_for_long_ids_and_database_paths() {
         };
         let long_brief = write_brief(
             &configured_db,
-            finding_brief(&long_card, &option, None, Start::Goal, Task::Act),
+            finding_brief(&long_card, &option, None, Start::Goal),
         );
         let long_id_uses_bounded_path = long_brief
             .as_ref()
@@ -1220,7 +1200,7 @@ fn finding_briefs_use_private_unique_paths_for_long_ids_and_database_paths() {
         let relative_db = Db::open(Path::new("triage.db")).unwrap();
         let relative_brief = write_brief(
             &relative_db,
-            finding_brief(&short_card, &option, None, Start::Goal, Task::Act),
+            finding_brief(&short_card, &option, None, Start::Goal),
         );
         let expected_relative_parent = fs::canonicalize(&relative).unwrap().join("briefs");
         let relative_db_path_is_canonical = relative_brief.as_ref().is_ok_and(|path| {
@@ -1970,7 +1950,7 @@ fn html_ask_questions_show_their_own_context() {
                 (question.label.clone(), star.situation, star.task)
             })
             .collect();
-        let spoken = dispatch_brief(&card, Start::Goal, Task::Investigate, None);
+        let spoken = dispatch_brief(&card, Start::Goal, None);
         let own_context = written == 1
             && card.title == "Finding 1: Rename the key"
             && card.star.situation == "Two README edits wait."
@@ -2454,16 +2434,20 @@ fn report_trail_follows_this_panes_latest_launch_and_keeps_the_first_topic() {
 
     let mut report = info_card("done:%12:r1", "%12");
     report.star = pane_trail(&db, &live).0;
+    report.options.push(CardOption {
+        label: "Investigate first".to_owned(),
+        ..CardOption::default()
+    });
     db.insert_card(&report).unwrap();
     launch(
         &report.id,
         "launched %12",
         born + 3,
-        None,
-        Some("Investigate"),
+        Some(0),
+        Some("Goal + Investigate"),
         None,
     );
-    assert_eq!(trail(), (topic.clone(), "Investigate".to_owned()));
+    assert_eq!(trail(), (topic.clone(), "Goal + Investigate".to_owned()));
     assert!(
         investigation(),
         "an Investigate dispatch leaves its step awaiting approval"
@@ -2475,18 +2459,18 @@ fn report_trail_follows_this_panes_latest_launch_and_keeps_the_first_topic() {
     assert_eq!(trail(), (ask.title.clone(), "Act".to_owned()));
     assert!(!investigation(), "an Act launch owes no next step");
 
-    let fix = finding_card(scratch.path());
+    let mut fix = finding_card(scratch.path());
+    fix.options[0].label = "Investigate first".to_owned();
     db.insert_card(&fix).unwrap();
     launch(&fix.id, "acting %12", born + 5, None, Some("Fix"), None);
     assert_eq!(trail(), (fix.title.clone(), "Fix".to_owned()));
     assert!(!investigation(), "a Fix launch owes no next step");
-    // A plan launch names its mode before its task. Plan + Investigate reads as an
-    // investigation. An old Investigate + fix label does not.
+    // An Investigate option leaves its step awaiting approval. A plain label does not.
     launch(
         &fix.id,
         "acting %12",
         born + 6,
-        None,
+        Some(0),
         Some("Plan + Investigate"),
         None,
     );
@@ -2905,7 +2889,7 @@ fn a_brief_lists_the_files_under_review() {
     let mut card = finding_card(Path::new("/tmp"));
     card.refs = vec!["/work/notes.org".to_owned()];
     card.files = vec!["/work/leads.csv".to_owned()];
-    let brief = dispatch_brief(&card, Start::Goal, Task::Act, None);
+    let brief = dispatch_brief(&card, Start::Goal, None);
     assert!(brief.contains("## References\n- /work/notes.org\n- /work/leads.csv\n"), "{brief}");
 }
 
@@ -5263,7 +5247,6 @@ fn dispatch_launches_once_and_defers_asks_but_completes_info() {
             &db,
             &info,
             Start::Goal,
-            Task::Investigate,
             Some("check the journal"),
             &in_session("session"),
             None,
@@ -5274,7 +5257,6 @@ fn dispatch_launches_once_and_defers_asks_but_completes_info() {
             &db,
             &info,
             Start::Goal,
-            Task::Investigate,
             None,
             &in_session("session"),
             None,
@@ -5284,7 +5266,6 @@ fn dispatch_launches_once_and_defers_asks_but_completes_info() {
             &db,
             &ask,
             Start::Goal,
-            Task::Investigate,
             None,
             &in_session("session"),
             None,
@@ -5303,21 +5284,19 @@ fn dispatch_launches_once_and_defers_asks_but_completes_info() {
         let contract = info_result.is_ok()
             && info_swipe.action == "done"
             && info_swipe.reason.as_deref() == Some("launched %42")
-            && info_swipe.text.as_deref() == Some("Investigate")
+            && info_swipe.text.as_deref() == Some("Goal")
             && info_swipe.note.as_deref() == Some("check the journal")
             && repeat.is_err()
             && ask_result.is_ok()
             && ask_swipe.action == "later"
-            && ask_swipe.reason.as_deref() == Some("investigating %42")
+            && ask_swipe.reason.as_deref() == Some("acting %42")
             && ask_swipe
                 .until_ms
                 .is_some_and(|until| until > events::now_ms())
-            && info_brief.contains("# Investigate: ")
+            && info_brief.contains("# Goal: ")
             && info_brief.contains("check the journal")
             && info_brief.contains(ENVOY_STATUS_CONTRACT)
-            && info_brief.contains(INVESTIGATE_DIRECTION)
-            && info_brief.contains("## Action\n")
-            && info_brief.contains("`Recommended action:`")
+            && info_brief.contains(DIRECTION)
             && new_window_count(&root) == 2;
         assert!(contract);
         return;
@@ -5348,7 +5327,6 @@ fn new_window_dispatch_opens_a_window_instead_of_the_waiting_pane() {
             &db,
             &info,
             Start::Plan,
-            Task::Act,
             None,
             &in_session("session"),
             None,
@@ -5530,7 +5508,6 @@ fn plan_card_dispatch_opens_a_window_and_keeps_the_review_card() {
             &db,
             &plan,
             Start::Goal,
-            Task::Investigate,
             None,
             &in_session("session"),
             None,
@@ -5543,7 +5520,7 @@ fn plan_card_dispatch_opens_a_window_and_keeps_the_review_card() {
                 && keys.is_empty()
                 && new_window_count(&root) == 1
                 && swipe.action == "later"
-                && swipe.reason.as_deref() == Some("investigating %42")
+                && swipe.reason.as_deref() == Some("acting %42")
                 && swipe.until_ms.is_some_and(|until| until > events::now_ms()),
             "result: {result:?}, keys: {keys:?}, swipe: {swipe:?}"
         );
@@ -5677,7 +5654,6 @@ fn dispatch_uses_launch_settings_and_defaults_to_triage_session() {
             &db,
             &card,
             Start::Goal,
-            Task::Investigate,
             None,
             &Launch::default(),
             None,
@@ -5689,7 +5665,6 @@ fn dispatch_uses_launch_settings_and_defaults_to_triage_session() {
             &db,
             &configured,
             Start::Goal,
-            Task::Investigate,
             None,
             &Launch {
                 session: Some("work".to_owned()),
@@ -5710,10 +5685,10 @@ fn dispatch_uses_launch_settings_and_defaults_to_triage_session() {
                     && configured_result.is_ok()
                     && launches.len() == 2
                     && launches[0].contains(" -t triage: ")
-                    && launches[0].contains(" omp --goal '# Investigate: ")
+                    && launches[0].contains(" omp --goal '# Goal: ")
                     && !launches[0].contains("@'")
                     && launches[1].contains(" -t work: ")
-                    && launches[1].contains(" omp --model=provider/example-model --plan=provider/example-model:high --thinking=high --goal '# Investigate: ")
+                    && launches[1].contains(" omp --model=provider/example-model --plan=provider/example-model:high --thinking=high --goal '# Goal: ")
                     && !log.contains("list-clients")
             );
         return;
@@ -5731,111 +5706,6 @@ fn dispatch_uses_launch_settings_and_defaults_to_triage_session() {
 
 #[cfg(unix)]
 #[test]
-fn dispatch_act_mode_brief_authorizes_action_and_records_act_swipe() {
-    if let Some(root) =
-        child_root("dispatch_act_mode_brief_authorizes_action_and_records_act_swipe")
-    {
-        let db = Db::open(&root.join("triage.db")).unwrap();
-        let act_card = info_card("done:%12:act", "%12");
-        let look_card = info_card("done:%12:look", "%12");
-        let fix_card = info_card("done:%12:fix", "%12");
-        db.insert_card(&act_card).unwrap();
-        db.insert_card(&look_card).unwrap();
-        db.insert_card(&fix_card).unwrap();
-        let act = dispatch(
-            &db,
-            &act_card,
-            Start::Goal,
-            Task::Act,
-            Some("ship it"),
-            &in_session("session"),
-            None,
-            false,
-        );
-        let look = dispatch(
-            &db,
-            &look_card,
-            Start::Goal,
-            Task::Investigate,
-            None,
-            &in_session("session"),
-            None,
-            false,
-        );
-        let fix = dispatch(
-            &db,
-            &fix_card,
-            Start::Goal,
-            Task::Fix,
-            None,
-            &in_session("session"),
-            None,
-            false,
-        );
-        let swipe = current_swipe(&db, &act_card.id);
-        let fix_swipe = current_swipe(&db, &fix_card.id);
-        let briefs: Vec<String> = fs::read_dir(root.join("briefs"))
-            .unwrap()
-            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
-            .collect();
-        let act_brief = briefs
-            .iter()
-            .find(|brief| brief.contains("# Act: "))
-            .unwrap();
-        let look_brief = briefs
-            .iter()
-            .find(|brief| brief.contains("# Investigate: "))
-            .unwrap();
-        let fix_brief = briefs
-            .iter()
-            .find(|brief| brief.contains("# Fix: "))
-            .unwrap();
-        assert!(
-            act.is_ok()
-                && look.is_ok()
-                && fix.is_ok()
-                && fix_brief.contains(GOAL_INSTRUCTION)
-                && fix_brief.contains(FIX_DIRECTION)
-                && fix_swipe.text.as_deref() == Some("Fix")
-                && act_brief.contains(GOAL_INSTRUCTION)
-                && act_brief.contains("ship it")
-                && act_brief.contains("ENVOY_STATUS: complete")
-                && act_brief.contains("ENVOY_STATUS: agent-done")
-                && act_brief.contains("and names that step")
-                && !look_brief.contains(ACT_DIRECTION)
-                && swipe.action == "done"
-                && swipe.text.as_deref() == Some("Act")
-                && swipe.reason.as_deref() == Some("launched %42")
-        );
-        return;
-    }
-
-    let scratch = Scratch::new();
-    let bin = fake_tmux(scratch.path());
-    run_child(
-        "dispatch_act_mode_brief_authorizes_action_and_records_act_swipe",
-        scratch.path(),
-        Some(scratch.path()),
-        Some(&bin),
-    );
-}
-
-#[test]
-fn task_parse_accepts_known_tasks_only() {
-    for (value, task) in [
-        ("investigate", Task::Investigate),
-        ("fix", Task::Fix),
-        ("act", Task::Act),
-    ] {
-        assert_eq!(Task::parse(value), Some(task), "{value}");
-    }
-    for value in ["investigate-fix", "Act", "plan", "verify", "simplify", ""] {
-        assert_eq!(Task::parse(value), None, "{value}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
 fn dispatch_plan_mode_writes_reviewable_brief_and_config_overlay() {
     if let Some(root) = child_root("dispatch_plan_mode_writes_reviewable_brief_and_config_overlay")
     {
@@ -5848,7 +5718,6 @@ fn dispatch_plan_mode_writes_reviewable_brief_and_config_overlay() {
             &db,
             &card,
             Start::Plan,
-            Task::Act,
             Some("plan it"),
             &in_session("session"),
             None,
@@ -5878,14 +5747,14 @@ fn dispatch_plan_mode_writes_reviewable_brief_and_config_overlay() {
         let swipe = current_swipe(&db, &card.id);
 
         assert!(result.is_ok());
-        assert!(brief.starts_with("# Plan + Act: Earlier result"));
+        assert!(brief.starts_with("# Plan: Earlier result"));
         assert!(brief.contains(PLAN_INSTRUCTION));
         assert!(brief.contains(ENVOY_STATUS_CONTRACT));
         assert!(brief.contains("plan it"));
         assert_eq!(overlay, "plan:\n  defaultOnStartup: true\n");
         assert!(
             launch.contains(&format!(
-                "--config '{}' '# Plan + Act: Earlier result' @'{}'",
+                "--config '{}' '# Plan: Earlier result' @'{}'",
                 overlay_path.display(),
                 brief_path.display()
             )),
@@ -5924,7 +5793,6 @@ fn plan_into_dispatch_opens_a_new_window_even_when_the_source_pane_waits() {
             &db,
             &card,
             Start::PlanInto(Some("provider/executor"), None),
-            Task::Act,
             Some("plan it"),
             &launch,
             None,
@@ -5965,7 +5833,7 @@ fn plan_into_dispatch_opens_a_new_window_even_when_the_source_pane_waits() {
         assert!(!keys.contains("Read the brief at "), "{keys}");
         assert!(
                 launch_line.contains(&format!(
-                    "--model=provider/planner --plan=provider/planner --plan-yolo --plan-yolo-into=provider/executor:high '# Plan into + Act: Earlier result' @'{}'",
+                    "--model=provider/planner --plan=provider/planner --plan-yolo --plan-yolo-into=provider/executor:high '# Plan into: Earlier result' @'{}'",
                     brief.display()
                 )),
                 "{launch_line}"
@@ -5973,7 +5841,7 @@ fn plan_into_dispatch_opens_a_new_window_even_when_the_source_pane_waits() {
         assert_eq!(new_window_count(&root), 1);
         assert_eq!(overlays, 0);
         assert!(
-            brief_text.starts_with("# Plan into + Act: Earlier result"),
+            brief_text.starts_with("# Plan into: Earlier result"),
             "{brief_text}"
         );
         assert!(brief_text.contains(PLAN_INTO_INSTRUCTION));
@@ -5981,7 +5849,7 @@ fn plan_into_dispatch_opens_a_new_window_even_when_the_source_pane_waits() {
         assert!(brief_text.contains("plan it"));
         assert!(brief_text.ends_with(&plan_handoff(Start::PlanInto(None, None))));
         assert!(brief_text.contains(PLAN_INTO_STEP));
-        assert_eq!(swipe.text.as_deref(), Some("Plan into + Act"));
+        assert_eq!(swipe.text.as_deref(), Some("Plan into"));
         assert_eq!(swipe.reason.as_deref(), Some("launched %42"));
         return;
     }
@@ -6647,18 +6515,13 @@ fn pane_actions_wait_for_the_action_in_flight() {
         thread::scope(|scope| {
             let actions = [
                 scope.spawn(|| answer(&db, &acknowledged, &AnswerReq::default(), &launch, None)),
-                scope.spawn(|| {
-                    dispatch(
+                scope.spawn(|| dispatch(
                         &db,
                         &dispatched,
-                        Start::Goal,
-                        Task::Investigate,
-                        None,
+                        Start::Goal, None,
                         &launch,
                         None,
-                        false,
-                    )
-                }),
+                        false)),
                 scope.spawn(|| close(&db, &closed, None)),
             ];
             thread::sleep(Duration::from_millis(300));
@@ -6795,7 +6658,6 @@ fn start_session_rejects_blank_prompt_and_launches_brief() {
             "/tmp",
             &in_session("session"),
             Start::Goal,
-            Task::Fix,
             None,
         );
         let launched = start_session(
@@ -6804,7 +6666,6 @@ fn start_session_rejects_blank_prompt_and_launches_brief() {
             "/tmp",
             &in_session("session"),
             Start::Goal,
-            Task::Fix,
             None,
         );
         let brief = fs::read_dir(root.join("briefs"))
@@ -6815,8 +6676,8 @@ fn start_session_rejects_blank_prompt_and_launches_brief() {
         let contract = blank.is_err()
             && launched.as_deref() == Ok("%42")
             && brief.starts_with("Reply with pong.\n")
-            && brief.contains(FIX_DIRECTION)
-            && brief.contains("Investigate and fix the root cause permanently and generically")
+            && brief.contains(DIRECTION)
+            && brief.contains("investigate and fix the root cause permanently and generically")
             && brief.contains("ENVOY_STATUS: complete")
             && brief.contains("ENVOY_STATUS: agent-done")
             && brief.contains("and names that step")
@@ -6848,7 +6709,6 @@ fn start_session_plan_mode_uses_overlay_config_before_the_prompt_brief() {
             "/tmp",
             &in_session("session"),
             Start::Plan,
-            Task::Act,
             None,
         );
         let mut brief_path = None;
@@ -7711,7 +7571,6 @@ fn finding_retry_reuses_pending_pane_after_tag_failure_and_rejects_changed_choic
                 option: Some(0),
                 note: Some("review".to_owned()),
                 mode: Some("goal".to_owned()),
-                task: Some("investigate".to_owned()),
                 ..AnswerReq::default()
             },
             &in_session("session"),
@@ -7818,13 +7677,6 @@ fn finding_question_answers_are_validated_before_anything_is_recorded() {
                 question_req(vec![picked(0), picked(0), typed("   ")], None),
                 "Other requires nonempty text",
             ),
-            (
-                AnswerReq {
-                    task: Some("investigate".to_owned()),
-                    ..question_req(vec![picked(0), picked(0), picked(0)], None)
-                },
-                "finding questions take every task except investigate",
-            ),
         ];
         for (request, message) in rejected {
             assert_eq!(
@@ -7885,7 +7737,7 @@ fn finding_questions_with_actions_launch_one_brief_with_every_decision_and_the_i
         assert_eq!(
             swipe.text.as_deref(),
             Some(
-                "Act: 1. Supplier: Do as recommended; 2. Stock: Investigate first; 3. Note: Other: Keep the audit log"
+                "Goal: 1. Supplier: Do as recommended; 2. Stock: Investigate first; 3. Note: Other: Keep the audit log"
             )
         );
         assert_eq!(swipe.note.as_deref(), Some("review all"));
@@ -7915,7 +7767,7 @@ fn finding_questions_with_actions_launch_one_brief_with_every_decision_and_the_i
             brief.contains(FINDING_ANSWER_RULES) && brief.contains(GOAL_INSTRUCTION),
             "{brief}"
         );
-        assert!(brief.contains(&format!("## Direction from the user (overrides the action and any skill)\n{ACT_DIRECTION}\n\nreview all\n")), "{brief}");
+        assert!(brief.contains(&format!("## Direction from the user (overrides the action and any skill)\n{DIRECTION}\n\nreview all\n")), "{brief}");
         return;
     }
 
@@ -9517,15 +9369,15 @@ fn ompsdk_launch_sets_mode_model_and_thinking_then_prompts() {
 fn a_brief_opening_quotes_the_task_without_triage_instructions() {
     let scratch = Scratch::new();
     let path = scratch.path().join("brief.md");
-    fs::write(&path, session_brief("Rename the key", Start::Plan, Task::Fix)).unwrap();
+    fs::write(&path, session_brief("Rename the key", Start::Plan)).unwrap();
     assert_eq!(brief_opening(&path).unwrap(), "\n\nThe brief's task:\n\nRename the key");
 
-    // A dispatch keeps the user's note, which follows the task's direction in the brief.
-    let brief = context_brief("Checkout charges twice", Start::Plan, Task::Fix, "A client sees this.");
+    // A dispatch note follows the shared direction in the brief.
+    let brief = context_brief("Checkout charges twice", Start::Plan, "A client sees this.");
     fs::write(&path, brief).unwrap();
     let opening = brief_opening(&path).unwrap();
     assert!(opening.contains("Checkout charges twice") && opening.ends_with("A client sees this."), "{opening}");
-    assert!(!opening.contains(FIX_DIRECTION) && !opening.contains("## Instructions"), "{opening}");
+    assert!(!opening.contains(DIRECTION) && !opening.contains("## Instructions"), "{opening}");
 }
 
 #[test]
@@ -10776,8 +10628,8 @@ fn wait_until(what: &str, done: impl Fn() -> bool) {
 }
 
 /// An ompsdk card for the fake's session, queued and unanswered.
-fn ompsdk_card(db: &Db, id: &str, kind: Kind) -> Card {
-    let card = Card {
+fn ompsdk_card_data(id: &str, kind: Kind) -> Card {
+    Card {
         id: id.to_owned(),
         kind,
         priority: 1,
@@ -10805,7 +10657,11 @@ fn ompsdk_card(db: &Db, id: &str, kind: Kind) -> Card {
         status: None,
         checks: Vec::new(),
         files: Vec::new(),
-    };
+    }
+}
+
+fn ompsdk_card(db: &Db, id: &str, kind: Kind) -> Card {
+    let card = ompsdk_card_data(id, kind);
     db.insert_card(&card).unwrap();
     card
 }
@@ -12128,13 +11984,27 @@ fn rewrite_ompsdk_transcript(home: &Path, lines: &[Value]) {
     fs::rename(dir.join("next.jsonl"), dir.join("2026-01-01T00-00-00Z_sid-1.jsonl")).unwrap();
 }
 
-/// Record that a card's answer launched `label` into the fake's session.
+/// Record that a card's answer launched `label` into the fake's session. The card offers an
+/// Investigate option so the trail reads the launch as an investigation.
 fn ompsdk_launch_swipe(db: &Db, id: &str, label: &str, at_ms: i64) {
-    let card = ompsdk_card(db, id, Kind::Info);
+    let card = Card {
+        options: vec![
+            CardOption {
+                label: "Do as recommended".to_owned(),
+                ..CardOption::default()
+            },
+            CardOption {
+                label: "Investigate first".to_owned(),
+                ..CardOption::default()
+            },
+        ],
+        ..ompsdk_card_data(id, Kind::Finding)
+    };
+    db.insert_card(&card).unwrap();
     db.swipe(&Swipe {
         card: card.id,
         action: "done".to_owned(),
-        option: None,
+        option: Some(1),
         text: Some(label.to_owned()),
         note: None,
         draft: None,
@@ -12492,21 +12362,6 @@ fn ompsdk_plan_into_investigation_child() {
         1,
         "an investigation was sent back"
     );
-}
-
-#[test]
-fn a_plan_launch_reads_its_task_after_the_mode() {
-    let scratch = Scratch::new();
-    let db = Db::open(&scratch.path().join("triage.db")).unwrap();
-    let key = format!("ompsdk:{OMPSDK_SID}");
-    let opened = |label: &str, at: i64| {
-        ompsdk_launch_swipe(&db, &format!("launch:{at}"), label, at);
-        trail(&db, &key, 0).1
-    };
-    assert!(opened("Plan into + Investigate first", 1));
-    assert!(opened("Investigate first", 2));
-    assert!(!opened("Plan into + Fix it", 3));
-    assert!(!opened("Plan + Act", 4));
 }
 
 #[test]

@@ -49,8 +49,6 @@
 (defvar triage-launch--last-compose-mode nil
   "Mode last chosen in the New session sheet, or nil for the default mode.")
 
-(defvar triage-launch--last-compose-task "fix"
-  "Task last chosen in the New session sheet.")
 
 (defvar-local triage-launch--kind nil
   "Kind of this sheet, one of `dispatch', `context' or `compose'.")
@@ -64,8 +62,6 @@
 (defvar-local triage-launch--mode nil
   "Wire name of the mode the sheet shows.")
 
-(defvar-local triage-launch--task nil
-  "Wire name of the task the sheet shows.")
 
 (defvar-local triage-launch--engine nil
   "Engine the sheet launches on, or nil for the daemon's engine.")
@@ -115,7 +111,7 @@
   "Alist from request key to callbacks waiting for that catalog.")
 
 (defvar-local triage-launch--generation 0
-  "Generation of this sheet, incremented when it opens another task.")
+  "Generation of this sheet, incremented when it opens a new sheet.")
 
 (defvar-local triage-launch--tmux-sessions nil
   "Tmux session names that a New session offers.")
@@ -151,9 +147,6 @@
   "Return the help line of MODE."
   (nth 2 (assoc mode triage-card-modes)))
 
-(defun triage-launch--task-label ()
-  "Return the label of the current task."
-  (nth 1 (assoc triage-launch--task triage-card-tasks)))
 
 (defun triage-launch--card-title ()
   "Return the title of the Dispatch sheet's card or context.
@@ -378,7 +371,6 @@ a role takes the level omp's config gives it, and any other model runs at high."
 One key changes an option, the way a Magit menu does."
   :suppress t
   "m" #'triage-launch-set-mode
-  "T" #'triage-launch-set-task
   "d" #'triage-launch-set-directory
   "s" #'triage-launch-set-session
   "e" #'triage-launch-set-engine
@@ -446,9 +438,6 @@ own start.  Return nil when the sheet does not offer the option."
              (triage-launch--row "m" "Mode"
                                  (format "%s · %s" (triage-launch--mode-label)
                                          (triage-launch--mode-help (triage-launch--effective-mode))))
-             (triage-launch--row "T" "Task"
-                                 (format "%s · %s" (triage-launch--task-label)
-                                         (nth 2 (assoc triage-launch--task triage-card-tasks))))
              (triage-launch--row "s" "tmux session" (triage-launch--session-text))
              (triage-launch--row "e" "Engine" (triage-launch--engine-text))
              (triage-launch--row "M" "Model" (triage-launch--model-text))
@@ -508,14 +497,6 @@ Port of setSheetMode in ui/app.js.  The body is left alone."
   (setq triage-launch--mode (triage-launch--valid mode triage-card-modes))
   (message "%s" (triage-launch--mode-help (triage-launch--effective-mode))))
 
-(defun triage-launch--set-task (task)
-  "Make TASK the task of this sheet and echo its help.
-Port of setSheetTask in ui/app.js.  A sheet with answers never investigates,
-because each question already decides that.  The body is left alone."
-  (let ((task (or (triage-launch--valid task triage-card-tasks) "act")))
-    (setq triage-launch--task
-          (if (and triage-launch--answers (equal task "investigate")) "act" task))
-    (message "%s" (nth 2 (assoc triage-launch--task triage-card-tasks)))))
 
 (defun triage-launch--remember (card)
   "Keep this sheet's body and executor choices in the draft of CARD."
@@ -635,7 +616,6 @@ Return nil when DEFAULT is chosen."
   (let ((note (string-trim (triage-draft-note (triage-queue-draft card)))))
     (append
      `((mode . ,(triage-launch--effective-mode))
-       (task . ,triage-launch--task)
        (note . ,(triage-launch--or-null note))
        (engine . ,(triage-launch--or-null triage-launch--engine))
        (model . ,(triage-launch--or-null triage-launch--model))
@@ -675,23 +655,21 @@ Return nil when DEFAULT is chosen."
           (kill-buffer (current-buffer)))))))
 
 (cl-defun triage-start-session (prompt &key cwd session engine model thinking
-                                      mode task note executor executor-thinking
+                                      mode note executor executor-thinking
                                       image request-id then else)
   "Start a session through the daemon and return its request process.
-PROMPT is the task.  CWD, SESSION, ENGINE, MODEL and THINKING set launch
+PROMPT is the request text.  CWD, SESSION, ENGINE, MODEL and THINKING set launch
 options.  A CWD under the home directory goes out as ~/..., which the daemon
 reads as its own home.  A non-nil NOTE dispatches PROMPT as context with NOTE
 as the direction from the user.
-MODE, TASK, EXECUTOR, EXECUTOR-THINKING and IMAGE match `/v1/sessions'.
+MODE, EXECUTOR, EXECUTOR-THINKING and IMAGE match `/v1/sessions'.
 A nil MODE uses the daemon engine's default.
 THEN receives a successful response and ELSE receives status and message."
   (when (string-empty-p (string-trim prompt))
     (user-error "Type what the session should do"))
   (when (and mode (not (triage-launch--valid mode triage-card-modes)))
     (user-error "Invalid session mode: %S" mode))
-  (when (and task (not (triage-launch--valid task triage-card-tasks)))
-    (user-error "Invalid session task: %S" task))
-  (let* ((key (list prompt cwd session engine model thinking mode task note
+  (let* ((key (list prompt cwd session engine model thinking mode note
                     executor executor-thinking image))
          (rid (or request-id
                   (if (equal key triage-launch--start-request-body)
@@ -715,7 +693,6 @@ THEN receives a successful response and ELSE receives status and message."
               `((executor . ,(triage-launch--or-null executor))
                 (executor_thinking . ,(triage-launch--or-null executor-thinking))))
             (when rid `((request_id . ,rid)))
-            (when task `((task . ,task)))
             (when image `((image . ,(triage-launch--image-json image)))))
      :then (lambda (response)
              (when (equal rid triage-launch--start-request-id)
@@ -735,17 +712,14 @@ ui/app.js."
   (let* ((context (eq triage-launch--kind 'context))
          (prompt (if context triage-launch--context (string-trim (triage-launch--body))))
          (mode (triage-launch--effective-mode))
-         (task (or (triage-launch--valid triage-launch--task triage-card-tasks) "fix"))
          (buffer (current-buffer))
          (name (buffer-name))
          (window (get-buffer-window buffer)))
     (when (string-empty-p prompt)
       (user-error "Type what the session should do"))
-    (setq triage-launch--task task)
     (unless context
       (setq triage-launch--last-compose-mode
-            (triage-launch--valid triage-launch--mode triage-card-modes)
-            triage-launch--last-compose-task task))
+            (triage-launch--valid triage-launch--mode triage-card-modes)))
     (triage-start-session
      prompt
      :cwd triage-launch--cwd
@@ -754,7 +728,6 @@ ui/app.js."
      :model triage-launch--model
      :thinking triage-launch--thinking
      :mode mode
-     :task task
      :note (and context (string-trim (triage-launch--body)))
      :executor triage-launch--executor
      :executor-thinking triage-launch--executor-thinking
@@ -812,7 +785,7 @@ keep their text in their buffers for the next time they open."
     (setq triage-launch--body-offset (- (point) triage-launch--body-start)))
   (goto-char (point-min)))
 
-(cl-defun triage-launch-dispatch (card mode task &key option answers)
+(cl-defun triage-launch-dispatch (card mode &key option answers)
   "Open the Dispatch sheet for CARD in MODE and TASK and show it.
 OPTION is the index of the option that the card's answer picks.  ANSWERS is
 the vector of answers to a finding's questions.  Point starts on the option
@@ -843,7 +816,6 @@ openDispatch in ui/app.js."
               triage-launch--generation (1+ triage-launch--generation))
         (triage-launch--set-body (triage-draft-note draft))
         (triage-launch--set-mode mode)
-        (triage-launch--set-task task)
         (triage-launch--draw)
         (triage-launch--with-catalog engine (lambda (_catalog) (triage-launch--draw)))))
     (pop-to-buffer buffer)
@@ -882,8 +854,7 @@ another context.  Point starts on the option rows."
               triage-launch--generation (1+ triage-launch--generation))
         (unless same
           (triage-launch--set-body ""))
-        (triage-launch--set-mode (and same triage-launch--mode))
-        (triage-launch--set-task (if same triage-launch--task "fix")))
+        (triage-launch--set-mode (and same triage-launch--mode)))
       (triage-launch--load-tmux-sessions)
       (triage-launch--draw)
       (triage-launch--with-catalog engine (lambda (_catalog) (triage-launch--draw))))
@@ -919,11 +890,7 @@ the prompt."
         (triage-launch-mode))
       (setq triage-launch--kind 'compose
             triage-launch--mode (triage-launch--valid triage-launch--last-compose-mode triage-card-modes)
-            triage-launch--task
-            (or (triage-launch--valid triage-launch--last-compose-task triage-card-tasks)
-                "fix")
             triage-launch--last-compose-mode triage-launch--mode
-            triage-launch--last-compose-task triage-launch--task
             triage-launch--catalogs nil
             triage-launch--catalog-waiters nil
             triage-launch--generation (1+ triage-launch--generation))
@@ -958,23 +925,6 @@ the prompt."
     (triage-launch--set-mode mode)
     (when (eq triage-launch--kind 'compose)
       (setq triage-launch--last-compose-mode mode))
-    (triage-launch--draw)))
-
-(defun triage-launch-set-task ()
-  "Choose the task of the launch sheet.
-A sheet with answers cannot investigate, because each question decides that."
-  (interactive)
-  (let* ((rows (seq-remove
-                (lambda (row)
-                  (and triage-launch--answers (equal (car row) "investigate")))
-                triage-card-tasks))
-         (task (triage-launch--read-fixed
-                "Task"
-                (mapcar (lambda (row) (list (cadr row) (car row) (nth 2 row)))
-                        rows))))
-    (triage-launch--set-task task)
-    (when (eq triage-launch--kind 'compose)
-      (setq triage-launch--last-compose-task task))
     (triage-launch--draw)))
 
 (defun triage-launch-set-engine ()

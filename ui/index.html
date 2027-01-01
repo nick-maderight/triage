@@ -139,13 +139,6 @@ try {
 <button type="button" role="radio" class="seg" id="compose-mode-plan-into" data-value="plan-into" data-key="p" aria-checked="false" tabindex="-1" aria-keyshortcuts="p" data-od-id="compose-mode-plan-into">Plan into<kbd class="hint" aria-hidden="true">p</kbd></button>
 </div>
 <p class="mode-help" id="compose-mode-help" data-od-id="compose-mode-help"></p>
-<span id="compose-task-label" data-od-id="compose-task-label">Task <kbd class="hint" aria-hidden="true">T</kbd></span>
-<div class="segmented" id="compose-task" role="radiogroup" aria-keyshortcuts="T" aria-labelledby="compose-task-label" data-od-id="compose-task">
-<button type="button" role="radio" class="seg" id="compose-task-investigate" data-value="investigate" aria-checked="false" tabindex="-1" aria-keyshortcuts="i" data-od-id="compose-task-investigate">Investigate<kbd class="hint" aria-hidden="true">i</kbd></button>
-<button type="button" role="radio" class="seg" id="compose-task-fix" data-value="fix" aria-checked="true" aria-keyshortcuts="f" data-od-id="compose-task-fix">Fix<kbd class="hint" aria-hidden="true">f</kbd></button>
-<button type="button" role="radio" class="seg" id="compose-task-act" data-value="act" aria-checked="false" tabindex="-1" aria-keyshortcuts="a" data-od-id="compose-task-act">Act<kbd class="hint" aria-hidden="true">a</kbd></button>
-</div>
-<p class="mode-help" id="compose-task-help" data-od-id="compose-task-help"></p>
 <div class="compose-grid" id="compose-primary" data-od-id="compose-primary">
 <div class="pair" id="compose-session-pair"><label id="compose-session-label" for="compose-session">tmux session <kbd class="hint" aria-hidden="true">s</kbd></label>
 <button type="button" class="field picker-field" id="compose-session" value="" aria-keyshortcuts="s" aria-labelledby="compose-session-label compose-session" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" data-od-id="compose-session"></button></div>
@@ -230,13 +223,11 @@ try {
 <dt><kbd>a</kbd></dt><dd>Acknowledge</dd>
 <dt><kbd>C</kbd></dt><dd>Acknowledge and close the card's session, which exits omp and closes its tmux pane</dd>
 <dt><kbd>p</kbd></dt><dd>Plan next step, or the session sheet with Plan preselected</dd>
-<dt><kbd>D</kbd></dt><dd>Do next step, the session sheet with Goal and Act preselected in a session of its own</dd>
-<dt><kbd>d</kbd></dt><dd>Dispatch new session, the session sheet with this card as context and Investigate preselected</dd>
+<dt><kbd>D</kbd></dt><dd>Do next step, the session sheet with Goal preselected in a session of its own</dd>
+<dt><kbd>d</kbd></dt><dd>Dispatch new session, the session sheet with this card as context</dd>
 <dt><kbd>m</kbd></dt><dd>Send next prompt to this card's own session</dd>
-<dt><kbd>f</kbd></dt><dd>The session sheet with Fix preselected</dd>
-<dt><kbd>A</kbd></dt><dd>The session sheet with Act preselected</dd>
 <dt><kbd>P</kbd></dt><dd>The session sheet with Plan into preselected</dd>
-<dt><kbd>m</kbd> <kbd>T</kbd></dt><dd>Inside the session sheet, move to Mode or Task, then press the key its button shows</dd>
+<dt><kbd>m</kbd></dt><dd>Inside the session sheet, move to Mode, then press the key its button shows</dd>
 <dt><kbd>d</kbd> <kbd>s</kbd> <kbd>e</kbd> <kbd>M</kbd> <kbd>t</kbd> <kbd>x</kbd> <kbd>X</kbd></dt><dd>Inside the session sheet, choose the directory, tmux session, engine, model, thinking, execution model or execution effort, when the sheet shows that field</dd>
 <dt><kbd>A</kbd></dt><dd>Inside the session sheet, show or hide Advanced, which holds the working directory, thinking and execution effort</dd>
 <dt><kbd>a</kbd> <kbd>D</kbd></dt><dd>Inside the session sheet, attach or drop an image</dd>

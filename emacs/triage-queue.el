@@ -276,8 +276,9 @@ queued.  A priority 5 card is acknowledged with its list instead."
   (and (equal (alist-get 'kind card) "info")
        (not (eql (alist-get 'priority card) 5))
        (member (alist-get 'status card) '("complete" "complete-pending-verification"))
-       (string-match-p "\\`Plan into \\+ \\(Fix\\|Act\\)\\b"
-                       (or (alist-get 'task (alist-get 'star card)) ""))
+       (let ((task (or (alist-get 'task (alist-get 'star card)) "")))
+         (and (string-match-p "\\`Plan into\\b" task)
+              (not (string-prefix-p "Plan into + Investigate" task))))
        (not (alist-get 'action (alist-get 'star card)))
        (not (cl-some (lambda (other)
                        (and (not (equal (alist-get 'kind other) "info"))

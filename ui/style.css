@@ -1623,12 +1623,11 @@ dialog.sheet[open] {
 }
 .compose label,
 #compose-mode-label,
-#compose-task-label,
 #compose-engine-label {
   font-size: 13px;
   font-weight: 500;
 }
-.compose-options > :is(.compose-grid, #compose-mode-label, #compose-task-label) {
+.compose-options > :is(.compose-grid, #compose-mode-label) {
   margin-top: 12px;
 }
 /* The text and the options group the sheet for the sideways tablet layout. Elsewhere their children lay out as the form's own rows. */
@@ -1728,7 +1727,7 @@ dialog.modal[open]:has(.compose) {
 }
 /* The session sheet prints each option's key, as the Emacs launch sheet does. Mode and Task
    show their buttons' keys only while the group holds focus. */
-:is(.compose label, #compose-mode-label, #compose-task-label, #compose-engine-label, .seg) > .hint {
+:is(.compose label, #compose-mode-label, #compose-engine-label, .seg) > .hint {
   height: 18px;
   min-width: 18px;
   margin-left: 6px;
@@ -2398,7 +2397,7 @@ dialog.picker::backdrop {
     grid-column: 1 / -1;
     flex-wrap: wrap;
   }
-  .compose-options > :is(.compose-grid, #compose-mode-label, #compose-task-label) {
+  .compose-options > :is(.compose-grid, #compose-mode-label) {
     margin-top: 0;
   }
   .compose-grid {
@@ -2410,9 +2409,7 @@ dialog.picker::backdrop {
     align-items: center;
     gap: 8px;
   }
-  /* The buttons name the mode, the task, the engine and the model. Because the mode's help says whether a plan waits for review, it stays. The Model search shows only its arrow until it holds a model. */
   #compose-mode-label,
-  #compose-task-label,
   #compose-engine-label,
   #compose-model-label,
   #prompt-model-label,
@@ -2429,9 +2426,6 @@ dialog.picker::backdrop {
   }
   .quick-row .picker-field[data-quick]::after {
     right: calc(50% - 4px);
-  }
-  #compose-task-help {
-    display: none;
   }
   .seg {
     padding-inline: 4px;
@@ -2605,7 +2599,7 @@ dialog.picker::backdrop {
     flex: 1 0 auto;
     resize: none;
   }
-  .compose-options > :is(.compose-grid, #compose-mode-label, #compose-task-label) {
+  .compose-options > :is(.compose-grid, #compose-mode-label) {
     margin-top: 0;
   }
   .compose-grid {
@@ -2650,7 +2644,7 @@ dialog.picker::backdrop {
     grid-area: 1 / 2 / span 2;
   }
   /* The options column has height to spare and is narrower, so its rows keep their space above and its fields sit two to a row. */
-  .compose-options > :is(.compose-grid, #compose-task-label) {
+  .compose-options > :is(.compose-grid) {
     margin-top: 6px;
   }
   .compose-grid {
