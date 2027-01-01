@@ -1051,6 +1051,24 @@ pub fn next_prompt(db: &Db, card: &Card, launch: &Launch, text: &str, model: Opt
 pub(crate) const MID_TURN: &str = "the session is in a turn, and its model can change only between turns";
 /// How long an omp pane gets to record a model switch.
 const SWITCH_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 15 });
+/// How long an omp pane gets to clear its editor on screen.
+const EDITOR_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 5 });
+
+/// Wait until the editor in `pane` shows no text. omp acts on a submitted line before it repaints,
+/// so a line triage has just typed can still be on screen. Text that stays is the user's draft.
+fn wait_for_empty_editor(pane: &str) -> Result<(), String> {
+    let started = Instant::now();
+    loop {
+        let screen = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
+        if omp::editor_empty(&screen) {
+            return Ok(());
+        }
+        if started.elapsed() > EDITOR_WAIT {
+            return Err("editor is not empty".to_owned());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
 
 /// Move the omp session in `pane` to `model` by typing its `/switch` command. The probe on a live
 /// pane showed one Enter runs a full selector and spells a partial one out, so the spelled command
@@ -1066,10 +1084,7 @@ fn switch_pane_model(pane: &str, model: &str) -> Result<(), String> {
         PaneState::Waiting => Ok(()),
         _ => Err(MID_TURN.to_owned()),
     }?;
-    let screen = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
-    if !omp::editor_empty(&screen) {
-        return Err("editor is not empty".to_owned());
-    }
+    wait_for_empty_editor(pane)?;
     let transcript = omp::transcript_path(target).ok_or_else(|| "pane has no transcript".to_owned())?;
     let from = std::fs::metadata(&transcript).map(|meta| meta.len()).unwrap_or(0);
     tmux::send_text(pane, &format!("/switch {model}")).map_err(|error| error.to_string())?;
@@ -1590,10 +1605,7 @@ pub fn send(pane: &str, text: &str) -> Result<(), String> {
         PaneState::Other => Err("pane is not running omp".to_owned()),
         PaneState::Asking => type_over_ask(pane, text),
         PaneState::Waiting | PaneState::Working => {
-            let screen = tmux::capture(pane, 60).map_err(|error| error.to_string())?;
-            if !omp::editor_empty(&screen) {
-                return Err("editor is not empty".to_owned());
-            }
+            wait_for_empty_editor(pane)?;
             tmux::send_text(pane, text).map_err(|error| error.to_string())
         }
     }
