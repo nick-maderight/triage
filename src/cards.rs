@@ -907,16 +907,23 @@ fn launch_label(start: Start, investigate: bool) -> String {
     }
 }
 
-/// Whether a finding option asks for a read-only check. Its label opens with "Investigate",
-/// and neither the label nor the option's direction asks for a fix.
+/// Whether a finding option asks for a read-only check: its label opens with "Investigate" and
+/// it does not plainly ask for a fix. A label asks as "Investigate and fix", a direction by
+/// opening with "ship the fix" or saying "either ship the fix". Any other wording about a fix,
+/// "no fix yet" or "do not ship the fix" included, keeps the run read-only.
 fn investigates(option: &CardOption) -> bool {
     let label = option.label.trim_start().to_lowercase();
-    label.starts_with("investigate")
-        && !label.contains("fix")
-        && !option
-            .direction
-            .as_deref()
-            .is_some_and(|direction| direction.to_lowercase().contains("ship the fix"))
+    let direction = option.direction.as_deref().unwrap_or_default().to_lowercase();
+    // None when the direction never says "ship the fix", false when any mention is no request.
+    let ships = direction
+        .match_indices("ship the fix")
+        .map(|(at, _)| matches!(direction[..at].split_whitespace().next_back(), None | Some("either")))
+        .reduce(|all, one| all && one);
+    let fixes = match label.as_str() {
+        "investigate and fix" | "investigate + fix" => ships != Some(false),
+        _ => !label.contains("fix") && ships == Some(true),
+    };
+    label.starts_with("investigate") && !fixes
 }
 
 /// The start a finding answer names. The same body approves a plan card with an executor, so
