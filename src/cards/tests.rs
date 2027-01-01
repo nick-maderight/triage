@@ -975,6 +975,35 @@ fn a_note_follows_the_shared_direction() {
         "{blank}"
     );
 }
+// A negated request once made an Investigate option writable: "no fix yet" contains "fix"
+// and "do not ship the fix" contains "ship the fix".
+#[test]
+fn a_negated_fix_request_stays_read_only() {
+    let option = |label: &str, direction: &str| CardOption {
+        label: label.to_owned(),
+        direction: Some(direction.to_owned()),
+        ..CardOption::default()
+    };
+    let shared = "Diagnose the Grafana alert \"Zapwarm mailbox not warming\" and either ship the fix or record why the alert was harmless.";
+    for (label, direction) in [
+        ("Investigate only, no fix yet", ""),
+        ("Investigate, but don't fix anything", ""),
+        ("Investigate only, no fix yet", shared),
+        ("Investigate first", "Do not ship the fix."),
+        ("Investigate first", "Report the cause; never ship the fix."),
+        ("Investigate and fix", "Do not ship the fix before review."),
+        ("Investigate the fixture failure", ""),
+    ] {
+        assert!(investigates(&option(label, direction)), "{label}: {direction}");
+    }
+    for (label, direction) in [
+        ("Investigate", shared),
+        ("Investigate and fix", shared),
+        ("Investigate first", "Ship the fix to production."),
+    ] {
+        assert!(!investigates(&option(label, direction)), "{label}: {direction}");
+    }
+}
 
 // Regression: on 2026-10-31 the user picked "Investigate first" on a transcript-audit finding
 // and the launched session shipped the finding's skill edit, because the brief carried the
