@@ -587,6 +587,22 @@ Defaults name the execution row and high."
       (triage-start-session "Task" :cwd (expand-file-name "~/Documents/orgstuff/"))
       (should (equal (alist-get 'cwd body) "~/Documents/orgstuff/")))))
 
+(ert-deftest triage-launch-test-no-task-option ()
+  "A launch sheet offers no Task, and a session request names none."
+  (dolist (kind '(compose dispatch))
+    (with-temp-buffer
+      (triage-launch-test--sheet kind "goal")
+      (goto-char (point-min))
+      (let ((case-fold-search nil))
+        (should-not (re-search-forward "^T " triage-launch--body-start t)))))
+  (let (body)
+    (cl-letf (((symbol-function 'triage-api-request)
+               (lambda (&rest args)
+                 (setq body (plist-get (cddr args) :body)))))
+      (triage-start-session "Prompt" :mode "goal"))
+    (should (equal (alist-get 'mode body) "goal"))
+    (should-not (assq 'task body))))
+
 (ert-deftest triage-launch-test-start-session-rejects-structured-mode ()
   "The session API rejects a structured or retired mode."
   (let (called)

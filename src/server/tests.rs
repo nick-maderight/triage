@@ -3607,6 +3607,65 @@ case "$1" in list-panes) printf '' ;; esac
     server.abort();
 }
 
+// An Investigate option briefs a read-only check, unless its direction asks for the fix.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_investigate_option_checks_and_a_ship_the_fix_direction_acts() {
+    if run_with_fake_tmux_child(
+        "server::tests::an_investigate_option_checks_and_a_ship_the_fix_direction_acts",
+    ) {
+        return;
+    }
+    for (name, option, label, holds, lacks) in [
+        (
+            "checks",
+            serde_json::json!({"label": "Investigate first"}),
+            "Goal + Investigate",
+            "Investigate and answer.",
+            "If this is a bug",
+        ),
+        (
+            "acts",
+            serde_json::json!({
+                "label": "Investigate",
+                "direction": "Diagnose it and either ship the fix or record why.",
+            }),
+            "Goal",
+            "If this is a bug",
+            "Investigate and answer.",
+        ),
+    ] {
+        let directory = TestDir::new(&format!("triage-investigate-option-{name}"));
+        let db = Db::open(&directory.0.join("triage.sqlite")).unwrap();
+        let card = card_from_event(&event(
+            crate::events::T_FINDING,
+            &format!("urn:test:investigate-{name}"),
+            serde_json::json!({"title": "Investigate option", "options": [option]}),
+        ))
+        .unwrap();
+        db.insert_card(&card).unwrap();
+        let state = state(db, Some("triage"));
+        let (address, server) = start_http_server(state.clone()).await;
+        let response = http_request(
+            address,
+            "POST",
+            &format!("/v1/cards/{}/answer", card.id),
+            r#"{"option":0,"mode":"goal"}"#,
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
+        let swipe = state.db.card(&card.id).unwrap().unwrap().1.unwrap();
+        assert_eq!(swipe.text.as_deref(), Some(label), "{name}");
+        let brief = std::fs::read_dir(directory.0.join("briefs"))
+            .unwrap()
+            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect::<String>();
+        assert!(brief.contains(holds), "{name}: {brief}");
+        assert!(!brief.contains(lacks), "{name}: {brief}");
+        server.abort();
+    }
+}
+
 #[tokio::test]
 async fn finding_answer_rejects_unknown_mode_and_thinking_level() {
     let db = Db::open(Path::new(":memory:")).unwrap();

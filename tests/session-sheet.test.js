@@ -415,6 +415,25 @@ test('a plain session sends its mode with no note', async () => {
   });
 });
 
+// A launch chooses only its mode. The daemon refuses a session that names a task.
+test('the sheet has no Task control and sends no task', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'ui', 'index.html'), 'utf8');
+  assert.doesNotMatch(html, /compose-task/);
+  const ui = sheet([report, finding]);
+  ui.context.openSheet(null, 'goal');
+  ui.type('Wire the retry');
+  const session = await ui.launch();
+  ui.context.openSheet(report, 'goal');
+  const dispatch = await ui.launch();
+  ui.context.openSheet(finding, null, { option: 0 });
+  const answer = await ui.launch();
+  assert.deepEqual(
+    [session, dispatch, answer].map((sent) => sent.url),
+    ['/v1/sessions', '/v1/cards/report/dispatch-new', '/v1/cards/finding/answer'],
+  );
+  for (const sent of [session, dispatch, answer]) assert.equal('task' in sent.body, false, sent.url);
+});
+
 test('an attached image rides a card dispatch', async () => {
   const ui = sheet([report]),
     image = { media_type: 'image/png', data: 'iVBORw0KGgo=', name: 'shot.png' };
