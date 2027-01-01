@@ -950,6 +950,14 @@ fn launch_modes_share_one_direction() {
         }
     }
 
+#[test]
+fn a_goal_brief_uses_the_shared_direction_without_investigation() {
+    let card = finding_card(Path::new("/tmp"));
+    let brief = dispatch_brief(&card, Start::Goal, None);
+    assert!(brief.contains(DIRECTION), "{brief}");
+    assert!(!brief.contains("Investigate and answer."), "{brief}");
+}
+
 // The shared direction precedes a typed note; a blank note adds nothing.
 #[test]
 fn a_note_follows_the_shared_direction() {
@@ -987,6 +995,20 @@ fn investigate_first_option_briefs_a_read_only_answer() {
     assert!(brief.contains(ENVOY_STATUS_CONTRACT));
     assert!(brief.contains("`Recommended action:`"));
     assert!(brief.contains(&format!("{ENVOY_STATUS_CONTRACT}{REPORT_STEP}")));
+}
+
+#[test]
+fn only_a_read_only_investigate_option_uses_the_investigation_direction() {
+    let option = |label: &str, direction: Option<&str>| CardOption {
+        label: label.to_owned(),
+        direction: direction.map(str::to_owned),
+        ..CardOption::default()
+    };
+    assert!(investigates(&option("Investigate first", None)));
+    assert!(investigates(&option("  investigate the logs", None)));
+    assert!(!investigates(&option("Investigate and fix", None)));
+    assert!(!investigates(&option("Investigate first", Some("Ship the fix to production."))));
+    assert!(!investigates(&option("Do as recommended", Some("Investigate then act."))));
 }
 
 #[test]
