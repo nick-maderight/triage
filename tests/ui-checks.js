@@ -1258,7 +1258,7 @@
   };
 
   // The page never scrolls at any size. The card or the empty inbox ends inside the window.
-  // Closed dialogs take no room. Only the card body scrolls.
+  // Closed dialogs take no room. Only the card body or its two columns scroll.
   const checkPage = async () => {
     await waitFor(() => document.querySelector('main > .card, main > .empty'), 'a card or the empty inbox');
     const root = document.scrollingElement,
@@ -1283,13 +1283,15 @@
         !dock || dock.getBoundingClientRect().bottom <= frame.getBoundingClientRect().bottom + 1,
         'the dock ends inside the card',
       );
-      // The split card's evidence column is its first child. It must scroll with the card body.
-      const evidence = scroll.classList.contains('split') && scroll.firstElementChild;
+      // When the card splits into two panes, each column scrolls on its own.
+      const panes = scroll.classList.contains('panes'),
+        evidence = scroll.querySelector(':scope > .evidence');
       assert(
-        !evidence || getComputedStyle(evidence).overflowY === 'visible',
-        'the evidence scrolls with the card body, not in a box of its own',
+        !evidence || panes || getComputedStyle(evidence).overflowY === 'visible',
+        'the evidence scrolls with the card body unless both panes scroll on their own',
       );
-      if (scroll.scrollHeight > scroll.clientHeight + 1) {
+      assert(!panes || getComputedStyle(evidence).overflowY === 'auto', 'an independent evidence column scrolls on its own');
+      if (!panes && scroll.scrollHeight > scroll.clientHeight + 1) {
         const before = scroll.scrollTop;
         scroll.scrollTop = before + 40;
         const moved = scroll.scrollTop !== before;
@@ -1343,8 +1345,10 @@
     const card = document.querySelector('main > .card'),
       scroll = card.querySelector('.card-scroll'),
       option = card.querySelector('.option'),
+      panes = scroll.classList.contains('panes'),
       boxed = [...scroll.querySelectorAll('*')].filter(
         (e) =>
+          !(panes && scroll.children.includes(e)) &&
           !e.closest('pre, .md-table') &&
           ['auto', 'scroll'].includes(getComputedStyle(e).overflowY) &&
           e.scrollHeight > e.clientHeight + 1,
@@ -1363,7 +1367,8 @@
     }
     if (option && scroll.classList.contains('split')) {
       const bounds = option.getBoundingClientRect(),
-        bottom = bounds.bottom - scroll.getBoundingClientRect().top + scroll.scrollTop;
+        rail = option.closest('.action-block'),
+        bottom = bounds.bottom - scroll.getBoundingClientRect().top + (panes ? rail.scrollTop : scroll.scrollTop);
       assert(bottom <= scroll.clientHeight, 'the first option shows beside the evidence without scrolling');
     }
     return {
@@ -1390,12 +1395,13 @@
       rail = scroll.querySelector(':scope > .action-block').getBoundingClientRect(),
       option = scroll.querySelector(':scope > .action-block .option').getBoundingClientRect(),
       prose = scroll.querySelector(':scope > .action-block .block-content > .md');
+    const track = getComputedStyle(scroll).gridTemplateColumns.trim().split(/\s+/).pop();
     const evidenceBox = evidence?.getBoundingClientRect();
     if (evidenceBox) {
-      assert(rail.left >= evidenceBox.right, 'the answer rail sits beside the evidence');
+      assert(rail.left >= evidenceBox.right - 1, 'the answer rail sits beside the evidence');
       assert(evidenceBox.width > 0, 'the evidence column has width');
     }
-    assert(Math.abs(rail.width - 360) <= 1, `the answer rail is 360px wide (${Math.round(rail.width)})`);
+    assert(Math.abs(rail.width - 360) <= 1 && Math.abs(parseFloat(track) - 360) <= 1, `the answer rail is 360px wide (${Math.round(rail.width)}, ${track})`);
     if (prose) {
       assert(option.top < prose.getBoundingClientRect().top, 'the options come before the recommended action');
     }

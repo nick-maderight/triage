@@ -93,7 +93,7 @@ test('the first card paints in place, and a card that replaces another view slid
         snapshot: () => ({}),
         updateHeader() {},
         emptyView: () => node('section', 'empty'),
-        observeReports() {},
+        watchColumns() {},
         updateClamps() {},
         restore() {},
         announce() {},
