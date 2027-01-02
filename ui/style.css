@@ -1,7 +1,9 @@
 /*
  * The Triage web inbox in a calm, neutral product style.
  * Cool grays carry the chrome. One blue (`--hue`) marks the primary action, the recommended option,
- * focus and the shown card on the deck rail. Status alone gets green, amber or red, and always next
+ * focus and the shown card on the deck rail. Ink marks the chosen button of a segmented control, the
+ * current row of a list and the active row of a picker, because a tint of the surface does not show
+ * on a grayscale or e-ink screen. Status alone gets green, amber or red, and always next
  * to a word. Geist sets the text and Geist Mono the keys, IDs, times and counts. The peek pane keeps
  * the terminal face so box drawing stays aligned.
  * The top bar and the card share one centered column (`--col`). From 1100px the card body puts
@@ -559,7 +561,8 @@ main {
   background: var(--ground);
 }
 .list-row[aria-current] {
-  background: var(--raised);
+  background: var(--ink);
+  color: var(--on-ink);
   font-weight: 500;
 }
 
@@ -1718,9 +1721,9 @@ dialog.modal[open]:has(.compose) {
     color 120ms;
 }
 .seg[aria-checked='true'] {
-  border-color: var(--border);
-  background: var(--surface);
-  color: var(--fg);
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
 }
 .seg:hover:not([aria-checked='true']) {
   color: var(--fg);
@@ -1876,6 +1879,8 @@ dialog.picker::backdrop {
 }
 .picker-row[aria-selected='true'] {
   background: var(--raised);
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
 }
 .picker-row[data-current]::after {
   content: '';
