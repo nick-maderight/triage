@@ -5442,6 +5442,23 @@ fn next_prompt_sends_only_the_submitted_text_to_the_waiting_pane() {
 }
 
 #[cfg(unix)]
+fn records_the_switch(root: &Path, transcript: &Path) -> thread::JoinHandle<()> {
+    let (keys_log, line) = (
+        root.join("tmux-keys.log"),
+        json!({"type": "model_change", "model": "anthropic/claude-smol"}).to_string(),
+    );
+    let transcript = transcript.to_path_buf();
+    thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !fs::read_to_string(&keys_log).unwrap_or_default().contains("/switch anthropic/claude-smol") {
+            assert!(Instant::now() < deadline, "the switch was never typed");
+            thread::sleep(Duration::from_millis(10));
+        }
+        append_transcript(&transcript, &[line]);
+    })
+}
+
+#[cfg(unix)]
 #[test]
 fn next_prompt_switches_the_pane_model_before_the_text() {
     if let Some(root) = child_root("next_prompt_switches_the_pane_model_before_the_text") {
@@ -5455,16 +5472,7 @@ fn next_prompt_switches_the_pane_model_before_the_text() {
         db.insert_card(&info).unwrap();
         assert_eq!(session_model(&db, &info).as_deref(), Some("openai/gpt-x"));
         // omp records the switch once it has run the typed command.
-        let (keys_log, line) = (root.join("tmux-keys.log"), change("anthropic/claude-smol"));
-        let omp = thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while !fs::read_to_string(&keys_log).unwrap_or_default().contains("/switch anthropic/claude-smol") {
-                assert!(Instant::now() < deadline, "the switch was never typed");
-                thread::sleep(Duration::from_millis(10));
-            }
-            let mut file = fs::OpenOptions::new().append(true).open(transcript).unwrap();
-            writeln!(file, "{line}").unwrap();
-        });
+        let omp = records_the_switch(&root, &transcript);
         next_prompt(&db, &info, &in_session("session"), "carry on", Some("anthropic/claude-smol")).unwrap();
         omp.join().unwrap();
         let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap();
@@ -5478,6 +5486,57 @@ fn next_prompt_switches_the_pane_model_before_the_text() {
     let bin = fake_tmux(scratch.path());
     run_child(
         "next_prompt_switches_the_pane_model_before_the_text",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+// A stale /switch line on screen clears after omp repaints; a real draft stays.
+#[cfg(unix)]
+#[test]
+fn send_waits_for_a_stale_editor_to_clear() {
+    if let Some(root) = child_root("send_waits_for_a_stale_editor_to_clear") {
+        fs::write(root.join("tmux-waiting"), "").unwrap();
+        let screens = root.join("tmux-capture-seq");
+        fs::create_dir_all(&screens).unwrap();
+        fs::write(screens.join("0"), "──────\n/switch anthropic/claude-smol\n──────\n").unwrap();
+        fs::write(screens.join("1"), "──────\n/switch anthropic/claude-smol\n──────\n").unwrap();
+        fs::write(screens.join("rest"), "──────\n  ←←  \n──────\n").unwrap();
+        send("%12", "carry on").unwrap();
+        let keys = fs::read_to_string(root.join("tmux-keys.log")).unwrap();
+        assert!(keys.contains("carry on"), "{keys}");
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "send_waits_for_a_stale_editor_to_clear",
+        scratch.path(),
+        Some(scratch.path()),
+        Some(&bin),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn send_refuses_a_real_draft() {
+    if let Some(root) = child_root("send_refuses_a_real_draft") {
+        fs::write(root.join("tmux-waiting"), "").unwrap();
+        let screens = root.join("tmux-capture-seq");
+        fs::create_dir_all(&screens).unwrap();
+        fs::write(screens.join("rest"), "──────\nhalf a thought\n──────\n").unwrap();
+        let err = send("%12", "carry on").unwrap_err();
+        assert_eq!(err, "editor is not empty");
+        assert!(!root.join("tmux-keys.log").exists());
+        return;
+    }
+
+    let scratch = Scratch::new();
+    let bin = fake_tmux(scratch.path());
+    run_child(
+        "send_refuses_a_real_draft",
         scratch.path(),
         Some(scratch.path()),
         Some(&bin),
