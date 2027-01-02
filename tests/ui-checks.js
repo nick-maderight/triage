@@ -1432,6 +1432,12 @@
     await waitFor(() => !rail.classList.contains('runs-on'), 'the answer cue to end at the bottom');
     assert(evidence.scrollTop === 0, 'scrolling the answer does not move the evidence');
     assert(rail.lastElementChild.getBoundingClientRect().bottom <= scroll.getBoundingClientRect().bottom + 1, 'the last answer element comes into view');
+    // Shortening the answer column drops panes and restores the single scroller.
+    const hidden = [...rail.children].slice(1);
+    hidden.forEach((e) => (e.style.display = 'none'));
+    await waitFor(() => !scroll.classList.contains('panes'), 'panes to end when the answer grows short');
+    hidden.forEach((e) => (e.style.display = ''));
+    await waitFor(() => scroll.classList.contains('panes'), 'panes to start again when the answer grows long');
     return { scenario: 'columns', passed: true };
   };
 

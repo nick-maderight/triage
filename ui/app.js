@@ -1423,8 +1423,8 @@ const S = {
     layoutColumns();
     // Scroll events do not bubble. The capture phase catches those of either column.
     scroll.addEventListener('scroll', layoutColumns, { passive: true, capture: true });
-    // A pane keeps its size when its text grows. The text is watched too.
-    for (const e of [scroll, ...scroll.querySelectorAll('.block-content')]) columnObserver?.observe(e);
+    // Column and text size changes relayout the panes.
+    for (const e of [scroll, ...scroll.children, ...scroll.querySelectorAll('.block-content')]) columnObserver?.observe(e);
   }
   function planExecutorView(c) {
     const engine = c.engine || 'omp',
