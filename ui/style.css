@@ -7,8 +7,9 @@
  * to a word. Geist sets the text and Geist Mono the keys, IDs, times and counts. The peek pane keeps
  * the terminal face so box drawing stays aligned.
  * The top bar and the card share one centered column (`--col`). From 1100px the card body puts
- * evidence (.evidence) in a wide left column and the answer (.action-block) in a 360px rail. The
- * home view puts the snoozed and handled counts under its headline.
+ * evidence (.evidence) in a wide left column and the answer (.action-block) in a 360px rail. When
+ * both are taller than the card body, each scrolls on its own. The home view puts the snoozed and
+ * handled counts under its headline.
  */
 @font-face {
   font-family: 'Geist';
@@ -99,7 +100,7 @@
   box-sizing: border-box;
   min-width: 0;
 }
-/* The page fills the window and never scrolls. Only the card body scrolls. */
+/* The page fills the window and never scrolls. Only the card body scrolls, or its two columns when both are long. */
 html,
 body {
   overflow: clip;
@@ -1044,15 +1045,11 @@ textarea.field {
   margin: -8px -10px 0 0;
 }
 .body {
-  max-height: min(52dvh, 440px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
   padding: 14px 18px;
   border: 1px solid var(--border);
   border-radius: var(--r-panel);
   background: var(--ground);
   line-height: 1.6;
-  scrollbar-width: thin;
 }
 /* Markdown from agent text, in the final reply and in every evidence block */
 .md p,
@@ -1145,15 +1142,6 @@ textarea.field {
 }
 .md > :last-child {
   margin-bottom: 0;
-}
-.report-fade {
-  display: none;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: center;
-}
-.report-wrap.clipped .report-fade {
-  display: block;
 }
 /* small status words */
 .state {
@@ -2042,12 +2030,56 @@ dialog.picker::backdrop {
     border-top: 0;
   }
 }
-/* The answer stays in view while the evidence scrolls. The 760px height floor keeps a short desktop window from clipping a long answer. */
-@media (min-width: 1100px) and (min-height: 760px), (pointer: coarse) and (min-width: 640px) and (min-height: 481px) {
-  .card-scroll > .action-block {
+/* The shorter column stays in view while the longer one scrolls. layoutColumns in app.js reads `sticky` as side by side. */
+@media (min-width: 1100px) and (min-height: 481px), (pointer: coarse) and (min-width: 640px) and (min-height: 481px) {
+  .card-scroll {
+    padding-bottom: 0;
+    scroll-padding-bottom: 44px;
+  }
+  .card-scroll > * {
     position: sticky;
     top: 0;
   }
+}
+/* Both columns are taller than the card body. Each scrolls on its own, and a rule in the middle of the gap parts them. */
+.card-scroll.panes {
+  grid-template-rows: minmax(0, 1fr);
+  align-content: stretch;
+  align-items: stretch;
+  overflow: hidden;
+}
+.card-scroll.panes > * {
+  margin-inline: -20px;
+  padding-inline: 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 44px;
+  scrollbar-width: thin;
+}
+.card-scroll.panes > .action-block {
+  border-left: 1px solid var(--border);
+}
+/* The cue takes no height of its own. Showing it never moves the text. */
+.card-scroll > .runs-on::after {
+  content: 'More below' / '';
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  height: 44px;
+  margin-top: -44px;
+  padding-bottom: 6px;
+  background: linear-gradient(to bottom, transparent, var(--surface) 55%);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  pointer-events: none;
+}
+/* Chrome holds a sticky box above its scroller's padding, and the rail has 16px of it. */
+.card-scroll.panes > .action-block.runs-on::after {
+  bottom: -16px;
 }
 /* The rail lists controls first and the recommended action after them, as phones do. Long actions then never push options out of view. */
 @media (min-width: 1100px) and (pointer: fine), (pointer: coarse) and (min-width: 640px) and (min-height: 481px) {
@@ -2245,10 +2277,8 @@ dialog.picker::backdrop {
   .block.bare .report-wrap {
     padding-top: 22px;
   }
-  /* The final reply scrolls with the card instead of in a box of its own. */
+  /* The final reply drops its frame to save width. */
   .body {
-    max-height: none;
-    overflow: visible;
     padding: 0;
     border: 0;
     border-radius: 0;
@@ -2537,7 +2567,7 @@ dialog.picker::backdrop {
     margin-top: 14px;
   }
 }
-/* Touch tablets use tighter spacing to give the card body more height. Facts keep labels beside values. The final reply scrolls with the card. */
+/* Touch tablets use tighter spacing to give the card body more height. Facts keep labels beside values. */
 @media (pointer: coarse) and (min-width: 640px) and (min-height: 481px) {
   main {
     padding-bottom: max(12px, env(safe-area-inset-bottom));
@@ -2571,10 +2601,6 @@ dialog.picker::backdrop {
   }
   .card-scroll {
     padding-inline: 20px;
-  }
-  .body {
-    max-height: none;
-    overflow: visible;
   }
   .dock {
     padding: 6px 4px 6px 20px;

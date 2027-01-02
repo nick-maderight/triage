@@ -494,19 +494,22 @@ const S = {
       inside && typeof active?.selectionStart === 'number'
         ? [active.selectionStart, active.selectionEnd, active.selectionDirection]
         : null;
+    const [evidence, rail] = $('.card-scroll')?.children || [];
     return {
       id: inside ? active.id || null : null,
       selection,
-      scroll: $('.card-scroll')?.scrollTop || 0,
-      report: $('.report-wrap .body')?.scrollTop || 0,
+      scroll: ($('.card-scroll')?.scrollTop || 0) + (evidence?.scrollTop || 0),
+      rail: rail?.scrollTop || 0,
       inside,
     };
   }
   function restore(v, changed) {
     const scroll = $('.card-scroll'),
-      body = $('.report-wrap .body');
+      [evidence, rail] = scroll?.children || [];
+    // An element that does not scroll ignores the position.
     if (scroll) scroll.scrollTop = changed ? 0 : v.scroll || 0;
-    if (body) body.scrollTop = changed ? 0 : v.report || 0;
+    if (evidence) evidence.scrollTop = changed ? 0 : v.scroll || 0;
+    if (rail) rail.scrollTop = changed ? 0 : v.rail || 0;
     if (document.querySelector('dialog[open]')) return;
     if (changed) {
       focusPrimary();
@@ -1385,41 +1388,41 @@ const S = {
           class: 'body md',
           id: ident('reply-text', c),
           'data-od-id': ident('reply-body', c),
-          tabindex: '0',
-          'aria-label': 'Final reply',
         },
         md(c.body),
       ),
-      h('p', { class: 'report-fade', hidden: true, 'aria-hidden': 'true' }, 'More below'),
     );
   }
-  function updateReport(w) {
-    if (!w) return;
-    const b = $('.body', w),
-      clipped = Boolean(b && b.scrollHeight - b.scrollTop > b.clientHeight + 1),
-      cue = $('.report-fade', w);
-    w.classList.toggle('clipped', clipped);
-    if (cue) {
-      cue.hidden = !clipped;
-      cue.setAttribute('aria-hidden', String(!clipped));
+  // The stylesheet makes a card's two columns sticky where it sets them side by side. A column that runs
+  // past the card body gets .runs-on, which draws its More below cue. When neither fits, each scrolls on
+  // its own (.panes). One long column leaves the whole body as one scroller. A swipe on either side moves it.
+  function layoutColumns() {
+    const scroll = $('.card-scroll'),
+      [evidence, rail] = scroll?.children || [];
+    if (!rail) return;
+    const columns = [evidence, rail],
+      beside = getComputedStyle(rail).position === 'sticky',
+      both = beside && columns.every((e) => e.scrollHeight > scroll.clientHeight + 1);
+    if (both !== scroll.classList.contains('panes')) {
+      // One of the two holds the evidence's place. The sum is that place.
+      const top = scroll.scrollTop + evidence.scrollTop;
+      scroll.classList.toggle('panes', both);
+      scroll.scrollTop = evidence.scrollTop = top;
     }
+    const edge = scroll.getBoundingClientRect().bottom;
+    for (const e of columns)
+      e.classList.toggle('runs-on', beside && e.lastElementChild.getBoundingClientRect().bottom > edge + 1);
   }
-  const observer =
-    typeof ResizeObserver === 'undefined'
-      ? null
-      : new ResizeObserver((es) =>
-          es.forEach((e) => updateReport(e.target.closest('.report-wrap'))),
-        );
-  function observeReports() {
-    observer?.disconnect();
-    document.querySelectorAll('.report-wrap').forEach((w) => {
-      const b = $('.body', w);
-      if (b) {
-        observer?.observe(b);
-        b.addEventListener('scroll', () => updateReport(w), { passive: true });
-      }
-      updateReport(w);
-    });
+  const columnObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(layoutColumns);
+  function watchColumns() {
+    const scroll = $('.card-scroll');
+    columnObserver?.disconnect();
+    if (!scroll) return;
+    layoutColumns();
+    // Scroll events do not bubble. The capture phase catches those of either column.
+    scroll.addEventListener('scroll', layoutColumns, { passive: true, capture: true });
+    // A pane keeps its size when its text grows. The text is watched too.
+    for (const e of [scroll, ...scroll.querySelectorAll('.block-content')]) columnObserver?.observe(e);
   }
   function planExecutorView(c) {
     const engine = c.engine || 'omp',
@@ -1681,7 +1684,7 @@ const S = {
     // Next sends the custom text only while its field shows.
     d.open = Boolean(c.questions[step]?.multi && d.other);
     // A question with its own STAR brings new text, so it opens at the top.
-    render(c.questions[step]?.star ? { ...v, scroll: 0 } : v);
+    render({ ...v, rail: 0, ...(c.questions[step]?.star && { scroll: 0 }) });
     focusPrimary();
     announce(
       step < c.questions.length
@@ -1918,7 +1921,7 @@ const S = {
       el(
         'div',
         split ? 'card-scroll split' : 'card-scroll',
-        split ? el('div', 'evidence', evidence) : evidence,
+        evidence.length > 0 && el('div', 'evidence', evidence),
         action,
       ),
       dock(c),
@@ -2056,7 +2059,7 @@ const S = {
           : emptyView(),
       );
     S.shownId = c?.id || null;
-    observeReports();
+    watchColumns();
     updateClamps();
     restore(view, changed);
     if (changed) {
@@ -3772,7 +3775,7 @@ const S = {
       return;
     }
     if (/^[1-9]$/.test(key)) return run(() => pick(c, Number(key) - 1));
-    if (t.closest?.('.report-wrap .body') && ['ArrowUp', 'ArrowDown'].includes(key)) return;
+
     if (key === 'Enter') {
       if (!t.closest?.('button,a,select,summary')) run(() => primary(c));
       return;
@@ -3782,6 +3785,15 @@ const S = {
     const id = actionOf(c, key);
     if (id) return run(() => ACTIONS[id].run(c));
     switch (key) {
+      // Focus rests on a button. The keys name the side they scroll.
+      case 'PageDown':
+      case 'PageUp':
+        run(() => {
+          const scroll = $('.card-scroll'),
+            pane = scroll.classList.contains('panes') ? scroll.children[e.shiftKey ? 1 : 0] : scroll;
+          pane.scrollBy({ top: (key === 'PageDown' ? 0.85 : -0.85) * pane.clientHeight });
+        });
+        break;
       case 'Escape':
         if (otherAllowed(c) && draft(c).open) toggleOther(c);
         break;

@@ -183,7 +183,7 @@ test('a deferred deep link stays deferred, then opens when a queue refresh activ
       cardView: () => null,
       titleOf: () => '',
       emptyView: () => null,
-      observeReports() {},
+      watchColumns() {},
       updateClamps() {},
       restore() {},
       updateHeader() {},
