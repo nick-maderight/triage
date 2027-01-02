@@ -1407,7 +1407,9 @@ const S = {
       // One of the two holds the evidence's place. The sum is that place.
       const top = scroll.scrollTop + evidence.scrollTop;
       scroll.classList.toggle('panes', both);
-      scroll.scrollTop = evidence.scrollTop = top;
+      // The inactive scroller returns to zero. The next switch does not count its place twice.
+      scroll.scrollTop = both ? 0 : top;
+      evidence.scrollTop = both ? top : 0;
     }
     const edge = scroll.getBoundingClientRect().bottom;
     for (const e of columns)

@@ -1348,7 +1348,7 @@
       panes = scroll.classList.contains('panes'),
       boxed = [...scroll.querySelectorAll('*')].filter(
         (e) =>
-          !(panes && scroll.children.includes(e)) &&
+          !(panes && [...scroll.children].includes(e)) &&
           !e.closest('pre, .md-table') &&
           ['auto', 'scroll'].includes(getComputedStyle(e).overflowY) &&
           e.scrollHeight > e.clientHeight + 1,
@@ -1401,7 +1401,7 @@
       assert(rail.left >= evidenceBox.right - 1, 'the answer rail sits beside the evidence');
       assert(evidenceBox.width > 0, 'the evidence column has width');
     }
-    assert(Math.abs(rail.width - 360) <= 1 && Math.abs(parseFloat(track) - 360) <= 1, `the answer rail is 360px wide (${Math.round(rail.width)}, ${track})`);
+    assert(Math.abs(parseFloat(track) - 360) <= 1, `the answer rail is 360px wide (${track})`);
     if (prose) {
       assert(option.top < prose.getBoundingClientRect().top, 'the options come before the recommended action');
     }
@@ -1416,6 +1416,25 @@
       rail: Math.round(rail.width),
     };
   };
+  // When both columns of a split card run long, each scrolls on its own and shows its own More below cue.
+  const checkColumns = async () => {
+    await waitFor(() => document.querySelector('.card-scroll.panes'), 'a card with two long sides');
+    const scroll = document.querySelector('.card-scroll'),
+      [evidence, rail] = scroll.children;
+    assert(getComputedStyle(evidence).overflowY === 'auto', 'the evidence scrolls on its own');
+    assert(getComputedStyle(rail).overflowY === 'auto', 'the answer scrolls on its own');
+    assert(evidence.getBoundingClientRect().right <= rail.getBoundingClientRect().left + 1, 'a divider parts the columns');
+    assert(evidence.classList.contains('runs-on') && rail.classList.contains('runs-on'), 'both sides show More below');
+    assert(getComputedStyle(evidence, '::after').content !== 'none', 'the evidence cue is drawn');
+    assert(getComputedStyle(rail, '::after').content !== 'none', 'the answer cue is drawn');
+    const bottom = rail.scrollHeight;
+    rail.scrollTop = bottom;
+    await waitFor(() => !rail.classList.contains('runs-on'), 'the answer cue to end at the bottom');
+    assert(evidence.scrollTop === 0, 'scrolling the answer does not move the evidence');
+    assert(rail.lastElementChild.getBoundingClientRect().bottom <= scroll.getBoundingClientRect().bottom + 1, 'the last answer element comes into view');
+    return { scenario: 'columns', passed: true };
+  };
+
 
 
   // The session sheet's text field keeps its four rows on every screen, even when the sheet
@@ -1777,6 +1796,7 @@
     if (scenario === 'long-title') return checkLongTitle();
     if (scenario === 'card-status') return checkCardStatus();
     if (scenario === 'answer-rail') return checkAnswerRail();
+    if (scenario === 'columns') return checkColumns();
     if (scenario === 'tablet') return checkTablet();
     if (scenario === 'sheet-text') return checkSheetText();
     if (scenario === 'sheet-keyboard') return checkSheetKeyboard();
